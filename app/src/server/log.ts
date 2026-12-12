@@ -5,9 +5,16 @@
  *
  * Storage is behind a tiny SQL executor so the same statements run on
  * Postgres (postgres.js in production) and PGlite (tests).
+ *
+ * JSON goes in as text and is cast in SQL (`$n::text::jsonb`). A bare
+ * `$n::jsonb` makes Postgres type the parameter as jsonb, and postgres.js then
+ * JSON-encodes the already-encoded string a second time: the column holds a
+ * JSON string instead of an object (PGlite does not reproduce this).
  */
 import type { SourceRecord } from "@midpoint/core/evaluate";
 import type { GuardReport } from "@midpoint/core/guards";
+
+import type { Sql } from "postgres";
 
 import { toJson } from "./http";
 
@@ -70,6 +77,11 @@ export class LogError extends Error {
 /** Runs one parameterised statement and returns its rows. */
 export type SqlExecutor = (text: string, params: readonly unknown[]) => Promise<readonly Record<string, unknown>[]>;
 
+/** The production executor: postgres.js, unprepared (transaction poolers). */
+export function postgresJsExecutor(sql: Sql): SqlExecutor {
+  return (text, params) => sql.unsafe(text, params as never[]);
+}
+
 /**
  * One statement: the data-modifying CTE always runs, so the attestation and
  * every source row are written together or not at all.
@@ -82,14 +94,14 @@ with a as (
     signature_hex, attester, guard_report_json, source_hashes_json
   ) values (
     $1, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9::smallint,
-    $10::jsonb, $11, $12::smallint, $13::bigint, $14::bigint, $15::bigint, $16, $17,
-    $18, $19, $20::jsonb, $21::jsonb
+    $10::text::jsonb, $11, $12::smallint, $13::bigint, $14::bigint, $15::bigint, $16, $17,
+    $18, $19, $20::text::jsonb, $21::text::jsonb
   )
   returning id
 ), s as (
   insert into attestation_sources (attestation_id, ordinal, kind, pool, url, sha256, fetched_at_ms, body)
   select a.id, src.ordinal, src.kind, src.pool, src.url, src.sha256, src.fetched_at_ms, src.body
-  from a, jsonb_to_recordset($22::jsonb) as src(
+  from a, jsonb_to_recordset($22::text::jsonb) as src(
     ordinal smallint, kind text, pool text, url text, sha256 text, fetched_at_ms bigint, body text
   )
   returning 1

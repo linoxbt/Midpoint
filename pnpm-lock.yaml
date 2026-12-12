@@ -30,13 +30,13 @@ importers:
         version: 2.5.0
       '@solana/actions':
         specifier: 1.6.6
-        version: 1.6.6(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
+        version: 1.6.6(bufferutil@4.2.0)(typescript@6.0.3)
       '@solana/wallet-adapter-base':
         specifier: ^0.9.28
-        version: 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))
+        version: 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))
       '@solana/wallet-adapter-react':
         specifier: ^0.15.40
-        version: 0.15.40(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bs58@5.0.0)(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(react@19.3.1)(typescript@6.0.3)(utf-8-validate@6.1.0)
+        version: 0.15.40(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bs58@5.0.0)(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(react@19.3.1)(typescript@6.0.3)
       '@solana/web3.js':
         specifier: ^1.99.0
         version: 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
@@ -131,10 +131,13 @@ importers:
         version: 2.5.0
       '@solana/spl-token':
         specifier: ^0.4.15
-        version: 0.4.15(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
+        version: 0.4.15(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)
       '@solana/web3.js':
         specifier: ^1.99.0
         version: 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      postgres:
+        specifier: ^4.3.0
+        version: 4.3.0
     devDependencies:
       '@types/node':
         specifier: 'catalog:'
@@ -4653,10 +4656,10 @@ snapshots:
 
   '@oxc-project/types@0.161.0': {}
 
-  '@react-native-async-storage/async-storage@1.24.0(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))':
+  '@react-native-async-storage/async-storage@1.24.0(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))':
     dependencies:
       merge-options: 3.0.4
-      react-native: 0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0)
+      react-native: 0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)
     optional: true
 
   '@react-native/asset-utils@0.89.0': {}
@@ -4671,14 +4674,14 @@ snapshots:
       tinyglobby: 0.2.17
       yargs: 17.7.3
 
-  '@react-native/community-cli-plugin@0.89.0(bufferutil@4.2.0)(utf-8-validate@6.1.0)':
+  '@react-native/community-cli-plugin@0.89.0(bufferutil@4.2.0)':
     dependencies:
       '@react-native/asset-utils': 0.89.0
-      '@react-native/dev-middleware': 0.89.0(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      '@react-native/dev-middleware': 0.89.0(bufferutil@4.2.0)
       commander: 12.1.0
       debug: 4.4.3
       invariant: 2.2.4
-      metro: 0.88.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      metro: 0.88.2(bufferutil@4.2.0)
       semver: 7.8.6
     transitivePeerDependencies:
       - bufferutil
@@ -4695,7 +4698,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  '@react-native/dev-middleware@0.89.0(bufferutil@4.2.0)(utf-8-validate@6.1.0)':
+  '@react-native/dev-middleware@0.89.0(bufferutil@4.2.0)':
     dependencies:
       '@isaacs/ttlcache': 1.4.1
       '@react-native/debugger-frontend': 0.89.0
@@ -4716,12 +4719,12 @@ snapshots:
 
   '@react-native/normalize-colors@0.89.0': {}
 
-  '@react-native/virtualized-lists@0.89.0(@types/react@19.3.3)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(react@19.3.1)':
+  '@react-native/virtualized-lists@0.89.0(@types/react@19.3.3)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(react@19.3.1)':
     dependencies:
       invariant: 2.2.4
       nullthrows: 1.1.1
       react: 19.3.1
-      react-native: 0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0)
+      react-native: 0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)
     optionalDependencies:
       '@types/react': 19.3.3
 
@@ -4781,9 +4784,9 @@ snapshots:
 
   '@sinclair/typebox@0.27.12': {}
 
-  '@solana-mobile/mobile-wallet-adapter-protocol-web3js@2.3.0(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana-mobile/mobile-wallet-adapter-protocol-web3js@2.3.0(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)':
     dependencies:
-      '@solana-mobile/mobile-wallet-adapter-protocol': 2.3.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)
+      '@solana-mobile/mobile-wallet-adapter-protocol': 2.3.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
     transitivePeerDependencies:
       - bufferutil
@@ -4792,43 +4795,43 @@ snapshots:
       - typescript
       - utf-8-validate
 
-  '@solana-mobile/mobile-wallet-adapter-protocol@2.3.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana-mobile/mobile-wallet-adapter-protocol@2.3.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)':
     dependencies:
       '@noble/curves': 2.5.0
       '@noble/hashes': 2.5.0
-      '@solana/kit': 7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      '@solana/kit': 7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/wallet-standard-features': 1.5.0
       '@solana/wallet-standard-util': 1.2.0(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@wallet-standard/core': 1.1.2
-      react-native: 0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0)
+      react-native: 0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)
     transitivePeerDependencies:
       - bufferutil
       - fastestsmallesttextencoderdecoder
       - typescript
       - utf-8-validate
 
-  '@solana-mobile/wallet-adapter-mobile@2.3.0(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana-mobile/wallet-adapter-mobile@2.3.0(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)':
     dependencies:
-      '@solana-mobile/mobile-wallet-adapter-protocol': 2.3.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)
-      '@solana-mobile/mobile-wallet-adapter-protocol-web3js': 2.3.0(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)
-      '@solana-mobile/wallet-standard-mobile': 0.6.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)
-      '@solana/wallet-adapter-base': 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))
+      '@solana-mobile/mobile-wallet-adapter-protocol': 2.3.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)
+      '@solana-mobile/mobile-wallet-adapter-protocol-web3js': 2.3.0(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)
+      '@solana-mobile/wallet-standard-mobile': 0.6.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)
+      '@solana/wallet-adapter-base': 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))
       '@solana/wallet-standard-features': 1.5.0
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
       '@wallet-standard/core': 1.1.2
-      react-native: 0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0)
+      react-native: 0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)
       tslib: 2.9.1
     optionalDependencies:
-      '@react-native-async-storage/async-storage': 1.24.0(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))
+      '@react-native-async-storage/async-storage': 1.24.0(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))
     transitivePeerDependencies:
       - bufferutil
       - fastestsmallesttextencoderdecoder
       - typescript
       - utf-8-validate
 
-  '@solana-mobile/wallet-standard-mobile@0.6.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana-mobile/wallet-standard-mobile@0.6.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)':
     dependencies:
-      '@solana-mobile/mobile-wallet-adapter-protocol': 2.3.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)
+      '@solana-mobile/mobile-wallet-adapter-protocol': 2.3.0(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)
       '@solana/wallet-standard-chains': 1.1.2
       '@solana/wallet-standard-features': 1.5.0
       '@wallet-standard/base': 1.1.1
@@ -4837,7 +4840,7 @@ snapshots:
       qrcode: 1.5.4
       tslib: 2.9.1
     optionalDependencies:
-      '@react-native-async-storage/async-storage': 1.24.0(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))
+      '@react-native-async-storage/async-storage': 1.24.0(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))
     transitivePeerDependencies:
       - bufferutil
       - fastestsmallesttextencoderdecoder
@@ -4860,7 +4863,7 @@ snapshots:
 
   '@solana/actions-spec@2.4.2': {}
 
-  '@solana/actions@1.6.6(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana/actions@1.6.6(bufferutil@4.2.0)(typescript@6.0.3)':
     dependencies:
       '@solana/actions-spec': 2.4.2
       '@solana/qr-code-styling': 1.6.0
@@ -4911,7 +4914,7 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
 
-  '@solana/buffer-layout-utils@0.3.0(bufferutil@4.2.0)(typescript@6.0.3)':
+  '@solana/buffer-layout-utils@0.3.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)':
     dependencies:
       '@solana/buffer-layout': 4.0.1
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
@@ -5117,7 +5120,7 @@ snapshots:
     transitivePeerDependencies:
       - fastestsmallesttextencoderdecoder
 
-  '@solana/kit@7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana/kit@7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/accounts': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -5137,12 +5140,12 @@ snapshots:
       '@solana/rpc-api': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/rpc-parsed-types': 7.1.1(typescript@6.0.3)
       '@solana/rpc-spec-types': 7.1.1(typescript@6.0.3)
-      '@solana/rpc-subscriptions': 7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      '@solana/rpc-subscriptions': 7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/rpc-types': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/signers': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/subscribable': 7.1.1(typescript@6.0.3)
       '@solana/sysvars': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/transaction-confirmation': 7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      '@solana/transaction-confirmation': 7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/transaction-introspection': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/transaction-messages': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/transactions': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -5301,7 +5304,7 @@ snapshots:
     transitivePeerDependencies:
       - fastestsmallesttextencoderdecoder
 
-  '@solana/rpc-subscriptions-channel-websocket@7.1.1(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana/rpc-subscriptions-channel-websocket@7.1.1(bufferutil@4.2.0)(typescript@6.0.3)':
     dependencies:
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/functional': 7.1.1(typescript@6.0.3)
@@ -5323,7 +5326,7 @@ snapshots:
     optionalDependencies:
       typescript: 6.0.3
 
-  '@solana/rpc-subscriptions@7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana/rpc-subscriptions@7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/errors': 7.1.1(typescript@6.0.3)
       '@solana/fast-stable-stringify': 7.1.1(typescript@6.0.3)
@@ -5331,7 +5334,7 @@ snapshots:
       '@solana/promises': 7.1.1(typescript@6.0.3)
       '@solana/rpc-spec-types': 7.1.1(typescript@6.0.3)
       '@solana/rpc-subscriptions-api': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/rpc-subscriptions-channel-websocket': 7.1.1(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      '@solana/rpc-subscriptions-channel-websocket': 7.1.1(bufferutil@4.2.0)(typescript@6.0.3)
       '@solana/rpc-subscriptions-spec': 7.1.1(typescript@6.0.3)
       '@solana/rpc-transformers': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/rpc-types': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -5410,7 +5413,7 @@ snapshots:
     transitivePeerDependencies:
       - fastestsmallesttextencoderdecoder
 
-  '@solana/spl-token-group@0.0.7(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
+  '@solana/spl-token-group@0.0.7(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/codecs': 2.0.0-rc.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
@@ -5418,7 +5421,7 @@ snapshots:
       - fastestsmallesttextencoderdecoder
       - typescript
 
-  '@solana/spl-token-metadata@0.1.6(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
+  '@solana/spl-token-metadata@0.1.6(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/codecs': 2.0.0-rc.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
@@ -5426,12 +5429,12 @@ snapshots:
       - fastestsmallesttextencoderdecoder
       - typescript
 
-  '@solana/spl-token@0.4.15(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
+  '@solana/spl-token@0.4.15(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)':
     dependencies:
       '@solana/buffer-layout': 4.0.1
-      '@solana/buffer-layout-utils': 0.3.0(bufferutil@4.2.0)(typescript@6.0.3)
-      '@solana/spl-token-group': 0.0.7(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/spl-token-metadata': 0.1.6(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
+      '@solana/buffer-layout-utils': 0.3.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      '@solana/spl-token-group': 0.0.7(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
+      '@solana/spl-token-metadata': 0.1.6(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
       buffer: 6.0.3
     transitivePeerDependencies:
@@ -5461,7 +5464,7 @@ snapshots:
     transitivePeerDependencies:
       - fastestsmallesttextencoderdecoder
 
-  '@solana/transaction-confirmation@7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana/transaction-confirmation@7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
       '@solana/addresses': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/codecs-strings': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -5469,7 +5472,7 @@ snapshots:
       '@solana/keys': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/promises': 7.1.1(typescript@6.0.3)
       '@solana/rpc': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
-      '@solana/rpc-subscriptions': 7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)(utf-8-validate@6.1.0)
+      '@solana/rpc-subscriptions': 7.1.1(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/rpc-types': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/transaction-messages': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@solana/transactions': 7.1.1(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -5530,7 +5533,7 @@ snapshots:
     transitivePeerDependencies:
       - fastestsmallesttextencoderdecoder
 
-  '@solana/wallet-adapter-base@0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))':
+  '@solana/wallet-adapter-base@0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))':
     dependencies:
       '@solana/wallet-standard-features': 1.5.0
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
@@ -5538,11 +5541,11 @@ snapshots:
       '@wallet-standard/features': 1.1.1
       eventemitter3: 5.0.4
 
-  '@solana/wallet-adapter-react@0.15.40(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bs58@5.0.0)(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(react@19.3.1)(typescript@6.0.3)(utf-8-validate@6.1.0)':
+  '@solana/wallet-adapter-react@0.15.40(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bs58@5.0.0)(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(react@19.3.1)(typescript@6.0.3)':
     dependencies:
-      '@solana-mobile/wallet-adapter-mobile': 2.3.0(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(typescript@6.0.3)(utf-8-validate@6.1.0)
-      '@solana/wallet-adapter-base': 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))
-      '@solana/wallet-standard-wallet-adapter-react': 1.1.8(@solana/wallet-adapter-base@0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)))(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bs58@5.0.0)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(typescript@6.0.3)
+      '@solana-mobile/wallet-adapter-mobile': 2.3.0(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bufferutil@4.2.0)(fastestsmallesttextencoderdecoder@1.0.22)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(typescript@6.0.3)
+      '@solana/wallet-adapter-base': 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))
+      '@solana/wallet-standard-wallet-adapter-react': 1.1.8(@solana/wallet-adapter-base@0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)))(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bs58@5.0.0)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(typescript@6.0.3)
       '@solana/web3.js': 1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)
       react: 19.3.1
     transitivePeerDependencies:
@@ -5572,9 +5575,9 @@ snapshots:
       - fastestsmallesttextencoderdecoder
       - typescript
 
-  '@solana/wallet-standard-wallet-adapter-base@1.1.7(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bs58@5.0.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
+  '@solana/wallet-standard-wallet-adapter-base@1.1.7(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bs58@5.0.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)':
     dependencies:
-      '@solana/wallet-adapter-base': 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))
+      '@solana/wallet-adapter-base': 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))
       '@solana/wallet-standard-chains': 1.1.2
       '@solana/wallet-standard-features': 1.5.0
       '@solana/wallet-standard-util': 1.2.0(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
@@ -5588,10 +5591,10 @@ snapshots:
       - fastestsmallesttextencoderdecoder
       - typescript
 
-  '@solana/wallet-standard-wallet-adapter-react@1.1.8(@solana/wallet-adapter-base@0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0)))(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bs58@5.0.0)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(typescript@6.0.3)':
+  '@solana/wallet-standard-wallet-adapter-react@1.1.8(@solana/wallet-adapter-base@0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)))(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bs58@5.0.0)(fastestsmallesttextencoderdecoder@1.0.22)(react@19.3.1)(typescript@6.0.3)':
     dependencies:
-      '@solana/wallet-adapter-base': 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))
-      '@solana/wallet-standard-wallet-adapter-base': 1.1.7(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3)(utf-8-validate@6.1.0))(bs58@5.0.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
+      '@solana/wallet-adapter-base': 0.9.28(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))
+      '@solana/wallet-standard-wallet-adapter-base': 1.1.7(@solana/web3.js@1.99.0(bufferutil@4.2.0)(typescript@6.0.3))(bs58@5.0.0)(fastestsmallesttextencoderdecoder@1.0.22)(typescript@6.0.3)
       '@wallet-standard/app': 1.1.1
       '@wallet-standard/base': 1.1.1
       react: 19.3.1
@@ -6530,7 +6533,7 @@ snapshots:
       '@next/eslint-plugin-next': 16.5.1(eslint@10.17.0(jiti@2.7.0))
       eslint: 10.17.0(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0)(eslint@10.17.0(jiti@2.7.0))
+      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.17.0(jiti@2.7.0)))(eslint@10.17.0(jiti@2.7.0))
       eslint-plugin-import: 2.32.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-typescript@3.10.1)(eslint@10.17.0(jiti@2.7.0))
       eslint-plugin-jsx-a11y: 6.10.2(eslint@10.17.0(jiti@2.7.0))
       eslint-plugin-react: 7.37.5(eslint@10.17.0(jiti@2.7.0))
@@ -6554,7 +6557,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0)(eslint@10.17.0(jiti@2.7.0)):
+  eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.17.0(jiti@2.7.0)))(eslint@10.17.0(jiti@2.7.0)):
     dependencies:
       '@nolyfill/is-core-module': 1.0.39
       debug: 4.4.3
@@ -6569,14 +6572,14 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  eslint-module-utils@2.14.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@10.17.0(jiti@2.7.0)):
+  eslint-module-utils@2.14.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.17.0(jiti@2.7.0)))(eslint@10.17.0(jiti@2.7.0)))(eslint@10.17.0(jiti@2.7.0)):
     dependencies:
       debug: 3.2.7
     optionalDependencies:
       '@typescript-eslint/parser': 8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3)
       eslint: 10.17.0(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0)(eslint@10.17.0(jiti@2.7.0))
+      eslint-import-resolver-typescript: 3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.17.0(jiti@2.7.0)))(eslint@10.17.0(jiti@2.7.0))
     transitivePeerDependencies:
       - supports-color
 
@@ -6591,7 +6594,7 @@ snapshots:
       doctrine: 2.1.0
       eslint: 10.17.0(jiti@2.7.0)
       eslint-import-resolver-node: 0.3.10
-      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1)(eslint@10.17.0(jiti@2.7.0))
+      eslint-module-utils: 2.14.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint-import-resolver-node@0.3.10)(eslint-import-resolver-typescript@3.10.1(eslint-plugin-import@2.32.0(@typescript-eslint/parser@8.75.0(eslint@10.17.0(jiti@2.7.0))(typescript@6.0.3))(eslint@10.17.0(jiti@2.7.0)))(eslint@10.17.0(jiti@2.7.0)))(eslint@10.17.0(jiti@2.7.0))
       hasown: 2.0.4
       is-core-module: 2.18.0
       is-glob: 4.0.3
@@ -7371,13 +7374,13 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  metro-config@0.88.2(bufferutil@4.2.0)(utf-8-validate@6.1.0):
+  metro-config@0.88.2(bufferutil@4.2.0):
     dependencies:
       '@types/connect': 3.4.38
       connect: 3.7.0
       flow-enums-runtime: 0.0.6
       jest-validate: 29.7.0
-      metro: 0.88.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      metro: 0.88.2(bufferutil@4.2.0)
       metro-cache: 0.88.2
       metro-core: 0.88.2
     transitivePeerDependencies:
@@ -7456,7 +7459,7 @@ snapshots:
     transitivePeerDependencies:
       - supports-color
 
-  metro-transform-worker@0.88.2(bufferutil@4.2.0)(utf-8-validate@6.1.0):
+  metro-transform-worker@0.88.2(bufferutil@4.2.0):
     dependencies:
       '@babel/core': 7.29.19
       '@babel/generator': 7.29.19
@@ -7464,7 +7467,7 @@ snapshots:
       '@babel/types': 7.29.18
       '@jridgewell/sourcemap-codec': 1.6.0
       flow-enums-runtime: 0.0.6
-      metro: 0.88.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      metro: 0.88.2(bufferutil@4.2.0)
       metro-babel-transformer: 0.88.2
       metro-cache: 0.88.2
       metro-cache-key: 0.88.2
@@ -7477,7 +7480,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  metro@0.88.2(bufferutil@4.2.0)(utf-8-validate@6.1.0):
+  metro@0.88.2(bufferutil@4.2.0):
     dependencies:
       '@babel/code-frame': 7.29.17
       '@babel/core': 7.29.19
@@ -7503,7 +7506,7 @@ snapshots:
       metro-babel-transformer: 0.88.2
       metro-cache: 0.88.2
       metro-cache-key: 0.88.2
-      metro-config: 0.88.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      metro-config: 0.88.2(bufferutil@4.2.0)
       metro-core: 0.88.2
       metro-file-map: 0.88.2
       metro-resolver: 0.88.2
@@ -7511,7 +7514,7 @@ snapshots:
       metro-source-map: 0.88.2
       metro-symbolicate: 0.88.2
       metro-transform-plugins: 0.88.2
-      metro-transform-worker: 0.88.2(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      metro-transform-worker: 0.88.2(bufferutil@4.2.0)
       mime-types: 3.0.2
       nullthrows: 1.1.1
       serialize-error: 2.1.0
@@ -7782,7 +7785,7 @@ snapshots:
 
   range-parser@1.2.1: {}
 
-  react-devtools-core@6.1.5(bufferutil@4.2.0)(utf-8-validate@6.1.0):
+  react-devtools-core@6.1.5(bufferutil@4.2.0):
     dependencies:
       shell-quote: 1.12.0
       ws: 7.5.15(bufferutil@4.2.0)(utf-8-validate@6.1.0)
@@ -7799,14 +7802,14 @@ snapshots:
 
   react-is@18.3.1: {}
 
-  react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0):
+  react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1):
     dependencies:
       '@react-native/asset-utils': 0.89.0
       '@react-native/codegen': 0.89.0(@babel/core@7.29.19)
-      '@react-native/community-cli-plugin': 0.89.0(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      '@react-native/community-cli-plugin': 0.89.0(bufferutil@4.2.0)
       '@react-native/gradle-plugin': 0.89.0
       '@react-native/normalize-colors': 0.89.0
-      '@react-native/virtualized-lists': 0.89.0(@types/react@19.3.3)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1)(utf-8-validate@6.1.0))(react@19.3.1)
+      '@react-native/virtualized-lists': 0.89.0(@types/react@19.3.3)(react-native@0.89.0(@babel/core@7.29.19)(@types/react@19.3.3)(bufferutil@4.2.0)(react@19.3.1))(react@19.3.1)
       anser: 1.4.10
       ansi-regex: 5.0.1
       base64-js: 1.5.1
@@ -7821,7 +7824,7 @@ snapshots:
       pretty-format: 29.7.0
       promise: 8.3.0
       react: 19.3.1
-      react-devtools-core: 6.1.5(bufferutil@4.2.0)(utf-8-validate@6.1.0)
+      react-devtools-core: 6.1.5(bufferutil@4.2.0)
       react-refresh: 0.14.2
       regenerator-runtime: 0.13.11
       scheduler: 0.28.0

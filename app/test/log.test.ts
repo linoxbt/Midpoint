@@ -1,12 +1,23 @@
 import { readFileSync } from "node:fs";
 
 import { PGlite } from "@electric-sql/pglite";
-import { beforeEach, describe, expect, it } from "vitest";
+import postgres from "postgres";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { SourceRecord } from "@midpoint/core/evaluate";
 import type { GuardReport } from "@midpoint/core/guards";
 
-import { type AttestationLog, type AttestationRecord, insertParams, LogError, memoryLog, type SqlExecutor, sqlLog } from "@/server/log";
+import {
+  type AttestationLog,
+  type AttestationRecord,
+  INSERT_SQL,
+  insertParams,
+  LogError,
+  memoryLog,
+  postgresJsExecutor,
+  type SqlExecutor,
+  sqlLog,
+} from "@/server/log";
 
 const MIGRATION = readFileSync(new URL("../db/migrations/0001_attestations.sql", import.meta.url), "utf8");
 
@@ -91,79 +102,147 @@ function record(decision: "accepted" | "rejected", digest = "cd".repeat(32)): At
   };
 }
 
-describe("attestation log on Postgres (PGlite)", () => {
-  let db: PGlite;
-  let exec: SqlExecutor;
+/**
+ * A Postgres backend for the shared suites. PGlite always runs; a real server
+ * runs too when TEST_DATABASE_URL is set (CI sets it), through the same
+ * postgres.js executor production uses: PGlite alone missed a parameter-typing
+ * bug that only real Postgres with postgres.js shows.
+ */
+interface PgBackend {
+  name: string;
+  /** Empty database: no tables. */
+  reset(): Promise<void>;
+  migrate(): Promise<void>;
+  exec: SqlExecutor;
+  close(): Promise<void>;
+}
 
-  beforeEach(async () => {
-    db = new PGlite();
-    await db.exec(MIGRATION);
-    exec = async (text, params) => (await db.query<Record<string, unknown>>(text, [...params])).rows;
+function pgliteBackend(): PgBackend {
+  let db = new PGlite();
+  return {
+    name: "PGlite",
+    async reset() {
+      await db.close();
+      db = new PGlite();
+    },
+    async migrate() {
+      await db.exec(MIGRATION);
+    },
+    exec: async (text, params) => (await db.query<Record<string, unknown>>(text, [...params])).rows,
+    close: () => db.close(),
+  };
+}
+
+function postgresBackend(url: string): PgBackend {
+  const sql = postgres(url, { max: 1, prepare: false, onnotice: () => {} });
+  return {
+    name: "Postgres server via postgres.js",
+    async reset() {
+      await sql.unsafe("drop table if exists attestation_sources, attestations cascade");
+    },
+    async migrate() {
+      await sql.unsafe(MIGRATION);
+    },
+    exec: postgresJsExecutor(sql),
+    close: () => sql.end({ timeout: 5 }),
+  };
+}
+
+const BACKENDS: (() => PgBackend)[] = [pgliteBackend];
+if (process.env.TEST_DATABASE_URL) {
+  const url = process.env.TEST_DATABASE_URL;
+  BACKENDS.push(() => postgresBackend(url));
+}
+
+for (const makeBackend of BACKENDS) {
+  const backend = makeBackend();
+  // Both suites below share the backend; close it once the file is done.
+  afterAll(() => backend.close());
+  const exec = backend.exec;
+  const rows = async (text: string) => Array.from(await exec(text, []));
+
+  describe(`attestation log on ${backend.name}`, () => {
+    beforeEach(async () => {
+      await backend.reset();
+      await backend.migrate();
+    });
+    it("the migration is idempotent", async () => {
+      await backend.migrate();
+    });
+
+    it("stores an accepted decision with every source, in one statement", async () => {
+      const log = sqlLog(exec);
+      const id = await log.record(record("accepted"));
+      const stored = await rows("select * from attestations");
+      expect(stored).toHaveLength(1);
+      const row = stored[0]!;
+      expect(String(row.id)).toBe(id);
+      expect(row.decision).toBe("accepted");
+      expect(row.mode).toBe("fixture");
+      expect(String(row.price_usd_e18)).toBe("1897047900778");
+      expect(String(row.liquidity_usd_cents)).toBe("24027809");
+      expect(row.pool_count).toBe(2);
+      expect(String(row.issued_at)).toBe("1797090970");
+      expect(row.signature_hex).toBe("11".repeat(64));
+      expect((row.guard_report_json as GuardReport).priceUsdE18).toBe("1897047900778");
+      expect((row.source_hashes_json as unknown[]).length).toBe(2);
+      expect(JSON.stringify(row.source_hashes_json)).not.toContain('"text"');
+
+      // JSON columns hold structured JSON, not a JSON-encoded string.
+      expect(
+        await rows(
+          "select jsonb_typeof(pools_json) as pools, jsonb_typeof(guard_report_json) as report, jsonb_typeof(source_hashes_json) as hashes from attestations",
+        ),
+      ).toEqual([{ pools: "array", report: "object", hashes: "array" }]);
+
+      const sources = await rows("select * from attestation_sources order by ordinal");
+      expect(sources.map((s) => [s.kind, s.pool, s.body])).toEqual([
+        ["token", null, '{"data":1}'],
+        ["candles", "poolA", '{"data":2}'],
+      ]);
+    });
+
+    it("stores a rejection without signature fields", async () => {
+      await sqlLog(exec).record(record("rejected"));
+      const row = (await rows("select * from attestations"))[0]!;
+      expect(row.decision).toBe("rejected");
+      expect(row.code).toBe("MintAuthorityActive");
+      expect(row.message_hex).toBeNull();
+      expect(row.price_usd_e18).toBeNull();
+    });
+
+    it("refuses an accepted decision without a signature, in code and in the schema", async () => {
+      expect(() => insertParams({ ...record("accepted"), signed: null })).toThrow(LogError);
+      expect(() => insertParams({ ...record("rejected"), signed: record("accepted").signed })).toThrow(LogError);
+
+      const params = insertParams(record("accepted"));
+      params[15] = null; // message_hex
+      await expect(exec(INSERT_SQL, params)).rejects.toThrow(/accepted_is_signed/);
+    });
+
+    it("writes nothing when any part of the statement fails", async () => {
+      const log = sqlLog(exec);
+      await log.record(record("accepted", "ef".repeat(32)));
+      // Same digest again: the unique index fails the whole statement, sources included.
+      await expect(log.record(record("accepted", "ef".repeat(32)))).rejects.toThrow(LogError);
+      expect(await rows("select count(*)::int as n from attestations")).toEqual([{ n: 1 }]);
+      expect(await rows("select count(*)::int as n from attestation_sources")).toEqual([{ n: 2 }]);
+    });
+
+    it("ping fails before the migration has run", async () => {
+      await backend.reset();
+      await expect(sqlLog(exec).ping()).rejects.toThrow(LogError);
+      await backend.migrate();
+      await expect(sqlLog(exec).ping()).resolves.toBeUndefined();
+    });
   });
 
-  it("the migration is idempotent", async () => {
-    await db.exec(MIGRATION);
+  readContract(backend.name, async () => {
+    await backend.reset();
+    await backend.migrate();
+    return sqlLog(exec);
   });
-
-  it("stores an accepted decision with every source, in one statement", async () => {
-    const log = sqlLog(exec);
-    const id = await log.record(record("accepted"));
-    const rows = (await db.query<Record<string, unknown>>("select * from attestations")).rows;
-    expect(rows).toHaveLength(1);
-    const row = rows[0]!;
-    expect(String(row.id)).toBe(id);
-    expect(row.decision).toBe("accepted");
-    expect(row.mode).toBe("fixture");
-    expect(String(row.price_usd_e18)).toBe("1897047900778");
-    expect(String(row.liquidity_usd_cents)).toBe("24027809");
-    expect(row.pool_count).toBe(2);
-    expect(String(row.issued_at)).toBe("1797090970");
-    expect(row.signature_hex).toBe("11".repeat(64));
-    expect((row.guard_report_json as GuardReport).priceUsdE18).toBe("1897047900778");
-    expect((row.source_hashes_json as unknown[]).length).toBe(2);
-    expect(JSON.stringify(row.source_hashes_json)).not.toContain('"text"');
-
-    const sources = (await db.query<Record<string, unknown>>("select * from attestation_sources order by ordinal")).rows;
-    expect(sources.map((s) => [s.kind, s.pool, s.body])).toEqual([
-      ["token", null, '{"data":1}'],
-      ["candles", "poolA", '{"data":2}'],
-    ]);
-  });
-
-  it("stores a rejection without signature fields", async () => {
-    await sqlLog(exec).record(record("rejected"));
-    const row = (await db.query<Record<string, unknown>>("select * from attestations")).rows[0]!;
-    expect(row.decision).toBe("rejected");
-    expect(row.code).toBe("MintAuthorityActive");
-    expect(row.message_hex).toBeNull();
-    expect(row.price_usd_e18).toBeNull();
-  });
-
-  it("refuses an accepted decision without a signature, in code and in the schema", async () => {
-    expect(() => insertParams({ ...record("accepted"), signed: null })).toThrow(LogError);
-    expect(() => insertParams({ ...record("rejected"), signed: record("accepted").signed })).toThrow(LogError);
-
-    const params = insertParams(record("accepted"));
-    params[15] = null; // message_hex
-    await expect(exec((await import("@/server/log")).INSERT_SQL, params)).rejects.toThrow(/accepted_is_signed/);
-  });
-
-  it("writes nothing when any part of the statement fails", async () => {
-    const log = sqlLog(exec);
-    await log.record(record("accepted", "ef".repeat(32)));
-    // Same digest again: the unique index fails the whole statement, sources included.
-    await expect(log.record(record("accepted", "ef".repeat(32)))).rejects.toThrow(LogError);
-    expect((await db.query("select count(*)::int as n from attestations")).rows).toEqual([{ n: 1 }]);
-    expect((await db.query("select count(*)::int as n from attestation_sources")).rows).toEqual([{ n: 2 }]);
-  });
-
-  it("ping fails before the migration has run", async () => {
-    const empty = new PGlite();
-    const log = sqlLog(async (text, params) => (await empty.query<Record<string, unknown>>(text, [...params])).rows);
-    await expect(log.ping()).rejects.toThrow(LogError);
-    await expect(sqlLog(exec).ping()).resolves.toBeUndefined();
-  });
-});
+}
 
 /** The same read contract on both backends. */
 function readContract(name: string, make: () => Promise<AttestationLog>) {
@@ -211,9 +290,4 @@ function readContract(name: string, make: () => Promise<AttestationLog>) {
   });
 }
 
-readContract("Postgres via PGlite", async () => {
-  const db = new PGlite();
-  await db.exec(MIGRATION);
-  return sqlLog(async (text, params) => (await db.query<Record<string, unknown>>(text, [...params])).rows);
-});
 readContract("memory", async () => memoryLog());

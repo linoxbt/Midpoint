@@ -11,13 +11,15 @@
     "devnet-e2e": "tsx src/devnet-e2e.ts",
     "check-clusters": "tsx src/check-clusters.ts",
     "local-fund": "tsx src/local-fund.ts",
-    "record-replay": "tsx src/record-replay.ts"
+    "record-replay": "tsx src/record-replay.ts",
+    "migrate": "tsx src/migrate.ts"
   },
   "dependencies": {
     "@midpoint/core": "workspace:*",
     "@noble/curves": "^2.5.0",
     "@solana/spl-token": "^0.4.15",
-    "@solana/web3.js": "^1.99.0"
+    "@solana/web3.js": "^1.99.0",
+    "postgres": "^4.3.0"
   },
   "devDependencies": {
     "@types/node": "catalog:",

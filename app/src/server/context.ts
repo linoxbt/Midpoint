@@ -18,7 +18,7 @@ import { SolanaRpc } from "@midpoint/core/solana";
 
 import { getServerEnv, type ServerEnv } from "./env";
 import { type KvStore, memoryKv, memoryRateLimiter, type RateLimiter, upstashKv, upstashRateLimiter, upstashRedis } from "./limits";
-import { type AttestationLog, memoryLog, sqlLog } from "./log";
+import { type AttestationLog, memoryLog, postgresJsExecutor, sqlLog } from "./log";
 import type { ActionDeps } from "./services/actions";
 import type { AttestDeps } from "./services/attest";
 import { type AttestationReadDeps, type PriceDeps, READ_PER_IP_PER_MINUTE } from "./services/attestation";
@@ -62,7 +62,7 @@ function buildContext(env: ServerEnv): ServerContext {
     // Small pool: serverless instances each hold their own. prepare:false suits
     // transaction poolers (Supabase/Neon), which do not support prepared statements.
     const sql = postgres(env.DATABASE_URL, { max: 3, prepare: false, idle_timeout: 20, connect_timeout: 10 });
-    log = sqlLog((text, params) => sql.unsafe(text, params as never[]));
+    log = sqlLog(postgresJsExecutor(sql));
   } else {
     warnDev("DATABASE_URL is unset: attestations are kept in memory and lost on restart");
     log = memoryLog();

@@ -115,6 +115,22 @@ jobs:
     name: Web (typecheck, lint, test, build)
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # A real Postgres for the attestation-log tests and the migration runner:
+    # PGlite alone missed a postgres.js parameter-typing bug.
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v7
 
@@ -137,6 +153,13 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
+      - name: Migrations apply, and re-running them is a no-op
+        env:
+          DATABASE_URL: postgres://postgres:ci-only@localhost:5432/migrate_check
+        run: |
+          psql "$TEST_DATABASE_URL" -c "create database migrate_check"
+          pnpm --filter @midpoint/scripts migrate
+          pnpm --filter @midpoint/scripts migrate | grep -q "already applied"
       - run: pnpm build
 
       # The hard-coded genesis hashes and USDC mints, checked against the live
