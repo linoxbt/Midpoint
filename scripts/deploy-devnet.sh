@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the devnet program, deploys it with the deployer key as upgrade
-# authority, and initializes the config. Re-runnable: a second run upgrades
+# authority, publishes the IDL and initializes the config. Re-runnable: a second run upgrades
 # the program and re-verifies the config.
 #
 #   KEYS=~/midpoint-keys scripts/deploy-devnet.sh
@@ -22,6 +22,9 @@ DEPLOYER="$(solana-keygen pubkey "$KEYS/deployer.json")"
 echo "program  $PROGRAM_ID"
 echo "deployer $DEPLOYER ($(solana balance -u "$RPC" "$DEPLOYER"))"
 
+# Whatever happens next, put back the default (localnet) build the test
+# suites load.
+trap 'anchor build >/dev/null 2>&1 || echo "warning: run anchor build to restore the localnet build" >&2' EXIT
 anchor build -- --no-default-features --features devnet
 mkdir -p target/devnet
 cp target/deploy/midpoint.so target/devnet/midpoint.so
@@ -35,8 +38,12 @@ solana program deploy target/devnet/midpoint.so \
   --upgrade-authority "$KEYS/deployer.json" \
   --program-id target/deploy/midpoint-keypair.json
 
-# Restore the default (localnet) build the test suites load.
-anchor build >/dev/null
+# IDL: init once, upgrade on later runs.
+if anchor idl fetch --provider.cluster "$RPC" "$PROGRAM_ID" >/dev/null 2>&1; then
+  anchor idl upgrade -f target/idl/midpoint.json --provider.cluster "$RPC" --provider.wallet "$KEYS/deployer.json" "$PROGRAM_ID"
+else
+  anchor idl init -f target/idl/midpoint.json --provider.cluster "$RPC" --provider.wallet "$KEYS/deployer.json" "$PROGRAM_ID"
+fi
 
 pnpm --filter @midpoint/scripts init-config \
   --cluster devnet --rpc "$RPC" \
