@@ -42,3 +42,15 @@ description = "Solana mint addresses are public keys, not API keys"
 targetRules = ["generic-api-key"]
 regexTarget = "line"
 regexes = ['''"(?:token_mint|tokenMint|mint)"\s*:\s*"[1-9A-HJ-NP-Za-km-z]{32,44}",?\s*$''']
+
+# Public addresses in recorded API responses: Jupiter quotes name each pool in
+# `ammKey`, and CoinGecko candle URLs carry the mint in `token=`. Same bound as
+# above: only a 32-44 character base58 value (a public key) is allowed.
+[[allowlists]]
+description = "Public pool and mint addresses in recorded API data"
+targetRules = ["generic-api-key"]
+regexTarget = "match"
+regexes = [
+  '''^ammKey"\s*:\s*"[1-9A-HJ-NP-Za-km-z]{32,44}"$''',
+  '''^token=[1-9A-HJ-NP-Za-km-z]{32,44}[`&"]?$''',
+]

@@ -1,0 +1,34 @@
+{
+  "mint": "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+  "now": 1797090960,
+  "decision": "accepted",
+  "reason": null,
+  "pools": [
+    {
+      "address": "5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9",
+      "status": "used",
+      "reason": null,
+      "candleCount": 23,
+      "estimateUsdE18": "1896220363740"
+    },
+    {
+      "address": "31p1hptjhFo6ZD8oBqkfutNXQKGGPyi7YcEAfsyKW777",
+      "status": "ineligible",
+      "reason": "too_few_candles",
+      "candleCount": 1,
+      "estimateUsdE18": null
+    },
+    {
+      "address": "5Dp922oSaj9rdLHTxZzq1B7QV7KmwY7U7K1JNCRhc45J",
+      "status": "used",
+      "reason": null,
+      "candleCount": 6,
+      "estimateUsdE18": "1899689072703"
+    }
+  ],
+  "priceUsdE18": "1897047900778",
+  "liquidityUsdCents": "24027809",
+  "poolCount": 2,
+  "flags": 0,
+  "poolsHashHex": "9a560e2c6588cb73b90aa1f13e5dccb707348e1c8bf94cd90f49973aeac089f7"
+}

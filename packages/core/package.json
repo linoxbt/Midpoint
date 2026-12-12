@@ -14,7 +14,15 @@
     "./math": "./src/math.ts",
     "./price": "./src/price.ts",
     "./pools": "./src/pools.ts",
-    "./message": "./src/message.ts"
+    "./message": "./src/message.ts",
+    "./decimal": "./src/decimal.ts",
+    "./http": "./src/http.ts",
+    "./coingecko": "./src/coingecko.ts",
+    "./jupiter": "./src/jupiter.ts",
+    "./solana": "./src/solana.ts",
+    "./guards": "./src/guards.ts",
+    "./evaluate": "./src/evaluate.ts",
+    "./attest": "./src/attest.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit",
@@ -27,6 +35,7 @@
     "vitest": "catalog:"
   },
   "dependencies": {
+    "@noble/curves": "^2.5.0",
     "@noble/hashes": "^2.5.0"
   }
 }
