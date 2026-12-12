@@ -1,0 +1,28 @@
+[toolchain]
+anchor_version = "1.2.2"
+solana_version = "4.1.2"
+
+[features]
+resolution = true
+skip-lint = false
+
+# One program ID on every cluster. The deploy keypair lives in
+# target/deploy/midpoint-keypair.json and is never committed.
+[programs.localnet]
+midpoint = "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC"
+
+[programs.devnet]
+midpoint = "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC"
+
+[programs.mainnet]
+midpoint = "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC"
+
+[provider]
+cluster = "localnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+# LiteSVM suites load target/deploy/midpoint.so: run `anchor build` first.
+test = "cargo test -p midpoint"
+
+[hooks]

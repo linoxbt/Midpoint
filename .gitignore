@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build output
+target/
+dist/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# Anchor / Solana
+.anchor/
+test-ledger/
+.surfpool/
+
+# Secrets: never commit keys or env files
+.env
+.env.*
+!.env.example
+keys/
+*-keypair.json
+id.json
+
+# Tooling
+coverage/
+.vercel/
+.turbo/
+.DS_Store
+*.log
+*.pem

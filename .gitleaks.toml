@@ -1,0 +1,35 @@
+# gitleaks configuration for Midpoint.
+# Extends the default ruleset and adds rules for the secrets this project
+# handles. Run: gitleaks git --redact (history) or the pre-commit hook.
+
+title = "midpoint"
+
+[extend]
+useDefault = true
+
+# A Solana keypair file is a JSON array of 64 byte values.
+[[rules]]
+id = "solana-keypair-json"
+description = "Solana keypair JSON (64-byte secret key array)"
+regex = '''\[\s*(?:\d{1,3}\s*,\s*){63}\d{1,3}\s*\]'''
+keywords = ["["]
+
+# A base58 Ed25519 secret key (64 bytes) is 87 or 88 base58 characters.
+[[rules]]
+id = "base58-ed25519-secret"
+description = "Base58-encoded 64-byte Ed25519 secret key"
+regex = '''(?i)(?:secret|private|attester)[\w-]*\s*[:=]\s*["']?([1-9A-HJ-NP-Za-km-z]{86,88})["']?'''
+secretGroup = 1
+keywords = ["secret", "private", "attester"]
+
+[[rules]]
+id = "coingecko-api-key"
+description = "CoinGecko API key"
+regex = '''(?i)(?:coingecko|x-cg-pro-api-key)[\w-]*\s*[:=]\s*["']?(CG-[A-Za-z0-9]{20,})["']?'''
+secretGroup = 1
+keywords = ["cg-"]
+
+[allowlist]
+description = "Placeholders and public test vectors"
+regexes = ['''REPLACE_ME''', '''REPLACE_WITH_PROGRAM_ID''']
+paths = ['''\.env\.example$''', '''pnpm-lock\.yaml$''', '''Cargo\.lock$''']

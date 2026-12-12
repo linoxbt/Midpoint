@@ -1,0 +1,21 @@
+{
+  "name": "midpoint",
+  "private": true,
+  "description": "Settle large OTC trades in thin Solana tokens at a signed, manipulation-checked reference price, in one atomic transaction.",
+  "license": "MIT",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22 <23"
+  },
+  "scripts": {
+    "prepare": "git config core.hooksPath .githooks || true",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm -r test",
+    "dev": "pnpm --filter @midpoint/app dev",
+    "program:build": "anchor build",
+    "program:test": "cargo test -p midpoint",
+    "secrets:scan": "gitleaks git --redact --no-banner --config .gitleaks.toml"
+  }
+}

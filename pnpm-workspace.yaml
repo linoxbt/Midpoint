@@ -1,0 +1,14 @@
+packages:
+  - packages/*
+  - app
+
+# Shared dependency versions. Reference with "catalog:" in package.json.
+catalog:
+  "@types/node": ^22.20.8
+  typescript: ~6.0.3
+  vitest: ^5.1.2
+
+# Native build scripts pnpm may skip (prebuilt binaries are used instead).
+ignoredBuiltDependencies:
+  - sharp
+  - unrs-resolver
