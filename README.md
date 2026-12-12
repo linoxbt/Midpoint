@@ -3,12 +3,209 @@
 Settle large OTC trades in thin Solana tokens at a signed, manipulation-checked
 reference price, in one atomic transaction.
 
-> Status: phase 6 (verification page, Blinks, Pump Test replay). Create,
-> take (in the app and through the Blink), settle, verify and cancel pass end
-> to end in a browser against the devnet build on a local validator. The
-> program is deployed on devnet at `8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`
-> with its config initialized, and a devnet deal gets a signed price from
-> `/api/attest`; settling on devnet waits for devnet USDC in the buyer wallet.
+Selling $40,000 of a thin token on a DEX can lose a fifth of its value to price
+impact. Midpoint lets a seller and a buyer who have already found each other
+trade at a reference price instead: the seller escrows tokens with a discount
+and a minimum, the buyer sets a maximum, and one transaction pays the seller
+and delivers the tokens, or does nothing. The price comes from CoinGecko pool
+data and is signed only if it passes four manipulation checks.
+
+> **Status (2026-12-12).** The program is live on devnet at
+> `8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`, and a devnet deal gets a
+> signed price. Create, take (in the app and through a Blink), settle, verify
+> and cancel pass end to end in a browser against the devnet build on a local
+> validator. Settlement on devnet itself and the mainnet deployment are next.
+
+## How it works
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Seller
+    actor Buyer
+    participant App as Midpoint app (Next.js)
+    participant CG as CoinGecko onchain API
+    participant P as Midpoint program
+    Seller->>App: paste mint; preview token rules and price checks
+    App->>CG: token + top pools, 1-minute candles per pool
+    Seller->>P: create_deal (tokens into escrow, discount, minimum USDC, optional buyer)
+    Buyer->>App: open the deal link or Blink, set a maximum USDC
+    App->>P: read deal and config from chain
+    App->>CG: fresh token snapshot and candles
+    App-->>Buyer: 232-byte message signed by the attester (only if all four guards pass), logged first
+    Buyer->>P: one transaction: Ed25519 verify + take
+    P-->>Seller: USDC (price x amount x (1 - discount))
+    P-->>Buyer: the escrowed tokens
+```
+
+- The **price signer** (`POST /api/attest`) reads CoinGecko, runs the guards,
+  writes the decision and every raw response to a Postgres log, and only then
+  signs. It signs a price for one deal, never a transfer.
+- The **program** checks that the instruction just before `take` is an Ed25519
+  verification of exactly the message it rebuilds from on-chain state (deal,
+  mint, program, cluster, expiry, price), by the attester in its config. It then
+  computes the payment and checks it against both limits. Only the program
+  moves funds.
+- Anyone can **verify** a settled deal in the browser: the signature, the
+  signer, the binding to the deal, the payment and the pool list are checked
+  against chain data and the logged CoinGecko responses.
+
+## How the CoinGecko API is used
+
+Every signed price is computed from CoinGecko's onchain (GeckoTerminal) data,
+on the Analyst plan:
+
+| Endpoint | Used for |
+| --- | --- |
+| `GET /onchain/networks/solana/tokens/{mint}?include=top_pools` | The token's name and symbol, and its pools with reserves, pool age, DEX and live price. |
+| `GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=1&limit=…&currency=usd&token={mint}` | Thirty 1-minute candles per pool, for the estimate and the spike check. |
+
+**Methodology.** Up to five pools, largest reserves first, are eligible if
+they hold at least $10,000, are at least 30 minutes old and traded in at least
+5 of the last 30 minutes. For each pool, the estimate is the volume-weighted
+mean of (high + low + close) / 3 over those thirty candles. The reference price
+is the reserve-weighted mean of the estimates of the pools that remain. It is a
+candle-based estimate, not a trade-level VWAP.
+
+**The four guards.** A price is signed only if:
+
+1. **Enough liquidity:** at least $50,000 of reserves across the pools used.
+2. **No single pool spiking:** a pool whose live price is more than 8% from its
+   own 30-minute estimate is excluded; if excluded pools held more than half of
+   the reserves, nothing is signed.
+3. **Pools agree:** with two or more pools, the estimates may differ by at most 15%.
+4. **Token rules:** no mint or freeze authority, a supported token program and
+   only allowed extensions.
+
+All arithmetic is exact (decimal strings, never binary floats). Responses are
+cached for 15 seconds; each attestation costs at most six CoinGecko calls.
+
+**The Pump Test** (`/replay`) runs a real spike through the same code: Punch on
+PumpSwap, 11 Dec 2026. At 08:03 UTC the guards would sign at $0.0006234; at
+08:13 UTC the pool closed 210.6% above its estimate and they refuse. The page is
+labelled HISTORICAL REPLAY and cannot sign.
+
+CoinGecko is credited ("Powered by Coingecko API") on every screen that shows
+its data.
+
+## How Solana is used
+
+- **An Anchor program** (`programs/midpoint`, Anchor 1.2, SBPF v3) with five
+  instructions: `initialize_config`, `set_config`, `create_deal`, `take`,
+  `cancel`. Tokens sit in a vault owned by the deal account until `take` or
+  `cancel`.
+- **Ed25519 signature verification through the instructions sysvar:** `take`
+  reads the preceding native Ed25519 instruction and requires it to verify
+  exactly the 232-byte message rebuilt from chain state, with every offset
+  inside that instruction. `take` must be called at the top level, not through
+  CPI.
+- **Atomic settlement:** USDC to the seller and tokens to the buyer in one
+  transaction, after both the seller's minimum and the buyer's maximum hold.
+- **SPL Token and Token-2022:** the `token2022` build accepts Token-2022 mints
+  with metadata-only extensions (pump.fun-style tokens); the classic build
+  refuses them.
+- **Solana Actions (Blinks):** `/actions.json` and `/api/actions/deal/{deal}`
+  let a wallet or X unfurl a deal and take it.
+- **In-browser verification** reads the settlement transaction and deal account
+  from RPC and checks the Ed25519 signature with `@noble/curves`.
+
+## Setup
+
+Prerequisites: Node 22 with pnpm 10 (Corepack), Rust 1.89, Solana CLI 4.1.2,
+Anchor 1.2.2, and [gitleaks](https://github.com/gitleaks/gitleaks) 8.30+ for the
+pre-commit hook.
+
+```sh
+pnpm install                       # also points git at .githooks (gitleaks pre-commit)
+cp .env.example app/.env.local     # fill in values; never commit them
+anchor build                       # the program (localnet build)
+pnpm test                          # TypeScript suites; see "Checks" for the program suites
+pnpm dev                           # the app on http://localhost:3000
+```
+
+Every variable is described in [`.env.example`](.env.example). For local
+development against devnet, `ATTESTER_MODE=fixture` needs no CoinGecko key:
+prices then come from a recorded BONK market and every screen says SIMULATED
+TEST DATA. `ATTESTER_MODE=live` needs `COINGECKO_API_KEY`, and is the only mode
+allowed on mainnet.
+
+## Deployed addresses
+
+| | Devnet | Mainnet-beta |
+| --- | --- | --- |
+| Program | [`8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`](https://explorer.solana.com/address/8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC?cluster=devnet) | not yet deployed |
+| Config PDA | [`GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6`](https://explorer.solana.com/address/GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6?cluster=devnet) | |
+| Attester | `BuVx1NcZQpMZs6yWYJY99d7wF3eZGZZC1WN8vwqmTvwj` | |
+| Admin | `GPCFfBVrVFYruboQaRJb59DbVZZUNikddr5xAgkXLQPr` | |
+| USDC | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
+| IDL | published (`anchor idl fetch`) | |
+| App | | |
+
+## Security model and known limitations
+
+- **The attester is trusted for one thing:** that the price it signs passed the
+  guards on CoinGecko data. It cannot move funds, change a deal's terms or sign
+  for another deal, mint, program, cluster or time. Its signature lasts 180
+  seconds. Both parties' limits hold whatever it signs. Every decision is logged
+  with the raw responses before a signature leaves the server, and anyone can
+  re-check a settled deal from public data.
+- **Upgrade authority and admin** are single keys for the hackathon (deployer
+  and a separate admin). Production would move both to a Squads multisig.
+- **Admin powers:** pause new settlements, rotate the attester, hand over admin.
+  Admin cannot move escrowed funds; sellers can always cancel, even while paused.
+- **Open deals can be taken by anyone at the signed price.** The seller's
+  minimum still holds, but the form recommends naming the buyer.
+- **The price is a 30-minute candle estimate.** A patient attacker who moves
+  several pools for half an hour, or a market that genuinely reprices, is not
+  stopped by the guards; the seller's minimum and the buyer's maximum are the
+  final protection. Thin markets below $50,000 of reserves are refused.
+- **CoinGecko is the single price source.** Jupiter's price is shown beside it
+  on the verification page but does not gate signing.
+- **Not audited.** No independent audit or fuzzing yet. Deployed with small
+  amounts only.
+- **Replay data** in `/replay` comes from GeckoTerminal's public API, which
+  serves the same data as CoinGecko's onchain API; pool reserves and the mint
+  account there are current, not historical.
+
+## Screenshots
+
+Captured from the devnet build on a local validator, in fixture mode (the
+SIMULATED TEST DATA badge). Regenerate with `app/e2e/readme-shots.mjs`.
+
+| Seller: the price check before creating a deal | Buyer: the deal page and take |
+| --- | --- |
+| ![Price check preview: four guards and the pools used](docs/screenshots/1-seller-price-check.png) | ![Deal page with both limits and the take button](docs/screenshots/2-buyer-take.png) |
+| **After settlement: verified in the browser** | **The Pump Test: a real spike, refused** |
+| ![All six verification checks passed](docs/screenshots/3-verification.png) | ![Replay chart: would sign at 08:03, refused at 08:13](docs/screenshots/4-pump-test-replay.png) |
+
+## Test results
+
+Run on 2026-12-12; CI runs the same on every push.
+
+| Command | Result |
+| --- | --- |
+| `cargo test -p midpoint` (LiteSVM, default build) | 87 passed |
+| `cargo test -p midpoint --features token2022` | 89 passed |
+| `pnpm --filter @midpoint/core test` | 327 passed |
+| `TEST_DATABASE_URL=… pnpm --filter @midpoint/app test` (with a real Postgres) | 104 passed |
+| `pnpm --filter @midpoint/app e2e` (two browser sessions, local validator) | create, take, take via Blink, verify, cancel: passed |
+| `pnpm --filter @midpoint/scripts devnet-e2e` (devnet) | signed price for a devnet deal, all six bindings checked |
+| `pnpm secrets:scan` (gitleaks, full history) | no leaks |
+
+The program suites cover the spec's cases P1 to P33, the TypeScript suites S1
+to S14; the settlement math and message encoding are checked against golden
+vectors from an independent Python implementation.
+
+## Attribution
+
+Price data: [Powered by Coingecko API](https://www.coingecko.com/en/api).
+Indicative quotes and the second price source: [Jupiter](https://jup.ag).
+Reference prices, guard results and savings shown in the app are Midpoint's own
+calculations. Midpoint is not a broker and gives no investment advice.
+
+---
+
+# Reference
 
 ## Layout
 
@@ -17,8 +214,8 @@ reference price, in one atomic transaction.
 | `programs/midpoint` | Anchor program (Rust): five instructions, token rules, Ed25519 attestation check, settlement math. |
 | `test-programs/cpi-proxy` | Test-only program that calls `take` through CPI (suite P18). Never deployed. |
 | `packages/core` | `@midpoint/core`: shared TypeScript (guard config, clusters, settlement math, attestation message, `pools_hash`, price encoding, exact decimals, CoinGecko/Jupiter/RPC clients, mint and deal decoding, the guard pipeline and signing). |
-| `app` | `@midpoint/app`: Next.js app: API routes (`/api/preview`, `/api/attest`, `/api/quote`), the attestation log (`app/db/migrations`), rate limits, and the UI: `/` (pitch), `/new` (seller), `/d/[deal]` (buyer, cancel, settled summary). `app/e2e` holds the browser end-to-end test. |
-| `scripts` | `@midpoint/scripts`: operator scripts (attester key, config init, devnet end-to-end check, live cluster-constant check) and the Python reference generators. |
+| `app` | `@midpoint/app`: Next.js app: API routes (`/api/preview`, `/api/attest`, `/api/quote`), the attestation log (`app/db/migrations`), rate limits, and the UI: `/` (pitch), `/new` (seller), `/d/[deal]` (buyer, cancel, settled summary). `app/e2e` holds the browser end-to-end test and the README screenshot script. |
+| `scripts` | `@midpoint/scripts`: operator scripts (attester key, config init, `set-config` admin changes, database migrations, devnet end-to-end check, live cluster-constant check, Pump Test recording), the devnet and mainnet deploy scripts, and the Python reference generators. |
 | `test-vectors` | Golden vectors shared by the Rust and TypeScript suites, generated by `scripts/gen_test_vectors.py`. |
 
 ## Toolchain
@@ -32,16 +229,6 @@ reference price, in one atomic transaction.
 
 Mainnet and devnet have disabled deploys of SBPF v0–v2 programs, so the program
 builds as SBPF v3 (Anchor 1.2's default).
-
-## Setup
-
-```sh
-pnpm install                 # also points git at .githooks (gitleaks pre-commit)
-cp .env.example app/.env.local   # fill in values; never commit them
-```
-
-The pre-commit hook needs [gitleaks](https://github.com/gitleaks/gitleaks) 8.30+
-on your `PATH`, and refuses the commit without it.
 
 ## Checks
 
@@ -184,6 +371,86 @@ validator path opens a websocket that fails behind TLS-intercepting proxies.
 `RPC_URL` (server) and `NEXT_PUBLIC_RPC_URL` (browser) must be different
 endpoints; the server refuses to start otherwise, so a paid RPC key never
 reaches the browser.
+
+## Deploying to mainnet
+
+Use three new keys made for mainnet (for example in `~/midpoint-keys-mainnet`,
+mode 700), never the devnet ones. The deployer needs about 1.9 SOL: the program
+rent (about 0.93 SOL for the 359 KB Token-2022 build) is kept, the same again
+is lent to a temporary upload buffer and refunded, plus fees.
+
+```sh
+CONFIRM=mainnet TOKEN2022=true KEYS=~/midpoint-keys-mainnet \
+  RPC_URL='https://mainnet.helius-rpc.com/?api-key=…' scripts/deploy-mainnet.sh
+```
+
+The script refuses to run without `CONFIRM=mainnet` and an explicit
+`TOKEN2022`, on an RPC whose genesis hash is not mainnet-beta's, with the
+devnet keys, or with too little SOL (it says how much more to send). It builds
+`--features mainnet[,token2022]`, deploys through RPC, dumps the deployed
+program and compares it byte for byte with the build, publishes the IDL,
+initializes the config with mainnet USDC, hands admin to `admin.json`, and
+prints the environment variables for the app. Re-running it upgrades the
+program and re-checks the config.
+
+## Deploying the app
+
+The app is a standard Next.js project in `app/` inside a pnpm workspace. On
+Vercel: import the repository, set the root directory to `app` (Vercel installs
+the workspace from the repository root), and set these environment variables
+for Production:
+
+| Variable | Value |
+| --- | --- |
+| `SOLANA_CLUSTER`, `NEXT_PUBLIC_SOLANA_CLUSTER` | `mainnet-beta` (or `devnet`) |
+| `RPC_URL` | Paid RPC (Helius or Triton). Server only. |
+| `NEXT_PUBLIC_RPC_URL` | A different, public or domain-restricted RPC for the wallet. |
+| `NEXT_PUBLIC_PROGRAM_ID` | The deployed program ID. |
+| `NEXT_PUBLIC_APP_URL` | The public URL, used in Blinks and share links. |
+| `ATTESTER_SECRET_KEY` | From `attester.env`. Server only. |
+| `ATTESTER_MODE` | `live` (`fixture` is refused on mainnet). |
+| `TOKEN2022_ENABLED` | Must match the deployed build. |
+| `COINGECKO_API_KEY` | Analyst key. Server only. |
+| `JUPITER_API_KEY` | Optional. Server only. |
+| `DATABASE_URL` | Postgres (Supabase or Neon), with TLS. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis for rate limits. |
+
+Create the attestation log once, before the first deploy (re-running is safe;
+a changed migration that was already applied is refused):
+
+```sh
+DATABASE_URL='postgres://…' pnpm --filter @midpoint/scripts migrate
+```
+
+On startup the server checks the cluster, USDC mint, program, config attester
+and database, and refuses to serve if any check fails; the reason is in the
+function logs.
+
+## Operations
+
+All admin changes go through `set-config`, signed by the admin key. It shows
+the change, sends one transaction and reads the config back:
+
+```sh
+S="pnpm --filter @midpoint/scripts set-config -- --cluster mainnet-beta \
+  --program-id <ID> --admin ~/midpoint-keys-mainnet/admin.json"
+$S --pause                 # stop create_deal and take (cancel still works)
+$S --unpause
+$S --attester <PUBKEY>     # rotate the price signer
+$S --new-admin <PUBKEY>    # hand admin to another key
+```
+
+Add `--dry-run` to see the change without sending it.
+
+- **Something looks wrong** (bad prices, a suspected key leak, a bug): pause
+  first. Sellers can still cancel and get their tokens back while paused.
+- **Rotating the attester:** `gen-attester-key` for a new key, set its
+  `ATTESTER_SECRET_KEY` on the host and redeploy, then `set-config --attester`.
+  Signatures from the old key stop being accepted at once; prices in flight
+  expire within 180 seconds anyway.
+- **Upgrade authority:** the deployer key can replace the program. Keep it
+  offline after the deploy, or move it to a multisig with
+  `solana program set-upgrade-authority`.
 
 ## The screens
 

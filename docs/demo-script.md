@@ -1,0 +1,37 @@
+# Demo video script (2:30, under the 3:00 limit)
+
+Record on mainnet, with the live settlement, at 1920×1080. Two browser
+profiles: **Seller** and **Buyer**, each with its own wallet. Keep the
+CoinGecko credit visible whenever a price is on screen.
+
+## Before recording
+
+- A real long-tail token that passes the guards right now: check it at
+  `/new` first (all four guards green, at least $50,000 of reserves).
+- Seller wallet: about $5–20 of that token and 0.02 SOL for fees.
+- Buyer wallet: enough USDC to cover the payment and 0.02 SOL.
+- Tabs open: Jupiter (same token, same size as the deal, for the price impact),
+  `/new` in the Seller profile, Solana Explorer, `/replay`.
+- Close notifications; zoom the browser to 110% so text reads in the video.
+
+## Shots
+
+| Time | Screen | Do | Say |
+| --- | --- | --- | --- |
+| 0:00 | Jupiter | Quote a $40,000 sale of the token. Point at the price impact. | "Selling $40,000 of a thin token on a DEX loses about a fifth to price impact. If you already have a buyer, you shouldn't pay that." |
+| 0:15 | `/` | One second on the home page. | "Midpoint settles that trade at a manipulation-checked reference price, in one transaction." |
+| 0:25 | `/new` (Seller) | Paste the mint. Wait for the price check. Point at the four guards and the pools. | "CoinGecko's onchain data: the token's pools, thirty 1-minute candles each. Four checks: enough liquidity, no pool spiking, pools agree, safe token rules." |
+| 0:40 | `/new` | Enter the amount, a 3% discount and a minimum USDC. Paste the buyer's wallet. Escrow; approve in the wallet. | "The tokens go into escrow with my discount and my minimum. I name the buyer, so nobody else can take it." |
+| 0:55 | Share panel | Copy the deal link. Show the Blink link. | "I send the buyer a link, or post it as a Blink." |
+| 1:00 | `/d/[deal]` (Buyer) | Open the link. Set a maximum. Point at the savings meter. Take; approve. | "The buyer sets the most they'll pay. The app gets a price signed for this exact deal, valid three minutes. One transaction: the program checks the signature, both limits, and swaps." |
+| 1:25 | Explorer | Open the transaction. Show the Ed25519 instruction, then `take`, then the two transfers. | "The signature check, then take. USDC to the seller, tokens to the buyer, or nothing happens." |
+| 1:40 | Deal page, verification | Scroll to "Verify it yourself". Show the six checks and the logged CoinGecko responses. | "Anyone can re-check it: the signature, the signer, the payment math, and the exact CoinGecko responses the price came from, by their hashes." |
+| 1:50 | `/replay` | Play the Pump Test. Stop at 08:03 (would sign), then 08:13 (refused, 210% spike). | "Here's a real spike from 11 December. The same code would have signed at 08:03. Ten minutes later the pool closed 210% above its estimate, and it refuses." |
+| 2:15 | Deal page, settled | Show the savings against the Jupiter quote. | "The seller saved the price impact. The signer only signs a price; the program enforces both limits and moves the funds. Built on CoinGecko's API and Solana." |
+| 2:28 | End card | Repo URL, live URL, "Powered by Coingecko API". | — |
+
+## After recording
+
+- Check the video is 3:00 or less, and that no wallet seed, key or `.env`
+  value is on screen at any point.
+- Put the settlement transaction link in the README's Deployed addresses table.

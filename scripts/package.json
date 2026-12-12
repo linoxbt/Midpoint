@@ -12,7 +12,8 @@
     "check-clusters": "tsx src/check-clusters.ts",
     "local-fund": "tsx src/local-fund.ts",
     "record-replay": "tsx src/record-replay.ts",
-    "migrate": "tsx src/migrate.ts"
+    "migrate": "tsx src/migrate.ts",
+    "set-config": "tsx src/set-config.ts"
   },
   "dependencies": {
     "@midpoint/core": "workspace:*",
