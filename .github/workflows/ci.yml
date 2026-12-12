@@ -75,16 +75,17 @@ jobs:
       - name: rustfmt
         run: cargo fmt --all -- --check
 
+      # A fresh checkout has no program keypair; anchor build creates a
+      # throwaway one and leaves declare_id! unchanged.
+      - name: anchor build
+        run: anchor build
+
+      # After anchor build: the LiteSVM tests embed target/deploy/midpoint.so.
       - name: clippy (localnet, devnet, mainnet + token2022)
         run: |
           cargo clippy -p midpoint --all-targets -- -D warnings
           cargo clippy -p midpoint --no-default-features --features devnet -- -D warnings
           cargo clippy -p midpoint --no-default-features --features mainnet,token2022 -- -D warnings
-
-      # A fresh checkout has no program keypair; anchor build creates a
-      # throwaway one and leaves declare_id! unchanged.
-      - name: anchor build
-        run: anchor build
 
       - name: Program tests (unit + LiteSVM)
         run: cargo test -p midpoint
