@@ -9,13 +9,14 @@
     "gen-attester-key": "tsx src/gen-attester-key.ts",
     "init-config": "tsx src/init-config.ts",
     "devnet-e2e": "tsx src/devnet-e2e.ts",
-    "check-clusters": "tsx src/check-clusters.ts"
+    "check-clusters": "tsx src/check-clusters.ts",
+    "local-fund": "tsx src/local-fund.ts"
   },
   "dependencies": {
     "@midpoint/core": "workspace:*",
     "@noble/curves": "^2.5.0",
     "@solana/spl-token": "^0.4.15",
-    "@solana/web3.js": "^1.98.4"
+    "@solana/web3.js": "^1.99.0"
   },
   "devDependencies": {
     "@types/node": "catalog:",

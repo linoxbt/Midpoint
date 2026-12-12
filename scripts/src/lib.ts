@@ -78,8 +78,24 @@ export async function connect(args: Map<string, string>): Promise<ClusterConnect
   if (cluster === "localnet") throw new Error("scripts run against devnet or mainnet-beta");
   const url = args.get("rpc") ?? process.env.RPC_URL ?? PUBLIC_RPC[cluster];
   const connection = new Connection(url, "confirmed");
+  if (args.has("local-validator")) {
+    // Rehearsal: a solana-test-validator running the devnet build has its own
+    // genesis hash. Allowed only on this machine, so it can never mask a
+    // wrong remote RPC.
+    if (!isLoopbackUrl(url)) throw new Error("--local-validator needs an RPC on localhost or 127.0.0.1");
+    return { cluster, connection };
+  }
   assertClusterMatches(cluster, { genesisHash: await connection.getGenesisHash() });
   return { cluster, connection };
+}
+
+export function isLoopbackUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname;
+    return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  } catch {
+    return false;
+  }
 }
 
 export function toWeb3(ix: Instruction): TransactionInstruction {

@@ -20,6 +20,8 @@ export const serverEnvSchema = z
   .object({
     SOLANA_CLUSTER: z.enum(DEPLOY_CLUSTERS),
     RPC_URL: httpsOrLocalUrl,
+    /** The browser's copy of SOLANA_CLUSTER (inlined at build); must match it. */
+    NEXT_PUBLIC_SOLANA_CLUSTER: z.enum(DEPLOY_CLUSTERS),
     NEXT_PUBLIC_RPC_URL: httpsOrLocalUrl,
     NEXT_PUBLIC_PROGRAM_ID: nonEmpty.refine(isBase58Pubkey, { message: "must be a base58 address" }),
     NEXT_PUBLIC_APP_URL: httpsOrLocalUrl,
@@ -63,6 +65,13 @@ export const serverEnvSchema = z
         code: "custom",
         path: ["ATTESTER_MODE"],
         message: "fixture mode is refused when SOLANA_CLUSTER=mainnet-beta",
+      });
+    }
+    if (env.NEXT_PUBLIC_SOLANA_CLUSTER !== env.SOLANA_CLUSTER) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["NEXT_PUBLIC_SOLANA_CLUSTER"],
+        message: "must equal SOLANA_CLUSTER: the browser and the signer must use the same cluster",
       });
     }
     if (env.NEXT_PUBLIC_RPC_URL === env.RPC_URL) {

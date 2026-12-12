@@ -25,7 +25,8 @@
     "./attest": "./src/attest.ts",
     "./pda": "./src/pda.ts",
     "./instructions": "./src/instructions.ts",
-    "./fixture-market": "./src/fixture-market.ts"
+    "./fixture-market": "./src/fixture-market.ts",
+    "./idl": "./idl/midpoint.json"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit",

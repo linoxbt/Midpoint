@@ -5,8 +5,7 @@
  * or below the data it covers. Render it next to every data set that shows
  * CoinGecko data; never on pages that show none.
  */
-export const COINGECKO_ATTRIBUTION_URL =
-  "https://www.coingecko.com/en/api/?utm_source=midpoint&utm_medium=referral";
+export const COINGECKO_ATTRIBUTION_URL = "https://www.coingecko.com/en/api/?utm_source=midpoint&utm_medium=referral";
 
 export function CoinGeckoAttribution({ className = "" }: { className?: string }) {
   return (

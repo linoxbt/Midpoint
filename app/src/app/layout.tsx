@@ -1,16 +1,22 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { IBM_Plex_Mono, Instrument_Sans } from "next/font/google";
 import Link from "next/link";
+
+import { ClusterTag } from "@/components/cluster-tag";
+import { Mark } from "@/components/mark";
+import { Providers } from "@/components/providers";
+import { WalletButton } from "@/components/wallet-button";
+
 import "./globals.css";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const instrument = Instrument_Sans({
+  variable: "--font-instrument",
   subsets: ["latin"],
 });
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const plexMono = IBM_Plex_Mono({
+  variable: "--font-plex-mono",
   subsets: ["latin"],
+  weight: ["400", "500"],
 });
 
 export const metadata: Metadata = {
@@ -24,22 +30,32 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}>
+    <html lang="en" className={`${instrument.variable} ${plexMono.variable} h-full antialiased`}>
       <body className="flex min-h-full flex-col">
-        <header className="border-b border-border">
-          <nav className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-            <Link href="/" className="font-semibold tracking-tight">
-              Midpoint
-            </Link>
-            <span className="text-xs text-muted">Solana · USDC settlement</span>
-          </nav>
-        </header>
-        <main className="mx-auto w-full max-w-5xl flex-1 px-6 py-12">{children}</main>
-        <footer className="border-t border-border">
-          <div className="mx-auto max-w-5xl px-6 py-4 text-xs text-muted">
-            Reference prices, guard results and savings are Midpoint&apos;s own calculations.
-          </div>
-        </footer>
+        <Providers>
+          <header className="border-b border-rule bg-surface">
+            <nav className="mx-auto flex max-w-6xl items-center gap-4 px-5 py-3 sm:gap-6 sm:px-8">
+              <Link href="/" className="flex items-center gap-2 font-semibold tracking-tight">
+                <Mark />
+                Midpoint
+              </Link>
+              <Link href="/new" className="hidden text-sm whitespace-nowrap text-slate hover:text-ink sm:inline">
+                New deal
+              </Link>
+              <div className="ml-auto flex items-center gap-3 sm:gap-4">
+                <ClusterTag />
+                <WalletButton />
+              </div>
+            </nav>
+          </header>
+          <main className="mx-auto w-full max-w-6xl flex-1 px-5 py-10 sm:px-8 sm:py-14">{children}</main>
+          <footer className="border-t border-rule">
+            <div className="mx-auto max-w-6xl px-5 py-5 text-xs leading-relaxed text-slate sm:px-8">
+              Reference prices, guard results and savings shown here are Midpoint&apos;s own calculations. Midpoint is not a broker and
+              gives no investment advice.
+            </div>
+          </footer>
+        </Providers>
       </body>
     </html>
   );

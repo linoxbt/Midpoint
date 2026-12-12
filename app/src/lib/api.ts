@@ -1,0 +1,130 @@
+/**
+ * Typed calls to the app's own API routes. Bodies mirror
+ * app/src/server/services/*; amounts arrive as decimal strings.
+ */
+import type { GuardReport } from "@midpoint/core/guards";
+
+export interface ApiErrorBody {
+  error: { code: string; message: string };
+}
+
+export interface Labelled {
+  simulated: boolean;
+  notice?: string;
+}
+
+export interface PreviewToken {
+  mint: string;
+  name: string | null;
+  symbol: string | null;
+  program: "spl-token" | "token-2022" | null;
+  decimals: number | null;
+  supply: string | null;
+  mintAuthority: string | null;
+  freezeAuthority: string | null;
+  extensions: number[];
+  rulesOk: boolean;
+  rulesCode: string | null;
+  rulesMessage: string | null;
+}
+
+export interface PreviewBody extends Labelled {
+  guardReport: GuardReport;
+  token: PreviewToken;
+}
+
+export interface AttestArgsBody {
+  priceUsdE18: string;
+  liquidityUsdCents: string;
+  poolCount: number;
+  poolsHashHex: string;
+  method: number;
+  flags: number;
+  windowSecs: number;
+  issuedAt: string;
+  expiresAt: string;
+}
+
+export interface AttestOkBody extends Labelled {
+  messageB64: string;
+  signatureB64: string;
+  attesterPubkey: string;
+  args: AttestArgsBody;
+  guardReport: GuardReport;
+  expiresAt: number;
+}
+
+export interface AttestRejectedBody extends Labelled {
+  rejected: true;
+  guardReport: GuardReport;
+}
+
+export type QuoteSide =
+  | {
+      ok: true;
+      inAmount: string;
+      outAmount: string;
+      priceImpact: string;
+      venues: string[];
+    }
+  | { ok: false; error: string };
+
+export interface QuoteBody {
+  asOf: string;
+  label: string;
+  sell: QuoteSide;
+  buy: QuoteSide | null;
+}
+
+export type ApiResult<T> = { ok: true; status: number; body: T } | { ok: false; status: number; error: ApiErrorBody["error"] };
+
+async function call<T>(input: string, init?: RequestInit): Promise<ApiResult<T>> {
+  let res: Response;
+  try {
+    res = await fetch(input, { ...init, cache: "no-store" });
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      error: {
+        code: "Network",
+        message: "could not reach the Midpoint server",
+      },
+    };
+  }
+  const body = (await res.json().catch(() => null)) as (T & Partial<ApiErrorBody>) | null;
+  if (!body)
+    return {
+      ok: false,
+      status: res.status,
+      error: {
+        code: "InvalidResponse",
+        message: `server answered ${res.status}`,
+      },
+    };
+  if (body.error) return { ok: false, status: res.status, error: body.error };
+  return { ok: true, status: res.status, body };
+}
+
+export function fetchPreview(mint: string, signal?: AbortSignal): Promise<ApiResult<PreviewBody>> {
+  return call(`/api/preview?mint=${encodeURIComponent(mint)}`, { signal });
+}
+
+export function fetchQuote(mint: string, amount: bigint, payment: bigint | null, signal?: AbortSignal): Promise<ApiResult<QuoteBody>> {
+  const q = new URLSearchParams({ mint, amount: amount.toString() });
+  if (payment !== null && payment > 0n) q.set("payment", payment.toString());
+  return call(`/api/quote?${q}`, { signal });
+}
+
+/** 200 = signed, 422 = rejected by a guard (body carries the report). */
+export function requestAttestation(deal: string): Promise<ApiResult<AttestOkBody | AttestRejectedBody>> {
+  return call("/api/attest", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ deal }),
+  });
+}
+
+export function isRejected(body: AttestOkBody | AttestRejectedBody): body is AttestRejectedBody {
+  return "rejected" in body && body.rejected === true;
+}
