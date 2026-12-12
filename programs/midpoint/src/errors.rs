@@ -63,4 +63,7 @@ pub enum MidpointError {
     MinProceedsNotMet,
     #[msg("Payment exceeds the buyer's maximum")]
     MaxPaymentExceeded,
+    // Appended after the spec's list; codes above never move.
+    #[msg("Address must not be the default (all-zero) public key")]
+    ZeroAddress,
 }

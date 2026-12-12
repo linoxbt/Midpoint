@@ -13,10 +13,13 @@
 
 pub mod attestation;
 pub mod constants;
+pub mod ed25519;
 pub mod errors;
 pub mod events;
+pub mod instructions;
 pub mod math;
 pub mod state;
+pub mod token_rules;
 
 use anchor_lang::prelude::*;
 
@@ -24,6 +27,7 @@ pub use attestation::AttestationArgs;
 pub use constants::*;
 pub use errors::*;
 pub use events::*;
+pub use instructions::*;
 pub use state::*;
 
 #[cfg(not(any(feature = "mainnet", feature = "devnet", feature = "localnet")))]
@@ -46,9 +50,56 @@ declare_id!("8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC");
 
 #[program]
 pub mod midpoint {
-    #[allow(unused_imports)]
     use super::*;
 
-    // Instructions arrive in phase 2: initialize_config, set_config,
-    // create_deal, take, cancel.
+    /// One time, by the program's upgrade authority, who becomes the admin.
+    pub fn initialize_config(
+        ctx: Context<InitializeConfig>,
+        attester: Pubkey,
+        usdc_mint: Pubkey,
+    ) -> Result<()> {
+        instructions::handle_initialize_config(ctx, attester, usdc_mint)
+    }
+
+    /// Admin only: rotate the attester, pause or unpause, hand over the admin role.
+    pub fn set_config(
+        ctx: Context<SetConfig>,
+        attester: Option<Pubkey>,
+        paused: Option<bool>,
+        admin: Option<Pubkey>,
+    ) -> Result<()> {
+        instructions::handle_set_config(ctx, attester, paused, admin)
+    }
+
+    /// The seller escrows `token_amount` and sets a minimum USDC price.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_deal(
+        ctx: Context<CreateDeal>,
+        deal_id: u64,
+        token_amount: u64,
+        min_proceeds_usdc: u64,
+        discount_bps: u16,
+        expires_at: i64,
+        allowed_buyer: Option<Pubkey>,
+    ) -> Result<()> {
+        instructions::handle_create_deal(
+            ctx,
+            deal_id,
+            token_amount,
+            min_proceeds_usdc,
+            discount_bps,
+            expires_at,
+            allowed_buyer,
+        )
+    }
+
+    /// The buyer settles at the attested price, paying at most `max_payment_usdc`.
+    pub fn take(ctx: Context<Take>, max_payment_usdc: u64, args: AttestationArgs) -> Result<()> {
+        instructions::handle_take(ctx, max_payment_usdc, args)
+    }
+
+    /// The seller recovers the escrowed tokens. Allowed while paused and after expiry.
+    pub fn cancel(ctx: Context<Cancel>) -> Result<()> {
+        instructions::handle_cancel(ctx)
+    }
 }

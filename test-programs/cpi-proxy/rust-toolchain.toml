@@ -1,0 +1,5 @@
+# Pinned to the Rust version Anchor 1.2.2's LiteSVM lockfile targets.
+[toolchain]
+channel = "1.89.0"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

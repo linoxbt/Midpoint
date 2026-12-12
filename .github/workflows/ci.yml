@@ -73,22 +73,38 @@ jobs:
           anchor --version
 
       - name: rustfmt
-        run: cargo fmt --all -- --check
+        run: |
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path test-programs/cpi-proxy/Cargo.toml -- --check
 
-      # A fresh checkout has no program keypair; anchor build creates a
-      # throwaway one and leaves declare_id! unchanged.
-      - name: anchor build
-        run: anchor build
-
-      # After anchor build: the LiteSVM tests embed target/deploy/midpoint.so.
+      # The suites load .so files at run time, so clippy needs no build.
       - name: clippy (localnet, devnet, mainnet + token2022)
         run: |
           cargo clippy -p midpoint --all-targets -- -D warnings
+          cargo clippy -p midpoint --all-targets --features token2022 -- -D warnings
           cargo clippy -p midpoint --all-targets --no-default-features --features devnet -- -D warnings
           cargo clippy -p midpoint --all-targets --no-default-features --features mainnet,token2022 -- -D warnings
 
-      - name: Program tests (unit + LiteSVM)
+      # A fresh checkout has no program keypair; anchor build creates a
+      # throwaway one and leaves declare_id! unchanged. The token2022 variant
+      # is built first and set aside, so the default build (and its IDL) is
+      # what remains in target/deploy/midpoint.so.
+      - name: anchor build (token2022 variant, then default)
+        run: |
+          anchor build -- --features token2022
+          cp target/deploy/midpoint.so target/deploy/midpoint-token2022.so
+          anchor build
+
+      # Test-only program for P18 (take through CPI).
+      - name: Build CPI proxy
+        working-directory: test-programs/cpi-proxy
+        run: cargo build-sbf
+
+      - name: Program tests (unit + LiteSVM, default build)
         run: cargo test -p midpoint
+
+      - name: Program tests (LiteSVM, token2022 build)
+        run: cargo test -p midpoint --features token2022
 
   web:
     name: Web (typecheck, lint, test, build)

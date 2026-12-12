@@ -21,11 +21,24 @@ pub struct DealSettled {
     pub payment_usdc: u64,
     pub price_usd_e18: u128,
     pub attestation_digest: [u8; 32],
+    /// Token base units delivered: the vault's whole balance, at least the
+    /// deal's `token_amount` (anything sent to the vault goes to the buyer).
+    pub tokens_delivered: u64,
 }
 
 #[event]
 pub struct DealCancelled {
     pub deal: Pubkey,
     pub seller: Pubkey,
+    /// Token base units returned: the vault's whole balance.
     pub token_amount: u64,
+}
+
+/// Emitted by `initialize_config` and `set_config` with the resulting state,
+/// so attester rotations and pauses are publicly auditable.
+#[event]
+pub struct ConfigUpdated {
+    pub admin: Pubkey,
+    pub attester: Pubkey,
+    pub paused: bool,
 }
