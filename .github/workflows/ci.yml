@@ -55,9 +55,14 @@ jobs:
           path: ~/.cargo/bin/anchor
           key: anchor-cli-${{ runner.os }}-${{ env.ANCHOR_VERSION }}
 
+      # The CLI is a host tool: build it with stable Rust, outside the repo, so
+      # the program's rust-toolchain.toml pin (1.89) does not apply to it.
       - name: Install anchor-cli
         if: steps.anchor-cache.outputs.cache-hit != 'true'
-        run: cargo install anchor-cli --version "${ANCHOR_VERSION}" --locked
+        working-directory: ${{ runner.temp }}
+        run: |
+          rustup toolchain install stable --profile minimal
+          cargo +stable install anchor-cli --version "${ANCHOR_VERSION}" --locked
 
       - name: Add Solana to PATH
         run: echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
