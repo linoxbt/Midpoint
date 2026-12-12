@@ -6,6 +6,7 @@ import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
+import type { DeployCluster } from "@midpoint/core/clusters";
 import { UI_DEFAULTS } from "@midpoint/core/config";
 import { createDeal } from "@midpoint/core/instructions";
 import { MAX_DEAL_DURATION_SECS, MAX_DISCOUNT_BPS } from "@midpoint/core/onchain";
@@ -21,6 +22,7 @@ import { SettlementSlip } from "@/components/settlement-slip";
 import { WalletButton } from "@/components/wallet-button";
 import { AmountError, formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
 import { type ApiResult, fetchPreview, type PreviewBody } from "@/lib/api";
+import { blinkUrl } from "@/lib/blink";
 import { expectedPayment, randomDealId, suggestedMinProceeds } from "@/lib/deal-math";
 import { describeFailure } from "@/lib/program-errors";
 import { logsOf, sendInstructions } from "@/lib/tx";
@@ -82,10 +84,10 @@ export function NewDealForm() {
       </p>
     );
   }
-  return <Form programId={cfg.programId} appUrl={cfg.appUrl} />;
+  return <Form programId={cfg.programId} appUrl={cfg.appUrl} cluster={cfg.cluster} />;
 }
 
-function Form({ programId, appUrl }: { programId: string; appUrl: string }) {
+function Form({ programId, appUrl, cluster }: { programId: string; appUrl: string; cluster: DeployCluster }) {
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
 
@@ -229,7 +231,7 @@ function Form({ programId, appUrl }: { programId: string; appUrl: string }) {
     }
   }
 
-  if (created) return <SharePanel created={created} appUrl={appUrl} />;
+  if (created) return <SharePanel created={created} appUrl={appUrl} cluster={cluster} />;
 
   return (
     <div className="space-y-8">
@@ -480,8 +482,9 @@ function Input({
   );
 }
 
-function SharePanel({ created, appUrl }: { created: Created; appUrl: string }) {
+function SharePanel({ created, appUrl, cluster }: { created: Created; appUrl: string; cluster: DeployCluster }) {
   const link = `${appUrl}/d/${created.deal}`;
+  const blink = blinkUrl(appUrl, created.deal, cluster);
   return (
     <section aria-labelledby="created" className="max-w-2xl space-y-5">
       <h2 id="created" className="text-2xl font-semibold tracking-tight">
@@ -493,6 +496,17 @@ function SharePanel({ created, appUrl }: { created: Created; appUrl: string }) {
       <div className="flex items-center gap-2 rounded-md border border-rule bg-surface px-3 py-2">
         <span className="min-w-0 flex-1 truncate font-mono text-sm">{link}</span>
         <CopyButton value={link} label="Copy link" />
+      </div>
+      <div className="space-y-1.5">
+        <p className="text-sm text-slate">
+          Or share it as a Blink, which wallets and X can show as a &ldquo;Take deal&rdquo; button. The buyer still sets their own maximum.
+        </p>
+        <div className="flex items-center gap-2 rounded-md border border-rule bg-surface px-3 py-2">
+          <span className="min-w-0 flex-1 truncate font-mono text-sm" data-testid="blink-link">
+            {blink}
+          </span>
+          <CopyButton value={blink} label="Copy Blink" />
+        </div>
       </div>
       <dl className="space-y-1.5 text-sm">
         <div className="flex gap-3">

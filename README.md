@@ -3,10 +3,10 @@
 Settle large OTC trades in thin Solana tokens at a signed, manipulation-checked
 reference price, in one atomic transaction.
 
-> Status: phase 5 (seller and buyer screens, wallet connection, transaction
-> builder, savings meter). Create, take, settle and cancel pass end to end in
-> a browser against the devnet build on a local validator; the public devnet
-> deploy is pending devnet SOL.
+> Status: phase 6 (verification page, Blinks, Pump Test replay). Create,
+> take (in the app and through the Blink), settle, verify and cancel pass end
+> to end in a browser against the devnet build on a local validator; the
+> public devnet deploy is pending devnet SOL.
 
 ## Layout
 
@@ -137,6 +137,11 @@ Python implementation using exact fractions.
 | `POST /api/attest` `{"deal"}` | Reads the deal and config from chain (never a client-supplied mint), evaluates, logs the decision, then signs. 200 `{messageB64, signatureB64, attesterPubkey, args, guardReport, expiresAt}`; 422 `{rejected, guardReport}`; 400 bad body; 404 not a Midpoint deal; 409 not open or expired; 429 rate limited (6/min per IP; one evaluation per deal per 15 s, repeats get the cached outcome); 502 upstream down; 503 paused, wrong signer key, config missing, or log unavailable (nothing signed). |
 | `GET /api/preview?mint=` | Every guard, no signature. Feeds the seller form and buyer preview. 30/min per IP. |
 | `GET /api/quote?mint=&amount=&payment=` | Indicative Jupiter sell and buy quotes, cached 10 s, mainnet only (409 elsewhere). 30/min per IP. |
+| `GET /api/attestations/{digest}` | The logged record of an accepted attestation (message, signature, guard report, pools, source hashes). Immutable; 60/min per IP. |
+| `GET /api/attestations/{digest}/sources` | The raw upstream responses behind it, as a JSON download, so their hashes can be checked. |
+| `GET /api/price?mint=` | Second source for the verification page: Jupiter Price API v3, mainnet only. |
+| `GET/POST /api/actions/deal/{deal}`, `/actions.json` | Solana Actions (Blinks) for taking a deal: GET describes it, POST returns the unsigned `take` transaction for the buyer's wallet. |
+| `POST /api/replay` `{"mint","pool","asOf"}` | The guard engine at a past minute on a recorded market (the Pump Test). A report, never a signature: nothing reachable from this route can sign (test S13). Recorded markets and times only; 30/min per IP. |
 
 Services in `app/src/server/services` are plain functions with injected
 dependencies; the route handlers only parse the request. Every response in
@@ -187,6 +192,18 @@ asks the running app for a signed price and checks every bound field; with
   and while paused).
 - The savings meter compares each side with an indicative Jupiter quote on
   mainnet; on devnet it says there is nothing to compare.
+
+- Settled deals show **Verify it yourself**: the browser fetches the settlement
+  transaction from RPC and the logged attestation, then checks the Ed25519
+  instruction, the attester key, the signed message against the deal, the
+  payment against both limits and the token movements, and that the pools
+  hash matches the logged pool list. The raw CoinGecko responses can be
+  downloaded and their hashes checked in the page.
+- `/replay` (the Pump Test): a real price spike from recorded CoinGecko pool
+  candles, replayed through the same guard code ten minutes before (would
+  sign) and at the spike minute (refused by guard 2), with the candle chart.
+  Labelled HISTORICAL REPLAY. See `packages/core/fixtures/pump-replay/`.
+- The share panel offers a Blink link (`dial.to`) next to the deal link.
 
 Wallets are found through Wallet Standard (Phantom, Solflare, Backpack); the
 browser talks only to `NEXT_PUBLIC_RPC_URL` and the app's own routes.

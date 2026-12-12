@@ -42,6 +42,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <Link href="/new" className="hidden text-sm whitespace-nowrap text-slate hover:text-ink sm:inline">
                 New deal
               </Link>
+              <Link href="/replay" className="hidden text-sm whitespace-nowrap text-slate hover:text-ink sm:inline">
+                Pump Test
+              </Link>
               <div className="ml-auto flex items-center gap-3 sm:gap-4">
                 <ClusterTag />
                 <WalletButton />

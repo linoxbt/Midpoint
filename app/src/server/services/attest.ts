@@ -211,7 +211,7 @@ async function readConfig(deps: AttestDeps): Promise<ConfigAccount> {
   return decodeConfig(account.data);
 }
 
-async function readDeal(deps: AttestDeps, deal: string): Promise<DealAccount> {
+export async function readDeal(deps: Pick<AttestDeps, "rpc" | "programId">, deal: string): Promise<DealAccount> {
   const account = await deps.rpc.getAccountInfo(deal);
   if (!account || account.owner !== deps.programId) throw new ApiError(404, "DealNotFound", "no Midpoint deal at this address");
   let decoded: DealAccount;

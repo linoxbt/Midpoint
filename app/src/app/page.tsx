@@ -99,7 +99,11 @@ export default function Home() {
           What the price check refuses
         </h2>
         <p className="mt-3 max-w-prose text-slate">
-          Every deal is priced from the same checks, and the full report is shown before anyone signs.
+          Every deal is priced from the same checks, and the full report is shown before anyone signs.{" "}
+          <Link href="/replay" className="text-ink underline underline-offset-4">
+            See them refuse a real price spike
+          </Link>
+          .
         </p>
         <dl className="mt-6 grid gap-x-10 gap-y-6 sm:grid-cols-2">
           {CHECKS.map(([title, body]) => (

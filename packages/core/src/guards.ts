@@ -109,12 +109,7 @@ export interface PoolReport {
   reason: PoolReason | null;
 }
 
-export type RejectReason =
-  | "guard4_token_rules"
-  | "guard2_excluded_share"
-  | "guard1_liquidity"
-  | "guard3_spread"
-  | "price_out_of_range";
+export type RejectReason = "guard4_token_rules" | "guard2_excluded_share" | "guard1_liquidity" | "guard3_spread" | "price_out_of_range";
 
 export type GuardStatus = "pass" | "fail" | "skipped";
 
@@ -242,9 +237,7 @@ export function selectCandidates(token: TokenSnapshot, mint: string, now: number
     seen.add(pool.address);
     all.push({ pool, reason: eligibility(pool, sideOf(pool, mint), now) });
   }
-  const eligible = all
-    .filter((e) => e.reason === null)
-    .sort((x, y) => -cmpReserve(x.pool, y.pool));
+  const eligible = all.filter((e) => e.reason === null).sort((x, y) => -cmpReserve(x.pool, y.pool));
   eligible.slice(GUARDS.MAX_POOLS).forEach((e) => (e.reason = "beyond_pool_cap"));
   return { candidates: eligible.slice(0, GUARDS.MAX_POOLS).map((e) => e.pool), all };
 }
@@ -533,4 +526,22 @@ function toPoolReport(w: WorkingPool): PoolReport {
 
 export function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * The pools a report's pools_hash was computed over, rebuilt from its JSON:
+ * the "used" rows, reserve floored to cents, as step 8 does. The
+ * verification page hashes these and compares with the signed pools_hash.
+ */
+export function poolEntriesFromReport(pools: readonly PoolReport[]): PoolEntry[] {
+  return pools
+    .filter((p) => p.status === "used")
+    .map((p) => {
+      if (p.reserveUsd === null || p.estimateUsdE18 === null) throw new RangeError(`used pool ${p.address} lacks a reserve or estimate`);
+      return {
+        address: p.address,
+        reserveUsdCents: floorScaled(parseDecimal(p.reserveUsd), 2),
+        estimateUsdE18: BigInt(p.estimateUsdE18),
+      };
+    });
 }

@@ -28,12 +28,37 @@ export interface AttestationRecord {
   sources: readonly SourceRecord[];
 }
 
+/** A signed attestation as the verification page reads it back. */
+export interface LoggedAttestation {
+  deal: string;
+  mint: string;
+  mode: "live" | "fixture";
+  report: GuardReport;
+  issuedAt: string;
+  expiresAt: string;
+  messageHex: string;
+  digestHex: string;
+  signatureHex: string;
+  attester: string;
+  /** Hashes and URLs of the raw responses; bodies via `sources`. */
+  sourceHashes: { kind: SourceRecord["kind"]; pool: string | null; url: string; sha256: string; fetchedAtMs: number }[];
+  /** ISO 8601 UTC, when the record was written. */
+  loggedAt: string;
+}
+
 export interface AttestationLog {
   /** Stores one decision and its sources atomically; returns the row id. */
   record(entry: AttestationRecord): Promise<string>;
+  /** The accepted attestation with this message digest (lowercase hex), or null. */
+  findByDigest(digestHex: string): Promise<LoggedAttestation | null>;
+  /** The raw response bodies of that attestation, in fetch order; null when unknown. */
+  sources(digestHex: string): Promise<SourceRecord[] | null>;
   /** Throws when storage is unreachable. */
   ping(): Promise<void>;
 }
+
+/** 64 lowercase hex characters. */
+export const DIGEST_HEX = /^[0-9a-f]{64}$/;
 
 export class LogError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
@@ -111,8 +136,69 @@ export function insertParams(e: AttestationRecord): unknown[] {
   ];
 }
 
+export const FIND_SQL = `
+select deal, mint, mode, guard_report_json, issued_at::text as issued_at, expires_at::text as expires_at,
+       message_hex, message_digest, signature_hex, attester, source_hashes_json, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as logged_at
+from attestations where message_digest = $1 and decision = 'accepted'`;
+
+export const SOURCES_SQL = `
+select s.kind, s.pool, s.url, s.sha256, s.fetched_at_ms::text as fetched_at_ms, s.body
+from attestations a join attestation_sources s on s.attestation_id = a.id
+where a.message_digest = $1 and a.decision = 'accepted'
+order by s.ordinal`;
+
+function json<T>(v: unknown): T {
+  return (typeof v === "string" ? JSON.parse(v) : v) as T;
+}
+
+function rowToLogged(row: Record<string, unknown>): LoggedAttestation {
+  return {
+    deal: String(row.deal),
+    mint: String(row.mint),
+    mode: row.mode === "live" ? "live" : "fixture",
+    report: json<GuardReport>(row.guard_report_json),
+    issuedAt: String(row.issued_at),
+    expiresAt: String(row.expires_at),
+    messageHex: String(row.message_hex),
+    digestHex: String(row.message_digest),
+    signatureHex: String(row.signature_hex),
+    attester: String(row.attester),
+    sourceHashes: json<LoggedAttestation["sourceHashes"]>(row.source_hashes_json),
+    loggedAt: String(row.logged_at),
+  };
+}
+
+function assertDigest(digestHex: string): void {
+  if (!DIGEST_HEX.test(digestHex)) throw new LogError("digest must be 64 lowercase hex characters");
+}
+
+async function read(exec: SqlExecutor, text: string, digestHex: string) {
+  assertDigest(digestHex);
+  try {
+    return await exec(text, [digestHex]);
+  } catch (cause) {
+    throw new LogError("could not read the attestation log", { cause });
+  }
+}
+
 export function sqlLog(exec: SqlExecutor): AttestationLog {
   return {
+    async findByDigest(digestHex) {
+      const row = (await read(exec, FIND_SQL, digestHex))[0];
+      return row ? rowToLogged(row) : null;
+    },
+    async sources(digestHex) {
+      const rows = await read(exec, SOURCES_SQL, digestHex);
+      if (rows.length === 0) return (await this.findByDigest(digestHex)) ? [] : null;
+      return rows.map((r) => ({
+        kind: r.kind === "token" ? "token" : "candles",
+        pool: typeof r.pool === "string" ? r.pool : null,
+        url: String(r.url),
+        sha256: String(r.sha256),
+        fetchedAtMs: Number(r.fetched_at_ms),
+        text: String(r.body),
+      }));
+    },
     async record(entry) {
       const params = insertParams(entry);
       let rows: readonly Record<string, unknown>[];
@@ -139,12 +225,45 @@ export function sqlLog(exec: SqlExecutor): AttestationLog {
 
 /** Development fallback when DATABASE_URL is unset. Never used in production (env schema). */
 export function memoryLog(): AttestationLog & { readonly entries: readonly AttestationRecord[] } {
-  const entries: AttestationRecord[] = [];
+  const entries: { entry: AttestationRecord; loggedAt: string }[] = [];
+  const find = (digestHex: string) => {
+    assertDigest(digestHex);
+    return entries.find((e) => e.entry.signed?.digestHex === digestHex);
+  };
   return {
-    entries,
+    get entries() {
+      return entries.map((e) => e.entry);
+    },
+    async findByDigest(digestHex) {
+      const found = find(digestHex);
+      if (!found?.entry.signed) return null;
+      const { entry, loggedAt } = found;
+      const signed = entry.signed!;
+      return {
+        deal: entry.deal,
+        mint: entry.mint,
+        mode: entry.mode,
+        report: JSON.parse(toJson(entry.report)) as GuardReport,
+        issuedAt: signed.issuedAt.toString(),
+        expiresAt: signed.expiresAt.toString(),
+        messageHex: signed.messageHex,
+        digestHex: signed.digestHex,
+        signatureHex: signed.signatureHex,
+        attester: entry.attester,
+        sourceHashes: entry.sources.map((s) => ({ kind: s.kind, pool: s.pool, url: s.url, sha256: s.sha256, fetchedAtMs: s.fetchedAtMs })),
+        loggedAt,
+      };
+    },
+    async sources(digestHex) {
+      const found = find(digestHex);
+      return found?.entry.signed ? found.entry.sources.map((s) => ({ ...s })) : null;
+    },
     async record(entry) {
       insertParams(entry); // same validation as the SQL log
-      entries.push(entry);
+      if (entry.signed && entries.some((e) => e.entry.signed?.digestHex === entry.signed!.digestHex)) {
+        throw new LogError("attestation log write failed: duplicate digest");
+      }
+      entries.push({ entry, loggedAt: new Date().toISOString() });
       return String(entries.length);
     },
     async ping() {},

@@ -55,7 +55,13 @@ function harness(over: Partial<AttestDeps> = {}): Harness {
   chain.set(
     configPda(PROGRAM_ID)[0],
     PROGRAM_ID,
-    encodeConfig({ admin: base58Encode(new Uint8Array(32).fill(3)), attester: signer.publicKey, usdcMint: DEVNET.usdcMint, paused: false, bump: configPda(PROGRAM_ID)[1] }),
+    encodeConfig({
+      admin: base58Encode(new Uint8Array(32).fill(3)),
+      attester: signer.publicKey,
+      usdcMint: DEVNET.usdcMint,
+      paused: false,
+      bump: configPda(PROGRAM_ID)[1],
+    }),
   );
   chain.set(OPEN_ADDRESS, PROGRAM_ID, encodeDeal(OPEN));
   const revoked = fixtureMint("classic-revoked");
@@ -225,7 +231,17 @@ describe("POST /api/attest", () => {
     expect(bodyOf(await post(h, OPEN_ADDRESS)).error.code).toBe("NotInitialized");
 
     const h2 = harness();
-    h2.chain.set(config, PROGRAM_ID, encodeConfig({ admin: OPEN.seller, attester: h2.deps.signer.publicKey, usdcMint: CLUSTER_INFO["mainnet-beta"].usdcMint, paused: false, bump }));
+    h2.chain.set(
+      config,
+      PROGRAM_ID,
+      encodeConfig({
+        admin: OPEN.seller,
+        attester: h2.deps.signer.publicKey,
+        usdcMint: CLUSTER_INFO["mainnet-beta"].usdcMint,
+        paused: false,
+        bump,
+      }),
+    );
     expect(bodyOf(await post(h2, OPEN_ADDRESS)).error.code).toBe("ConfigMismatch");
   });
 
@@ -268,6 +284,8 @@ describe("POST /api/attest", () => {
         if (!healthy) throw new (await import("@/server/log")).LogError("down");
         return memoryLog().record(entry);
       },
+      findByDigest: async () => null,
+      sources: async () => null,
       async ping() {},
     };
     const f = harness({ log: flaky });
@@ -300,7 +318,10 @@ describe("POST /api/attest", () => {
     expect(res.status).toBe(502);
     expect(bodyOf(res).error.code).toBe("UpstreamUnavailable");
 
-    failing.chain.fail = new (await import("@midpoint/core/solana")).RpcError("getAccountInfo", "HTTP 500 at https://rpc.example/?api-key=secret");
+    failing.chain.fail = new (await import("@midpoint/core/solana")).RpcError(
+      "getAccountInfo",
+      "HTTP 500 at https://rpc.example/?api-key=secret",
+    );
     const rpcDown = await post(failing, OPEN_ADDRESS);
     expect(rpcDown.status).toBe(502);
     expect(JSON.stringify(rpcDown.body)).not.toContain("secret");

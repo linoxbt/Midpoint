@@ -17,17 +17,11 @@ import { JupiterClient } from "@midpoint/core/jupiter";
 import { SolanaRpc } from "@midpoint/core/solana";
 
 import { getServerEnv, type ServerEnv } from "./env";
-import {
-  type KvStore,
-  memoryKv,
-  memoryRateLimiter,
-  type RateLimiter,
-  upstashKv,
-  upstashRateLimiter,
-  upstashRedis,
-} from "./limits";
+import { type KvStore, memoryKv, memoryRateLimiter, type RateLimiter, upstashKv, upstashRateLimiter, upstashRedis } from "./limits";
 import { type AttestationLog, memoryLog, sqlLog } from "./log";
+import type { ActionDeps } from "./services/actions";
 import type { AttestDeps } from "./services/attest";
+import { type AttestationReadDeps, type PriceDeps, READ_PER_IP_PER_MINUTE } from "./services/attestation";
 import { PREVIEW_PER_IP_PER_MINUTE, type PreviewDeps } from "./services/preview";
 import { QUOTE_PER_IP_PER_MINUTE, type QuoteDeps } from "./services/quote";
 
@@ -39,7 +33,7 @@ export interface ServerContext {
   jupiter: JupiterClient;
   log: AttestationLog;
   kv: KvStore;
-  limiters: { attest: RateLimiter; preview: RateLimiter; quote: RateLimiter };
+  limiters: { attest: RateLimiter; preview: RateLimiter; quote: RateLimiter; read: RateLimiter };
   /** Which backends are in use, for the startup report. Never secrets. */
   backends: { log: "postgres" | "memory"; limits: "upstash" | "memory" };
 }
@@ -56,8 +50,7 @@ function buildContext(env: ServerEnv): ServerContext {
   const rpc = new SolanaRpc(env.RPC_URL);
   const signer = keypairSigner(base58Decode(env.ATTESTER_SECRET_KEY));
 
-  const coingecko =
-    env.ATTESTER_MODE === "fixture" ? fixtureCoinGecko() : new CoinGeckoClient({ apiKey: env.COINGECKO_API_KEY! });
+  const coingecko = env.ATTESTER_MODE === "fixture" ? fixtureCoinGecko() : new CoinGeckoClient({ apiKey: env.COINGECKO_API_KEY! });
   const evaluator: EvaluateDeps = {
     coingecko,
     checkMint: mintChecker(rpc, { usdcMint: cluster.usdcMint, token2022Enabled: env.TOKEN2022_ENABLED === "true" }),
@@ -85,6 +78,7 @@ function buildContext(env: ServerEnv): ServerContext {
       attest: upstashRateLimiter(redisForLimits, "attest", RATE_LIMITS.ATTEST_PER_IP_PER_MINUTE, 60),
       preview: upstashRateLimiter(redisForLimits, "preview", PREVIEW_PER_IP_PER_MINUTE, 60),
       quote: upstashRateLimiter(redisForLimits, "quote", QUOTE_PER_IP_PER_MINUTE, 60),
+      read: upstashRateLimiter(redisForLimits, "read", READ_PER_IP_PER_MINUTE, 60),
     };
   } else {
     warnDev("Upstash is unset: rate limits and the per-deal cache are per process");
@@ -93,6 +87,7 @@ function buildContext(env: ServerEnv): ServerContext {
       attest: memoryRateLimiter(RATE_LIMITS.ATTEST_PER_IP_PER_MINUTE, 60_000),
       preview: memoryRateLimiter(PREVIEW_PER_IP_PER_MINUTE, 60_000),
       quote: memoryRateLimiter(QUOTE_PER_IP_PER_MINUTE, 60_000),
+      read: memoryRateLimiter(READ_PER_IP_PER_MINUTE, 60_000),
     };
   }
 
@@ -136,4 +131,23 @@ export function previewDeps(ctx: ServerContext): PreviewDeps {
 
 export function quoteDeps(ctx: ServerContext): QuoteDeps {
   return { cluster: ctx.env.SOLANA_CLUSTER, jupiter: ctx.jupiter, limiter: ctx.limiters.quote, nowMs: Date.now };
+}
+
+export function attestationReadDeps(ctx: ServerContext): AttestationReadDeps {
+  return { log: ctx.log, limiter: ctx.limiters.read };
+}
+
+export function priceDeps(ctx: ServerContext): PriceDeps {
+  return { cluster: ctx.env.SOLANA_CLUSTER, jupiter: ctx.jupiter, limiter: ctx.limiters.read, nowMs: Date.now };
+}
+
+export function actionDeps(ctx: ServerContext): ActionDeps {
+  return {
+    cluster: ctx.env.SOLANA_CLUSTER,
+    programId: ctx.env.NEXT_PUBLIC_PROGRAM_ID,
+    appUrl: ctx.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, ""),
+    attest: attestDeps(ctx),
+    rpc: ctx.rpc,
+    nowSecs,
+  };
 }

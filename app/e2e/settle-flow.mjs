@@ -15,7 +15,7 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { Connection, PublicKey } from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { chromium } from "playwright";
 
 import { installTestWallet, loadKeypair } from "./test-wallet.mjs";
@@ -113,6 +113,83 @@ async function createDeal(page, { allowBuyer }) {
   return link.trim();
 }
 
+/** Drives the Actions API like a Blink client would; returns problems found. */
+async function takeViaBlink(deal) {
+  const problems = [];
+  const api = `${APP}/api/actions/deal/${deal}`;
+  const expect = (cond, what) => {
+    if (!cond) problems.push(`blink: ${what}`);
+  };
+
+  const rules = await (await fetch(`${APP}/actions.json`)).json();
+  expect(rules.rules?.[0]?.pathPattern === "/d/*" && rules.rules[0].apiPath === "/api/actions/deal/*", "actions.json maps /d/*");
+
+  const pre = await fetch(api, { method: "OPTIONS" });
+  expect(pre.status === 204 && pre.headers.get("access-control-allow-origin") === "*", `OPTIONS gave ${pre.status}`);
+
+  const get = await fetch(api);
+  const meta = await get.json();
+  expect(get.status === 200, `GET gave ${get.status}`);
+  expect(get.headers.get("access-control-allow-origin") === "*", "GET lacks CORS");
+  expect(get.headers.get("x-action-version") === "2.4", "GET lacks X-Action-Version");
+  expect(get.headers.get("x-blockchain-ids")?.startsWith("solana:"), "GET lacks X-Blockchain-Ids");
+  expect(!meta.disabled && meta.links?.actions?.[0]?.href?.includes("{maxPayment}"), "GET has no take action with a maxPayment parameter");
+  const icon = await fetch(meta.icon.replace(/^https?:\/\/[^/]+/, APP));
+  expect(icon.status === 200 && icon.headers.get("content-type") === "image/png", "icon is not served");
+
+  const bad = await fetch(`${api}?maxPayment=1`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+  expect(bad.status === 400 && typeof (await bad.json()).message === "string", "POST without an account is not a 400 ActionError");
+
+  const href = meta.links.actions[0].href.replace("{maxPayment}", "1000").replace(/^https?:\/\/[^/]+/, APP);
+  const post = await fetch(href, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ account: buyerAddress }),
+  });
+  const res = await post.json();
+  if (post.status !== 200) {
+    problems.push(`blink: POST gave ${post.status}: ${res.message}`);
+    return problems;
+  }
+  console.log(`blink says: ${res.message}`);
+  const tx = Transaction.from(Buffer.from(res.transaction, "base64"));
+  expect(tx.feePayer?.toBase58() === buyerAddress, "fee payer is not the buyer");
+  const programs = tx.instructions.map((ix) => ix.programId.toBase58());
+  expect(programs.at(-2) === "Ed25519SigVerify111111111111111111111111111", "Ed25519 verify is not immediately before take");
+  tx.partialSign(Keypair.fromSecretKey(Uint8Array.from([...buyer.seed, ...buyer.publicKey])));
+  const sig = await connection.sendRawTransaction(tx.serialize());
+  await connection.confirmTransaction(
+    { signature: sig, blockhash: tx.recentBlockhash, lastValidBlockHeight: (await connection.getLatestBlockhash()).lastValidBlockHeight },
+    "confirmed",
+  );
+  const after = await (await fetch(api)).json();
+  expect(after.disabled === true && /already been taken/.test(after.error?.message ?? ""), "GET after settlement is not disabled");
+  return problems;
+}
+
+// 0. The Pump Test replay: run 1 would sign, run 2 is refused, and the route agrees.
+{
+  const page = await browser.newPage();
+  await page.goto(`${APP}/replay`);
+  await page.getByText("HISTORICAL REPLAY:", { exact: false }).first().waitFor({ timeout: 60_000 });
+  const would = await page.getByText(/^Would sign at \$/).textContent();
+  const refused = await page.getByText(/^Refused: /).textContent();
+  console.log(`replay page: "${would}" / "${refused}"`);
+  const mint = "NV2RYH954cTJ3ckFUpvfqaQXU4ARqqDH3562nFSpump";
+  const pool = "A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq";
+  const res = await fetch(`${APP}/api/replay`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ mint, pool, asOf: 1796976780 }),
+  });
+  const body = await res.json();
+  if (res.status !== 200 || body.guardReport.decision !== "rejected" || body.guardReport.reason !== "guard2_excluded_share") {
+    throw new Error(`replay route: ${res.status} ${JSON.stringify(body).slice(0, 300)}`);
+  }
+  await shot(page, "0-replay");
+  await page.close();
+}
+
 const sellerPage = await session(seller, sellerAddress);
 const buyerPage = await session(buyer, buyerAddress);
 
@@ -140,9 +217,22 @@ await buyerPage.waitForFunction(
 await shot(buyerPage, "3-buyer-before-take");
 const sellerUsdcBefore = await balance(sellerAddress, process.env.USDC_MINT ?? "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 await buyerPage.getByRole("button", { name: "Take deal" }).click();
-await buyerPage.getByText("Settled", { exact: true }).waitFor({ timeout: 90_000 });
-await shot(buyerPage, "3-buyer-settled");
+await buyerPage.getByText("Settled", { exact: true }).first().waitFor({ timeout: 90_000 });
 console.log("settled in the browser");
+
+// 2b. The verification page: every check runs in the browser against the RPC node.
+const verdict = buyerPage.getByRole("status").filter({ hasText: /checks? .*(passed|failed)/i });
+await verdict.waitFor({ timeout: 60_000 });
+const verdictText = (await verdict.textContent())?.trim() ?? "";
+await shot(buyerPage, "3-buyer-settled-verified");
+console.log(`verification: ${verdictText}`);
+const verifyProblem = verdictText === "All six checks passed." ? null : `verification page says: ${verdictText}`;
+await buyerPage.getByRole("button", { name: "Check the hashes here" }).click();
+const hashes = buyerPage.getByText(/responses hash to the values logged|match\. Mismatched/);
+await hashes.waitFor({ timeout: 30_000 });
+const hashText = (await hashes.textContent())?.trim() ?? "";
+console.log(`source hashes: ${hashText}`);
+const hashProblem = /^All \d+ responses hash/.test(hashText) ? null : `source hash check says: ${hashText}`;
 
 // 3. A second deal, cancelled by the seller.
 const link2 = await createDeal(sellerPage, { allowBuyer: false });
@@ -152,9 +242,16 @@ await sellerPage.getByText("Cancelled", { exact: true }).waitFor({ timeout: 60_0
 await shot(sellerPage, "5-cancelled");
 console.log("cancelled in the browser");
 
+// 3b. A third deal, open to anyone, taken through the Blink (Solana Actions) API
+//     instead of the page: the transaction the endpoint returns is signed here.
+const link3 = await createDeal(sellerPage, { allowBuyer: false });
+const deal3 = link3.split("/d/")[1];
+const blinkProblems = await takeViaBlink(deal3);
+console.log(blinkProblems.length ? `blink: ${blinkProblems.length} problem(s)` : "taken through the Blink");
+
 // 4. Check the chain directly.
 const usdc = process.env.USDC_MINT ?? "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
-const amountBase = BigInt(AMOUNT) * 10n ** 6n;
+const amountBase = BigInt(AMOUNT) * 10n ** 6n * 2n; // the page take and the Blink take
 const buyerTokensAfter = await balance(buyerAddress, MINT);
 const sellerTokensAfter = await balance(sellerAddress, MINT);
 const sellerUsdcAfter = await balance(sellerAddress, usdc);
@@ -168,6 +265,9 @@ if (sellerTokensBefore - sellerTokensAfter !== amountBase)
 if (sellerUsdcAfter <= sellerUsdcBefore) problems.push("seller received no USDC");
 const dealInfo = await connection.getAccountInfo(new PublicKey(dealAddress), "confirmed");
 if (!dealInfo) problems.push("deal account missing after settlement");
+if (verifyProblem) problems.push(verifyProblem);
+problems.push(...blinkProblems);
+if (hashProblem) problems.push(hashProblem);
 if (errors.length) problems.push(...errors);
 
 await browser.close();

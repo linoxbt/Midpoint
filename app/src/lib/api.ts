@@ -128,3 +128,51 @@ export function requestAttestation(deal: string): Promise<ApiResult<AttestOkBody
 export function isRejected(body: AttestOkBody | AttestRejectedBody): body is AttestRejectedBody {
   return "rejected" in body && body.rejected === true;
 }
+
+/** A signed attestation from the log (app/src/server/log.ts LoggedAttestation). */
+export interface LoggedAttestationBody {
+  deal: string;
+  mint: string;
+  mode: "live" | "fixture";
+  report: GuardReport;
+  issuedAt: string;
+  expiresAt: string;
+  messageHex: string;
+  digestHex: string;
+  signatureHex: string;
+  attester: string;
+  sourceHashes: { kind: "token" | "candles"; pool: string | null; url: string; sha256: string; fetchedAtMs: number }[];
+  loggedAt: string;
+}
+
+export interface SourcesBody {
+  digest: string;
+  sources: { kind: "token" | "candles"; pool: string | null; url: string; sha256: string; fetchedAtMs: number; body: string }[];
+}
+
+export interface SecondPriceBody {
+  mint: string;
+  usdPrice: string;
+  asOf: string;
+  label: string;
+}
+
+export function attestationUrl(digestHex: string): string {
+  return `/api/attestations/${digestHex}`;
+}
+
+export function sourcesUrl(digestHex: string): string {
+  return `/api/attestations/${digestHex}/sources`;
+}
+
+export function fetchAttestation(digestHex: string, signal?: AbortSignal): Promise<ApiResult<LoggedAttestationBody>> {
+  return call(attestationUrl(digestHex), { signal });
+}
+
+export function fetchSources(digestHex: string, signal?: AbortSignal): Promise<ApiResult<SourcesBody>> {
+  return call(sourcesUrl(digestHex), { signal });
+}
+
+export function fetchSecondPrice(mint: string, signal?: AbortSignal): Promise<ApiResult<SecondPriceBody>> {
+  return call(`/api/price?mint=${encodeURIComponent(mint)}`, { signal });
+}

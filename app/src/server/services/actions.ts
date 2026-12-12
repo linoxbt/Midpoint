@@ -1,0 +1,193 @@
+/**
+ * Solana Actions (Blinks) for a deal:
+ *
+ *   GET     /api/actions/deal/{deal}   title, icon, description and a "Take deal" action
+ *   POST    /api/actions/deal/{deal}   { account } -> a fresh attestation and the take transaction
+ *   OPTIONS /api/actions/deal/{deal}   CORS preflight
+ *
+ * The POST builds exactly the transaction the deal page sends: compute
+ * budget, idempotent ATA creation, Ed25519 verify, take. The attestation comes
+ * from the same service as POST /api/attest (same rate limits, same log), and
+ * the result is checked with the same planTake the browser uses, so a Blink
+ * can never ask a wallet to sign a take the program would reject for a reason
+ * known in advance.
+ */
+import { createActionHeaders, type ActionError, type ActionGetResponse, type ActionPostResponse } from "@solana/actions";
+import { PublicKey, Transaction } from "@solana/web3.js";
+
+import { isBase58Pubkey } from "@midpoint/core/base58";
+import { CLUSTER_INFO, type DeployCluster } from "@midpoint/core/clusters";
+import type { DealAccount, SolanaRpc } from "@midpoint/core/solana";
+
+import { AmountError, formatBps, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
+import { actionUrl } from "@/lib/blink";
+import type { AttestOkBody, AttestRejectedBody } from "@/lib/api";
+import { planTake, TakeCheckError } from "@/lib/take";
+import { toWeb3 } from "@/lib/tx";
+
+import { ApiError, errorResult, type ServiceResult } from "../http";
+import { attest, type AttestDeps, readDeal } from "./attest";
+
+/** Solana Actions spec version these endpoints implement. */
+export const ACTION_VERSION = "2.4";
+
+export interface ActionDeps {
+  cluster: DeployCluster;
+  programId: string;
+  appUrl: string;
+  attest: AttestDeps;
+  rpc: Pick<SolanaRpc, "getLatestBlockhash">;
+  nowSecs: () => number;
+  logError?: (e: unknown) => void;
+}
+
+/** Headers for every Actions response: CORS from @solana/actions, plus version and chain. */
+export function actionHeaders(cluster: DeployCluster): Record<string, string> {
+  return createActionHeaders({ chainId: cluster === "mainnet-beta" ? "mainnet" : "devnet", actionVersion: ACTION_VERSION }) as Record<
+    string,
+    string
+  >;
+}
+
+function shorten(v: string): string {
+  return `${v.slice(0, 4)}…${v.slice(-4)}`;
+}
+
+function actionError(status: number, message: string, headers: Record<string, string>): ServiceResult {
+  const body: ActionError = { message };
+  return { status, body, headers };
+}
+
+/** Maps a failure to the spec's ActionError body, keeping the status. */
+function asActionError(result: ServiceResult, headers: Record<string, string>): ServiceResult {
+  const err = (result.body as { error?: { message?: string } } | null)?.error;
+  return actionError(result.status, err?.message ?? "the action failed", { ...result.headers, ...headers });
+}
+
+export async function actionGet(deps: ActionDeps, req: { deal: string }): Promise<ServiceResult> {
+  const headers = actionHeaders(deps.cluster);
+  try {
+    if (!isBase58Pubkey(req.deal)) throw new ApiError(400, "InvalidRequest", "deal must be a base58 account address");
+    const deal = await readDeal(deps.attest, req.deal);
+    const amount = formatUnits(deal.tokenAmount, deal.tokenDecimals);
+    const body: ActionGetResponse = {
+      type: "action",
+      icon: `${deps.appUrl}/blink-icon.png`,
+      title: `Midpoint deal: ${amount} of ${shorten(deal.tokenMint)}`,
+      description: describe(deal, deps.cluster),
+      label: "Take deal",
+      links: {
+        actions: [
+          {
+            type: "transaction",
+            label: "Take deal",
+            href: `${actionUrl(deps.appUrl, req.deal)}?maxPayment={maxPayment}`,
+            parameters: [
+              {
+                type: "number",
+                name: "maxPayment",
+                label: "Most you will pay, in USDC",
+                required: true,
+                min: 0.000001,
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const closed = closedReason(deal, deps.nowSecs());
+    if (closed) {
+      body.disabled = true;
+      body.error = { message: closed };
+    }
+    return { status: 200, body, headers };
+  } catch (e) {
+    return asActionError(errorResult(e, deps.logError), headers);
+  }
+}
+
+function describe(deal: DealAccount, cluster: DeployCluster): string {
+  const parts = [
+    `${formatUnits(deal.tokenAmount, deal.tokenDecimals)} tokens of ${deal.tokenMint} at ${formatBps(deal.discountBps)} below Midpoint's reference price, signed when you take it.`,
+    `The seller accepts at least ${formatUsdc(deal.minProceedsUsdc)}; you set the most you will pay.`,
+    "Tokens and USDC move in one transaction, or nothing moves.",
+  ];
+  if (deal.allowedBuyer) parts.push(`Reserved for ${shorten(deal.allowedBuyer)}.`);
+  if (cluster !== "mainnet-beta") parts.push(`On ${cluster}, prices are SIMULATED TEST DATA.`);
+  return parts.join(" ");
+}
+
+function closedReason(deal: DealAccount, now: number): string | null {
+  if (deal.status === "Settled") return "This deal has already been taken.";
+  if (deal.status === "Cancelled") return "The seller cancelled this deal.";
+  if (BigInt(now) >= deal.expiresAt) return "This deal has expired.";
+  return null;
+}
+
+export async function actionPost(
+  deps: ActionDeps,
+  req: { deal: string; body: unknown; maxPayment: string | null; ip: string },
+): Promise<ServiceResult> {
+  const headers = actionHeaders(deps.cluster);
+  try {
+    if (!isBase58Pubkey(req.deal)) throw new ApiError(400, "InvalidRequest", "deal must be a base58 account address");
+    const account = (req.body as { account?: unknown } | null)?.account;
+    if (typeof account !== "string" || !isBase58Pubkey(account)) {
+      throw new ApiError(400, "InvalidRequest", "account must be the base58 address of the wallet that will sign");
+    }
+    let maxPayment: bigint;
+    try {
+      maxPayment = parseUnits(req.maxPayment ?? "", 6);
+    } catch (e) {
+      throw new ApiError(400, "InvalidRequest", `maximum payment: ${e instanceof AmountError ? e.message : "enter a USDC amount"}`);
+    }
+
+    // Cheap refusals first, before a price is evaluated and signed.
+    const deal = await readDeal(deps.attest, req.deal);
+    const closed = closedReason(deal, deps.nowSecs());
+    if (closed) throw new ApiError(409, "DealNotOpen", closed);
+    if (deal.allowedBuyer !== null && deal.allowedBuyer !== account) {
+      throw new ApiError(403, "BuyerNotAllowed", "This deal is reserved for another buyer.");
+    }
+    if (account === deal.seller) throw new ApiError(403, "BuyerNotAllowed", "The seller cannot take their own deal.");
+
+    const signed = await attest(deps.attest, { body: { deal: req.deal }, ip: req.ip });
+    if (signed.status === 422) {
+      const report = (signed.body as AttestRejectedBody).guardReport;
+      return actionError(422, `Midpoint refused to sign a price: ${report.message}`, headers);
+    }
+    if (signed.status !== 200) return asActionError(signed, headers);
+    const attestation = signed.body as AttestOkBody;
+
+    const plan = planTake({
+      attestation,
+      deal,
+      dealAddress: req.deal,
+      buyer: account,
+      programId: deps.programId,
+      cluster: CLUSTER_INFO[deps.cluster],
+      maxPaymentUsdc: maxPayment,
+      nowSecs: deps.nowSecs(),
+    });
+
+    const { blockhash, lastValidBlockHeight } = await deps.rpc.getLatestBlockhash();
+    const tx = new Transaction({ feePayer: new PublicKey(account), blockhash, lastValidBlockHeight });
+    tx.add(...plan.instructions.map(toWeb3));
+    const transaction = Buffer.from(tx.serialize({ requireAllSignatures: false, verifySignatures: false })).toString("base64");
+
+    const expires = new Date(Number(plan.expiresAt) * 1000).toISOString().slice(11, 19);
+    const body: ActionPostResponse = {
+      type: "transaction",
+      transaction,
+      message: `You pay ${formatUnits(plan.payment, 6)} USDC for ${formatUnits(deal.tokenAmount, deal.tokenDecimals)} tokens. The signed price expires at ${expires} UTC; sign before then.`,
+    };
+    return { status: 200, body, headers };
+  } catch (e) {
+    if (e instanceof TakeCheckError) return actionError(422, e.message, headers);
+    return asActionError(errorResult(e, deps.logError), headers);
+  }
+}
+
+export function actionOptions(cluster: DeployCluster): ServiceResult {
+  return { status: 204, body: null, headers: actionHeaders(cluster) };
+}

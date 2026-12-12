@@ -26,6 +26,8 @@ import { planTake, TakeCheckError } from "@/lib/take";
 import { logsOf, sendInstructions } from "@/lib/tx";
 import { useNow } from "@/lib/use-now";
 
+import { Verification } from "./verification";
+
 type Loaded =
   | { key: string; state: "missing" }
   | { key: string; state: "error"; message: string }
@@ -261,7 +263,10 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
       </header>
 
       {deal.status === "Settled" ? (
-        <SettledSummary deal={deal} lastTx={lastTx} />
+        <>
+          <SettledSummary deal={deal} />
+          <Verification address={address} deal={deal} cfg={cfg} />
+        </>
       ) : deal.status === "Cancelled" ? (
         <div className="max-w-2xl space-y-2">
           <p>The seller cancelled this deal and the tokens went back to them. Nothing was traded.</p>
@@ -422,7 +427,7 @@ function Term({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-function SettledSummary({ deal, lastTx }: { deal: DealAccount; lastTx: string | null }) {
+function SettledSummary({ deal }: { deal: DealAccount }) {
   return (
     <div className="space-y-4">
       <SettlementSlip
@@ -445,11 +450,6 @@ function SettledSummary({ deal, lastTx }: { deal: DealAccount; lastTx: string | 
           rows: [{ label: "Buyer", value: <Address value={deal.buyer} /> }],
         }}
       />
-      {lastTx ? (
-        <p className="text-sm text-slate">
-          Settlement transaction <Address value={lastTx} kind="tx" />
-        </p>
-      ) : null}
     </div>
   );
 }

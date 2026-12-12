@@ -13,6 +13,8 @@
   },
   "dependencies": {
     "@midpoint/core": "workspace:*",
+    "@noble/hashes": "^2.5.0",
+    "@solana/actions": "1.6.6",
     "@solana/wallet-adapter-base": "^0.9.28",
     "@solana/wallet-adapter-react": "^0.15.40",
     "@solana/web3.js": "^1.99.0",

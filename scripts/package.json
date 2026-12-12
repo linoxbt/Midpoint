@@ -10,7 +10,8 @@
     "init-config": "tsx src/init-config.ts",
     "devnet-e2e": "tsx src/devnet-e2e.ts",
     "check-clusters": "tsx src/check-clusters.ts",
-    "local-fund": "tsx src/local-fund.ts"
+    "local-fund": "tsx src/local-fund.ts",
+    "record-replay": "tsx src/record-replay.ts"
   },
   "dependencies": {
     "@midpoint/core": "workspace:*",

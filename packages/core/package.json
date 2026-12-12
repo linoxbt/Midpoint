@@ -25,7 +25,10 @@
     "./attest": "./src/attest.ts",
     "./pda": "./src/pda.ts",
     "./instructions": "./src/instructions.ts",
+    "./settlement": "./src/settlement.ts",
     "./fixture-market": "./src/fixture-market.ts",
+    "./replay": "./src/replay.ts",
+    "./pump-replay": "./src/pump-replay.ts",
     "./idl": "./idl/midpoint.json"
   },
   "scripts": {

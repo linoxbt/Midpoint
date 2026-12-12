@@ -35,7 +35,10 @@ export interface AccountData {
   data: Uint8Array;
 }
 
-export type RpcFetch = (url: string, init: { method: "POST"; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<{
+export type RpcFetch = (
+  url: string,
+  init: { method: "POST"; headers: Record<string, string>; body: string; signal: AbortSignal },
+) => Promise<{
   status: number;
   text(): Promise<string>;
 }>;
@@ -101,6 +104,38 @@ export class SolanaRpc {
 
   getGenesisHash(): Promise<string> {
     return this.call<string>("getGenesisHash");
+  }
+
+  /** Newest first. Each entry is a signature and whether that transaction failed. */
+  async getSignaturesForAddress(address: string, limit = 25): Promise<{ signature: string; failed: boolean }[]> {
+    const rows = await this.call<{ signature: string; err: unknown }[]>("getSignaturesForAddress", [
+      address,
+      { limit, commitment: this.commitmentAtLeastConfirmed() },
+    ]);
+    if (!Array.isArray(rows)) throw new RpcError("getSignaturesForAddress", "expected an array");
+    return rows.map((r) => ({ signature: r.signature, failed: r.err !== null && r.err !== undefined }));
+  }
+
+  /** The raw `getTransaction` result (encoding "json", versions up to 0), or null when unknown. */
+  getTransactionJson(signature: string): Promise<unknown> {
+    return this.call<unknown>("getTransaction", [
+      signature,
+      { encoding: "json", maxSupportedTransactionVersion: 0, commitment: this.commitmentAtLeastConfirmed() },
+    ]);
+  }
+
+  /** A recent blockhash for a transaction the caller builds. */
+  async getLatestBlockhash(): Promise<{ blockhash: string; lastValidBlockHeight: number }> {
+    const r = await this.call<{ value: { blockhash: string; lastValidBlockHeight: number } }>("getLatestBlockhash", [
+      { commitment: this.commitmentAtLeastConfirmed() },
+    ]);
+    if (!r?.value || typeof r.value.blockhash !== "string") throw new RpcError("getLatestBlockhash", "no blockhash");
+    return r.value;
+  }
+
+  /** getTransaction and getSignaturesForAddress do not accept "processed". */
+  private commitmentAtLeastConfirmed(): "confirmed" | "finalized" {
+    return this.opts.commitment === "finalized" ? "finalized" : "confirmed";
   }
 }
 
@@ -287,9 +322,7 @@ export type MintRuleCode =
   | "UnsupportedTokenExtension"
   | "UnsupportedDecimals";
 
-export type MintCheck =
-  | { ok: true; mint: MintInfo }
-  | { ok: false; code: MintRuleCode; message: string; mint: MintInfo | null };
+export type MintCheck = { ok: true; mint: MintInfo } | { ok: false; code: MintRuleCode; message: string; mint: MintInfo | null };
 
 export interface MintRuleOptions {
   /** The cluster's USDC mint; selling it is refused. */
@@ -303,11 +336,7 @@ export interface MintRuleOptions {
  * check_mint: owning program, mint authority, freeze authority, extensions,
  * decimals). Never throws for a bad mint; returns the reason instead.
  */
-export function checkMintRules(
-  address: string,
-  account: AccountData | null,
-  opts: MintRuleOptions,
-): MintCheck {
+export function checkMintRules(address: string, account: AccountData | null, opts: MintRuleOptions): MintCheck {
   const fail = (code: MintRuleCode, message: string, mint: MintInfo | null = null): MintCheck => ({
     ok: false,
     code,

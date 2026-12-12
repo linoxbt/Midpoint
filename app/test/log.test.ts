@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { SourceRecord } from "@midpoint/core/evaluate";
 import type { GuardReport } from "@midpoint/core/guards";
 
-import { type AttestationRecord, insertParams, LogError, type SqlExecutor, sqlLog } from "@/server/log";
+import { type AttestationLog, type AttestationRecord, insertParams, LogError, memoryLog, type SqlExecutor, sqlLog } from "@/server/log";
 
 const MIGRATION = readFileSync(new URL("../db/migrations/0001_attestations.sql", import.meta.url), "utf8");
 
@@ -23,7 +23,23 @@ function report(decision: "accepted" | "rejected"): GuardReport {
     code: accepted ? null : "MintAuthorityActive",
     message: accepted ? "accepted" : "mint authority must be revoked",
     guards: {} as GuardReport["guards"],
-    pools: [{ address: "poolA", name: "A", dex: "orca", side: "base", reserveUsd: "1000", createdAt: 1, liveUsd: "1", estimateUsd: "1", estimateUsdE18: "1", candleCount: 30, deviation: "0", status: "used", reason: null } as GuardReport["pools"][number]],
+    pools: [
+      {
+        address: "poolA",
+        name: "A",
+        dex: "orca",
+        side: "base",
+        reserveUsd: "1000",
+        createdAt: 1,
+        liveUsd: "1",
+        estimateUsd: "1",
+        estimateUsdE18: "1",
+        candleCount: 30,
+        deviation: "0",
+        status: "used",
+        reason: null,
+      } as GuardReport["pools"][number],
+    ],
     priceUsd: accepted ? "0.000001897047900778" : null,
     priceUsdE18: accepted ? "1897047900778" : null,
     liquidityUsdCents: accepted ? "24027809" : null,
@@ -36,8 +52,22 @@ function report(decision: "accepted" | "rejected"): GuardReport {
 }
 
 const SOURCES: SourceRecord[] = [
-  { kind: "token", pool: null, url: "https://pro-api.coingecko.com/api/v3/onchain/x", sha256: "aa".repeat(32), fetchedAtMs: 1_797_090_955_000, text: '{"data":1}' },
-  { kind: "candles", pool: "poolA", url: "https://pro-api.coingecko.com/api/v3/onchain/y", sha256: "bb".repeat(32), fetchedAtMs: 1_797_090_956_000, text: '{"data":2}' },
+  {
+    kind: "token",
+    pool: null,
+    url: "https://pro-api.coingecko.com/api/v3/onchain/x",
+    sha256: "aa".repeat(32),
+    fetchedAtMs: 1_797_090_955_000,
+    text: '{"data":1}',
+  },
+  {
+    kind: "candles",
+    pool: "poolA",
+    url: "https://pro-api.coingecko.com/api/v3/onchain/y",
+    sha256: "bb".repeat(32),
+    fetchedAtMs: 1_797_090_956_000,
+    text: '{"data":2}',
+  },
 ];
 
 function record(decision: "accepted" | "rejected", digest = "cd".repeat(32)): AttestationRecord {
@@ -48,7 +78,13 @@ function record(decision: "accepted" | "rejected", digest = "cd".repeat(32)): At
     report: report(decision),
     signed:
       decision === "accepted"
-        ? { issuedAt: 1_797_090_970n, expiresAt: 1_797_091_150n, messageHex: "00".repeat(232), digestHex: digest, signatureHex: "11".repeat(64) }
+        ? {
+            issuedAt: 1_797_090_970n,
+            expiresAt: 1_797_091_150n,
+            messageHex: "00".repeat(232),
+            digestHex: digest,
+            signatureHex: "11".repeat(64),
+          }
         : null,
     attester: "BuVx1NcZQpMZs6yWYJY99d7wF3eZGZZC1WN8vwqmTvwj",
     sources: SOURCES,
@@ -128,3 +164,56 @@ describe("attestation log on Postgres (PGlite)", () => {
     await expect(sqlLog(exec).ping()).resolves.toBeUndefined();
   });
 });
+
+/** The same read contract on both backends. */
+function readContract(name: string, make: () => Promise<AttestationLog>) {
+  describe(`reading back (${name})`, () => {
+    it("finds an accepted attestation by digest, with its report and source hashes", async () => {
+      const log = await make();
+      await log.record(record("accepted", "ab".repeat(32)));
+      const found = await log.findByDigest("ab".repeat(32));
+      expect(found).toMatchObject({
+        deal: "4s1vQVQCKGhax3u6KiHaJ5nevr9uxoj35KWPVTBsXC6Q",
+        mode: "fixture",
+        issuedAt: "1797090970",
+        expiresAt: "1797091150",
+        digestHex: "ab".repeat(32),
+        signatureHex: "11".repeat(64),
+        attester: "BuVx1NcZQpMZs6yWYJY99d7wF3eZGZZC1WN8vwqmTvwj",
+      });
+      expect(found!.report.priceUsdE18).toBe("1897047900778");
+      expect(found!.report.pools[0]!.address).toBe("poolA");
+      expect(found!.sourceHashes).toEqual(
+        SOURCES.map((s) => ({ kind: s.kind, pool: s.pool, url: s.url, sha256: s.sha256, fetchedAtMs: s.fetchedAtMs })),
+      );
+      expect(JSON.stringify(found)).not.toContain('{"data":1}');
+      expect(found!.loggedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    });
+
+    it("returns the raw bodies in fetch order", async () => {
+      const log = await make();
+      await log.record(record("accepted", "ab".repeat(32)));
+      expect(await log.sources("ab".repeat(32))).toEqual(SOURCES);
+    });
+
+    it("answers null for an unknown digest, and never serves a rejection", async () => {
+      const log = await make();
+      await log.record(record("rejected"));
+      expect(await log.findByDigest("ab".repeat(32))).toBeNull();
+      expect(await log.sources("ab".repeat(32))).toBeNull();
+    });
+
+    it("rejects a malformed digest before touching storage", async () => {
+      const log = await make();
+      await expect(log.findByDigest("AB".repeat(32))).rejects.toThrow(LogError);
+      await expect(log.sources("x' or 1=1 --")).rejects.toThrow(LogError);
+    });
+  });
+}
+
+readContract("Postgres via PGlite", async () => {
+  const db = new PGlite();
+  await db.exec(MIGRATION);
+  return sqlLog(async (text, params) => (await db.query<Record<string, unknown>>(text, [...params])).rows);
+});
+readContract("memory", async () => memoryLog());
