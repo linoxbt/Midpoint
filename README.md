@@ -5,8 +5,10 @@ reference price, in one atomic transaction.
 
 > Status: phase 6 (verification page, Blinks, Pump Test replay). Create,
 > take (in the app and through the Blink), settle, verify and cancel pass end
-> to end in a browser against the devnet build on a local validator; the
-> public devnet deploy is pending devnet SOL.
+> to end in a browser against the devnet build on a local validator. The
+> program is deployed on devnet at `8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`
+> with its config initialized, and a devnet deal gets a signed price from
+> `/api/attest`; settling on devnet waits for devnet USDC in the buyer wallet.
 
 ## Layout
 
@@ -176,6 +178,12 @@ pnpm --filter @midpoint/scripts devnet-e2e -- --program-id <ID> --seller <keypai
 `devnet-e2e` creates a test token that passes the token rules, opens a deal,
 asks the running app for a signed price and checks every bound field; with
 `--buyer` it also settles. On devnet the app runs with `ATTESTER_MODE=fixture`.
+
+The deploy sends its upload through RPC (`--use-rpc`): the CLI's direct-to-
+validator path opens a websocket that fails behind TLS-intercepting proxies.
+`RPC_URL` (server) and `NEXT_PUBLIC_RPC_URL` (browser) must be different
+endpoints; the server refuses to start otherwise, so a paid RPC key never
+reaches the browser.
 
 ## The screens
 

@@ -26,7 +26,10 @@ anchor build -- --no-default-features --features devnet
 mkdir -p target/devnet
 cp target/deploy/midpoint.so target/devnet/midpoint.so
 
+# --use-rpc: send the upload through RPC, not straight to validator TPUs, whose
+# websocket setup fails behind TLS-intercepting proxies.
 solana program deploy target/devnet/midpoint.so \
+  --use-rpc \
   --url "$RPC" \
   --keypair "$KEYS/deployer.json" \
   --upgrade-authority "$KEYS/deployer.json" \
