@@ -37,6 +37,10 @@ export interface EvaluateDeps {
 
 export interface EvaluationResult extends Evaluation {
   sources: SourceRecord[];
+  /** Guard 4 detail: the parsed mint (program, decimals, extensions) or the failure. */
+  mintCheck: MintCheck;
+  /** Name and symbol from CoinGecko; null when guard 4 stopped the evaluation first. */
+  tokenMeta: { name: string | null; symbol: string | null } | null;
 }
 
 /** Guard 4 over RPC: reads the mint account and applies the program's token rules. */
@@ -63,7 +67,12 @@ async function run(
   // Step 1 first: a token that fails the program's rules costs no CoinGecko calls.
   const mintCheck = await deps.checkMint(mint);
   if (!mintCheck.ok) {
-    return { ...runGuards({ mint, mode, now, mintCheck, token: null, candles: new Map() }), sources: [] };
+    return {
+      ...runGuards({ mint, mode, now, mintCheck, token: null, candles: new Map() }),
+      sources: [],
+      mintCheck,
+      tokenMeta: null,
+    };
   }
 
   const sources: SourceRecord[] = [];
@@ -89,7 +98,12 @@ async function run(
     livePrices = new Map(token.pools.map((p) => [p.address, replayLivePrice(candles.get(p.address) ?? [], now)]));
   }
 
-  return { ...runGuards({ mint, mode, now, mintCheck, token, candles, livePrices }), sources };
+  return {
+    ...runGuards({ mint, mode, now, mintCheck, token, candles, livePrices }),
+    sources,
+    mintCheck,
+    tokenMeta: { name: token.name, symbol: token.symbol },
+  };
 }
 
 /** Live evaluation at `now` (unix seconds). */

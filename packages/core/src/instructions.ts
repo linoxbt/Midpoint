@@ -1,0 +1,333 @@
+/**
+ * Instruction builders for the Midpoint program and the few system programs a
+ * deal transaction needs, as plain data (no web3.js), so the browser, scripts
+ * and tests share one encoder. Convert with `toWeb3Instruction` in the app.
+ *
+ * Account order, discriminators and argument layouts follow the program's IDL
+ * (packages/core/idl/midpoint.json, the committed `anchor build` output);
+ * test/instructions.test.ts checks every builder against it.
+ */
+import { sha256 } from "@noble/hashes/sha2.js";
+
+import { base58Decode } from "./base58";
+import type { AttestationArgs } from "./message";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, associatedTokenAddress, configPda, dealPda, findProgramAddress, vaultPda } from "./pda";
+import { SPL_TOKEN_PROGRAM_ID } from "./solana";
+
+export interface AccountMeta {
+  pubkey: string;
+  isSigner: boolean;
+  isWritable: boolean;
+}
+
+export interface Instruction {
+  programId: string;
+  keys: AccountMeta[];
+  data: Uint8Array;
+}
+
+export const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
+export const ED25519_PROGRAM_ID = "Ed25519SigVerify111111111111111111111111111";
+export const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
+export const INSTRUCTIONS_SYSVAR_ID = "Sysvar1nstructions1111111111111111111111111";
+export const BPF_UPGRADEABLE_LOADER_ID = "BPFLoaderUpgradeab1e11111111111111111111111";
+
+const w = (pubkey: string): AccountMeta => ({ pubkey, isSigner: false, isWritable: true });
+const r = (pubkey: string): AccountMeta => ({ pubkey, isSigner: false, isWritable: false });
+const signer = (pubkey: string, isWritable = true): AccountMeta => ({ pubkey, isSigner: true, isWritable });
+
+/** Anchor instruction discriminator: sha256("global:<name>")[0..8]. */
+export function discriminator(name: string): Uint8Array {
+  return sha256(new TextEncoder().encode(`global:${name}`)).slice(0, 8);
+}
+
+// ---------------------------------------------------------------------------
+// Borsh writer
+// ---------------------------------------------------------------------------
+
+class Writer {
+  private chunks: Uint8Array[] = [];
+  bytes(b: Uint8Array): this {
+    this.chunks.push(b);
+    return this;
+  }
+  u8(v: number): this {
+    if (!Number.isInteger(v) || v < 0 || v > 0xff) throw new RangeError("u8 out of range");
+    return this.bytes(Uint8Array.of(v));
+  }
+  u16(v: number): this {
+    if (!Number.isInteger(v) || v < 0 || v > 0xffff) throw new RangeError("u16 out of range");
+    const b = new Uint8Array(2);
+    new DataView(b.buffer).setUint16(0, v, true);
+    return this.bytes(b);
+  }
+  u32(v: number): this {
+    if (!Number.isInteger(v) || v < 0 || v > 0xffffffff) throw new RangeError("u32 out of range");
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, v, true);
+    return this.bytes(b);
+  }
+  u64(v: bigint): this {
+    if (v < 0n || v >= 1n << 64n) throw new RangeError("u64 out of range");
+    const b = new Uint8Array(8);
+    new DataView(b.buffer).setBigUint64(0, v, true);
+    return this.bytes(b);
+  }
+  i64(v: bigint): this {
+    if (v < -(1n << 63n) || v >= 1n << 63n) throw new RangeError("i64 out of range");
+    const b = new Uint8Array(8);
+    new DataView(b.buffer).setBigInt64(0, v, true);
+    return this.bytes(b);
+  }
+  u128(v: bigint): this {
+    if (v < 0n || v >= 1n << 128n) throw new RangeError("u128 out of range");
+    return this.u64(v & ((1n << 64n) - 1n)).u64(v >> 64n);
+  }
+  bool(v: boolean): this {
+    return this.u8(v ? 1 : 0);
+  }
+  pubkey(v: string): this {
+    const b = base58Decode(v);
+    if (b.length !== 32) throw new RangeError(`not a 32-byte address: ${v}`);
+    return this.bytes(b);
+  }
+  option<T>(v: T | null | undefined, write: (v: T) => void): this {
+    if (v === null || v === undefined) return this.u8(0);
+    this.u8(1);
+    write(v);
+    return this;
+  }
+  done(): Uint8Array {
+    const out = new Uint8Array(this.chunks.reduce((n, c) => n + c.length, 0));
+    let at = 0;
+    for (const c of this.chunks) {
+      out.set(c, at);
+      at += c.length;
+    }
+    return out;
+  }
+}
+
+const ix = (name: string) => new Writer().bytes(discriminator(name));
+
+// ---------------------------------------------------------------------------
+// Midpoint
+// ---------------------------------------------------------------------------
+
+/** The ProgramData account of an upgradeable program. */
+export function programDataAddress(programId: string): string {
+  return findProgramAddress([base58Decode(programId)], BPF_UPGRADEABLE_LOADER_ID)[0];
+}
+
+export function initializeConfig(p: { programId: string; authority: string; attester: string; usdcMint: string }): Instruction {
+  return {
+    programId: p.programId,
+    keys: [
+      signer(p.authority),
+      w(configPda(p.programId)[0]),
+      r(p.programId),
+      r(programDataAddress(p.programId)),
+      r(SYSTEM_PROGRAM_ID),
+    ],
+    data: ix("initialize_config").pubkey(p.attester).pubkey(p.usdcMint).done(),
+  };
+}
+
+export function setConfig(p: {
+  programId: string;
+  admin: string;
+  attester?: string | null;
+  paused?: boolean | null;
+  newAdmin?: string | null;
+}): Instruction {
+  const d = ix("set_config");
+  d.option(p.attester, (v) => d.pubkey(v));
+  d.option(p.paused, (v) => d.bool(v));
+  d.option(p.newAdmin, (v) => d.pubkey(v));
+  return { programId: p.programId, keys: [signer(p.admin, false), w(configPda(p.programId)[0])], data: d.done() };
+}
+
+export interface CreateDealParams {
+  programId: string;
+  seller: string;
+  dealId: bigint;
+  tokenMint: string;
+  tokenProgram: string;
+  tokenAmount: bigint;
+  minProceedsUsdc: bigint;
+  discountBps: number;
+  expiresAt: bigint;
+  allowedBuyer: string | null;
+  /** Defaults to the seller's associated token account. */
+  sellerTokenAccount?: string;
+}
+
+export function createDeal(p: CreateDealParams): Instruction {
+  const [deal] = dealPda(p.programId, p.seller, p.dealId);
+  const d = ix("create_deal")
+    .u64(p.dealId)
+    .u64(p.tokenAmount)
+    .u64(p.minProceedsUsdc)
+    .u16(p.discountBps)
+    .i64(p.expiresAt);
+  d.option(p.allowedBuyer, (v) => d.pubkey(v));
+  return {
+    programId: p.programId,
+    keys: [
+      signer(p.seller),
+      r(configPda(p.programId)[0]),
+      w(deal),
+      r(p.tokenMint),
+      w(vaultPda(p.programId, deal)[0]),
+      w(p.sellerTokenAccount ?? associatedTokenAddress(p.seller, p.tokenMint, p.tokenProgram)),
+      r(p.tokenProgram),
+      r(SYSTEM_PROGRAM_ID),
+    ],
+    data: d.done(),
+  };
+}
+
+/** Attestation arguments as `take` encodes them (field order of AttestationArgs in the IDL). */
+export function encodeAttestationArgs(a: AttestationArgs): Uint8Array {
+  if (a.poolsHash.length !== 32) throw new RangeError("poolsHash must be 32 bytes");
+  return new Writer()
+    .u128(a.priceUsdE18)
+    .u64(a.liquidityUsdCents)
+    .u8(a.poolCount)
+    .bytes(a.poolsHash)
+    .u8(a.method)
+    .u8(a.flags)
+    .u32(a.windowSecs)
+    .i64(a.issuedAt)
+    .i64(a.expiresAt)
+    .done();
+}
+
+export interface TakeParams {
+  programId: string;
+  buyer: string;
+  deal: string;
+  seller: string;
+  tokenMint: string;
+  tokenProgram: string;
+  usdcMint: string;
+  maxPaymentUsdc: bigint;
+  args: AttestationArgs;
+}
+
+export function take(p: TakeParams): Instruction {
+  return {
+    programId: p.programId,
+    keys: [
+      signer(p.buyer),
+      r(configPda(p.programId)[0]),
+      w(p.deal),
+      w(p.seller),
+      r(p.tokenMint),
+      w(vaultPda(p.programId, p.deal)[0]),
+      w(associatedTokenAddress(p.buyer, p.tokenMint, p.tokenProgram)),
+      r(p.usdcMint),
+      w(associatedTokenAddress(p.buyer, p.usdcMint, SPL_TOKEN_PROGRAM_ID)),
+      w(associatedTokenAddress(p.seller, p.usdcMint, SPL_TOKEN_PROGRAM_ID)),
+      r(p.tokenProgram),
+      r(SPL_TOKEN_PROGRAM_ID),
+      r(INSTRUCTIONS_SYSVAR_ID),
+    ],
+    data: ix("take").u64(p.maxPaymentUsdc).bytes(encodeAttestationArgs(p.args)).done(),
+  };
+}
+
+export function cancel(p: { programId: string; seller: string; deal: string; tokenMint: string; tokenProgram: string }): Instruction {
+  return {
+    programId: p.programId,
+    keys: [
+      signer(p.seller),
+      w(p.deal),
+      r(p.tokenMint),
+      w(vaultPda(p.programId, p.deal)[0]),
+      w(associatedTokenAddress(p.seller, p.tokenMint, p.tokenProgram)),
+      r(p.tokenProgram),
+    ],
+    data: ix("cancel").done(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Ed25519, associated token accounts, compute budget
+// ---------------------------------------------------------------------------
+
+const ED25519_HEADER = 16;
+const CURRENT_INSTRUCTION = 0xffff;
+
+/**
+ * A one-signature Ed25519 verify instruction with every offset pointing into
+ * itself (index u16::MAX), in the layout `take` checks (see ed25519.rs).
+ */
+export function ed25519Verify(publicKey: Uint8Array, signature: Uint8Array, message: Uint8Array): Instruction {
+  if (publicKey.length !== 32) throw new RangeError("public key must be 32 bytes");
+  if (signature.length !== 64) throw new RangeError("signature must be 64 bytes");
+  const pkOffset = ED25519_HEADER;
+  const sigOffset = pkOffset + 32;
+  const msgOffset = sigOffset + 64;
+  const data = new Writer()
+    .u8(1)
+    .u8(0)
+    .u16(sigOffset)
+    .u16(CURRENT_INSTRUCTION)
+    .u16(pkOffset)
+    .u16(CURRENT_INSTRUCTION)
+    .u16(msgOffset)
+    .u16(message.length)
+    .u16(CURRENT_INSTRUCTION)
+    .bytes(publicKey)
+    .bytes(signature)
+    .bytes(message)
+    .done();
+  return { programId: ED25519_PROGRAM_ID, keys: [], data };
+}
+
+/** CreateIdempotent: creates `owner`'s associated token account for `mint` if it does not exist. */
+export function createAssociatedTokenAccountIdempotent(p: {
+  payer: string;
+  owner: string;
+  mint: string;
+  tokenProgram: string;
+}): Instruction {
+  return {
+    programId: ASSOCIATED_TOKEN_PROGRAM_ID,
+    keys: [
+      signer(p.payer),
+      w(associatedTokenAddress(p.owner, p.mint, p.tokenProgram)),
+      r(p.owner),
+      r(p.mint),
+      r(SYSTEM_PROGRAM_ID),
+      r(p.tokenProgram),
+    ],
+    data: Uint8Array.of(1),
+  };
+}
+
+export function setComputeUnitLimit(units: number): Instruction {
+  return { programId: COMPUTE_BUDGET_PROGRAM_ID, keys: [], data: new Writer().u8(2).u32(units).done() };
+}
+
+export function setComputeUnitPrice(microLamports: bigint): Instruction {
+  return { programId: COMPUTE_BUDGET_PROGRAM_ID, keys: [], data: new Writer().u8(3).u64(microLamports).done() };
+}
+
+/**
+ * The full `take` transaction body, in the order the spec requires:
+ * compute budget, idempotent ATA creation (buyer token, seller USDC),
+ * Ed25519 verify, take. The verify instruction must sit immediately before take.
+ */
+export function takeTransactionInstructions(
+  p: TakeParams & { attesterPubkey: Uint8Array; signature: Uint8Array; message: Uint8Array; computeUnits?: number },
+): Instruction[] {
+  return [
+    setComputeUnitLimit(p.computeUnits ?? 120_000),
+    createAssociatedTokenAccountIdempotent({ payer: p.buyer, owner: p.buyer, mint: p.tokenMint, tokenProgram: p.tokenProgram }),
+    createAssociatedTokenAccountIdempotent({ payer: p.buyer, owner: p.seller, mint: p.usdcMint, tokenProgram: SPL_TOKEN_PROGRAM_ID }),
+    ed25519Verify(p.attesterPubkey, p.signature, p.message),
+    take(p),
+  ];
+}

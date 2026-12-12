@@ -22,7 +22,10 @@
     "./solana": "./src/solana.ts",
     "./guards": "./src/guards.ts",
     "./evaluate": "./src/evaluate.ts",
-    "./attest": "./src/attest.ts"
+    "./attest": "./src/attest.ts",
+    "./pda": "./src/pda.ts",
+    "./instructions": "./src/instructions.ts",
+    "./fixture-market": "./src/fixture-market.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit",

@@ -1,0 +1,273 @@
+/**
+ * Instruction builders against the committed IDL (the program's own
+ * `anchor build` output): discriminators, account order and flags, and
+ * argument bytes from an independent IDL-driven Borsh encoder.
+ */
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { describe, expect, it } from "vitest";
+
+import { base58Decode, base58Encode } from "../src/base58";
+import {
+  cancel,
+  createAssociatedTokenAccountIdempotent,
+  createDeal,
+  discriminator,
+  ed25519Verify,
+  initializeConfig,
+  type Instruction,
+  programDataAddress,
+  setComputeUnitLimit,
+  setConfig,
+  take,
+  takeTransactionInstructions,
+} from "../src/instructions";
+import type { AttestationArgs } from "../src/message";
+import { associatedTokenAddress, configPda, createProgramAddress, dealPda, isOnCurve, vaultPda } from "../src/pda";
+import { decodeDeal, SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "../src/solana";
+
+interface IdlAccount {
+  name: string;
+  writable?: boolean;
+  signer?: boolean;
+  address?: string;
+  pda?: unknown;
+}
+type IdlType = string | { option: IdlType } | { array: [IdlType, number] } | { defined: { name: string } };
+interface Idl {
+  address: string;
+  instructions: { name: string; discriminator: number[]; accounts: IdlAccount[]; args: { name: string; type: IdlType }[] }[];
+  types: { name: string; type: { kind: string; fields: { name: string; type: IdlType }[] } }[];
+}
+const idl = JSON.parse(readFileSync(fileURLToPath(new URL("../idl/midpoint.json", import.meta.url)), "utf8")) as Idl;
+const fixtures = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/accounts.json", import.meta.url)), "utf8")) as {
+  programId: string;
+  config: { address: string };
+  deals: { name: string; address: string; dataBase64: string }[];
+};
+
+const PROGRAM = idl.address;
+const ADDR = (n: number) => base58Encode(new Uint8Array(32).fill(n));
+
+/** Independent Borsh encoder driven by IDL types. */
+function borsh(type: IdlType, value: unknown): number[] {
+  const le = (v: bigint, n: number) => Array.from({ length: n }, (_, i) => Number((v >> BigInt(8 * i)) & 0xffn));
+  if (typeof type === "string") {
+    switch (type) {
+      case "u8":
+      case "bool":
+        return [Number(value)];
+      case "u16":
+        return le(BigInt(value as number), 2);
+      case "u32":
+        return le(BigInt(value as number), 4);
+      case "u64":
+        return le(value as bigint, 8);
+      case "i64":
+        return le(BigInt.asUintN(64, value as bigint), 8);
+      case "u128":
+        return le(value as bigint, 16);
+      case "pubkey":
+        return [...base58Decode(value as string)];
+    }
+    throw new Error(`unsupported type ${type}`);
+  }
+  if ("option" in type) return value === null || value === undefined ? [0] : [1, ...borsh(type.option, value)];
+  if ("array" in type) return [...(value as Uint8Array)];
+  const def = idl.types.find((t) => t.name === type.defined.name)!;
+  const rec = value as Record<string, unknown>;
+  return def.type.fields.flatMap((f) => borsh(f.type, rec[f.name]));
+}
+
+function expectMatchesIdl(name: string, built: Instruction, args: Record<string, unknown>): void {
+  const def = idl.instructions.find((i) => i.name === name)!;
+  expect(built.programId).toBe(PROGRAM);
+  expect([...discriminator(name)]).toEqual(def.discriminator);
+  expect(built.keys).toHaveLength(def.accounts.length);
+  def.accounts.forEach((a, i) => {
+    const k = built.keys[i]!;
+    expect({ name: a.name, w: k.isWritable, s: k.isSigner }).toEqual({ name: a.name, w: !!a.writable, s: !!a.signer });
+    if (a.address) expect({ name: a.name, pubkey: k.pubkey }).toEqual({ name: a.name, pubkey: a.address });
+  });
+  const expected = [...def.discriminator, ...def.args.flatMap((a) => borsh(a.type, args[a.name]))];
+  expect([...built.data]).toEqual(expected);
+}
+
+const attestation: AttestationArgs = {
+  priceUsdE18: (1n << 100n) + 12345n,
+  liquidityUsdCents: 24_027_809n,
+  poolCount: 2,
+  poolsHash: Uint8Array.from({ length: 32 }, (_, i) => i * 7),
+  method: 1,
+  flags: 0,
+  windowSecs: 1800,
+  issuedAt: 1_797_090_960n,
+  expiresAt: 1_797_091_140n,
+};
+const attestationIdl = {
+  price_usd_e18: attestation.priceUsdE18,
+  liquidity_usd_cents: attestation.liquidityUsdCents,
+  pool_count: attestation.poolCount,
+  pools_hash: attestation.poolsHash,
+  method: attestation.method,
+  flags: attestation.flags,
+  window_secs: attestation.windowSecs,
+  issued_at: attestation.issuedAt,
+  expires_at: attestation.expiresAt,
+};
+
+describe("PDAs", () => {
+  it("derive the config and deal addresses the program created in LiteSVM", () => {
+    expect(fixtures.programId).toBe(PROGRAM);
+    expect(configPda(PROGRAM)[0]).toBe(fixtures.config.address);
+    for (const f of fixtures.deals) {
+      const deal = decodeDeal(Uint8Array.from(Buffer.from(f.dataBase64, "base64")));
+      const [address, bump] = dealPda(PROGRAM, deal.seller, deal.dealId);
+      expect(address).toBe(f.address);
+      expect(bump).toBe(deal.bump);
+      expect(vaultPda(PROGRAM, address)[1]).toBe(deal.vaultBump);
+    }
+  });
+
+  it("matches addresses computed by the Solana CLIs", () => {
+    // spl-token address --verbose --owner 7xKX…gAsU --token EPjF…Dt1v
+    expect(associatedTokenAddress("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", SPL_TOKEN_PROGRAM_ID)).toBe(
+      "C4PRXFV6Gf5mytVZb6RoeLsG8CjcFWzR2EJ3dvwPTUJH",
+    );
+    expect(associatedTokenAddress(ADDR(1), ADDR(2), SPL_TOKEN_PROGRAM_ID)).not.toBe(associatedTokenAddress(ADDR(1), ADDR(2), TOKEN_2022_PROGRAM_ID));
+    // solana find-program-derived-address BPFLoaderUpgradeab1e… pubkey:<program id>
+    expect(programDataAddress(PROGRAM)).toBe("23QdrYtXfnNC46pUgZ1e6vakkj5guNpXMtGvPNLXyegL");
+  });
+
+  it("never returns an on-curve address", () => {
+    const pk = ed25519.getPublicKey(new Uint8Array(32).fill(3));
+    expect(isOnCurve(pk)).toBe(true);
+    for (let i = 0; i < 50; i++) {
+      const a = createProgramAddress([Uint8Array.of(i)], PROGRAM);
+      if (a !== null) expect(isOnCurve(base58Decode(a))).toBe(false);
+    }
+  });
+});
+
+describe("Midpoint instructions match the IDL", () => {
+  it("initialize_config", () => {
+    const built = initializeConfig({ programId: PROGRAM, authority: ADDR(1), attester: ADDR(2), usdcMint: ADDR(3) });
+    expectMatchesIdl("initialize_config", built, { attester: ADDR(2), usdc_mint: ADDR(3) });
+    expect(built.keys[1]!.pubkey).toBe(fixtures.config.address);
+  });
+
+  it("set_config with every combination of options", () => {
+    for (const attester of [null, ADDR(4)])
+      for (const paused of [null, true, false])
+        for (const newAdmin of [null, ADDR(5)]) {
+          const built = setConfig({ programId: PROGRAM, admin: ADDR(1), attester, paused, newAdmin });
+          expectMatchesIdl("set_config", built, { attester, paused: paused === null ? null : paused ? 1 : 0, admin: newAdmin });
+        }
+  });
+
+  it("create_deal, with and without a named buyer", () => {
+    for (const allowedBuyer of [null, ADDR(9)]) {
+      const p = {
+        programId: PROGRAM,
+        seller: ADDR(1),
+        dealId: 0xfedcba9876543210n,
+        tokenMint: ADDR(2),
+        tokenProgram: TOKEN_2022_PROGRAM_ID,
+        tokenAmount: 123_456_789n,
+        minProceedsUsdc: 5_000_000n,
+        discountBps: 300,
+        expiresAt: -5n,
+        allowedBuyer,
+      };
+      const built = createDeal(p);
+      expectMatchesIdl("create_deal", built, {
+        deal_id: p.dealId,
+        token_amount: p.tokenAmount,
+        min_proceeds_usdc: p.minProceedsUsdc,
+        discount_bps: p.discountBps,
+        expires_at: p.expiresAt,
+        allowed_buyer: allowedBuyer,
+      });
+      const [deal] = dealPda(PROGRAM, p.seller, p.dealId);
+      expect(built.keys[2]!.pubkey).toBe(deal);
+      expect(built.keys[4]!.pubkey).toBe(vaultPda(PROGRAM, deal)[0]);
+      expect(built.keys[5]!.pubkey).toBe(associatedTokenAddress(p.seller, p.tokenMint, p.tokenProgram));
+    }
+  });
+
+  it("take", () => {
+    const built = take({
+      programId: PROGRAM,
+      buyer: ADDR(1),
+      deal: ADDR(2),
+      seller: ADDR(3),
+      tokenMint: ADDR(4),
+      tokenProgram: SPL_TOKEN_PROGRAM_ID,
+      usdcMint: ADDR(5),
+      maxPaymentUsdc: 99_000_000n,
+      args: attestation,
+    });
+    expectMatchesIdl("take", built, { max_payment_usdc: 99_000_000n, args: attestationIdl });
+    expect(built.keys[8]!.pubkey).toBe(associatedTokenAddress(ADDR(1), ADDR(5), SPL_TOKEN_PROGRAM_ID));
+    expect(built.keys[9]!.pubkey).toBe(associatedTokenAddress(ADDR(3), ADDR(5), SPL_TOKEN_PROGRAM_ID));
+  });
+
+  it("cancel", () => {
+    const built = cancel({ programId: PROGRAM, seller: ADDR(1), deal: ADDR(2), tokenMint: ADDR(4), tokenProgram: SPL_TOKEN_PROGRAM_ID });
+    expectMatchesIdl("cancel", built, {});
+  });
+
+  it("covers every instruction in the IDL", () => {
+    expect(idl.instructions.map((i) => i.name).sort()).toEqual(["cancel", "create_deal", "initialize_config", "set_config", "take"]);
+  });
+});
+
+describe("Ed25519 verify and the take transaction", () => {
+  it("lays out one self-referencing signature as ed25519.rs requires", () => {
+    const seed = new Uint8Array(32).fill(5);
+    const pk = ed25519.getPublicKey(seed);
+    const msg = new Uint8Array(232).fill(9);
+    const sig = ed25519.sign(msg, seed);
+    const { data, keys, programId } = ed25519Verify(pk, sig, msg);
+    expect(programId).toBe("Ed25519SigVerify111111111111111111111111111");
+    expect(keys).toEqual([]);
+    const v = new DataView(data.buffer);
+    const u16 = (at: number) => v.getUint16(at, true);
+    expect([data[0], data[1]]).toEqual([1, 0]);
+    expect([u16(2), u16(4), u16(6), u16(8), u16(10), u16(12), u16(14)]).toEqual([48, 0xffff, 16, 0xffff, 112, 232, 0xffff]);
+    expect(data.slice(16, 48)).toEqual(pk);
+    expect(data.slice(48, 112)).toEqual(sig);
+    expect(data.slice(112)).toEqual(msg);
+    expect(data.length).toBe(112 + 232);
+  });
+
+  it("orders the take transaction: compute budget, two ATAs, verify, take", () => {
+    const list = takeTransactionInstructions({
+      programId: PROGRAM,
+      buyer: ADDR(1),
+      deal: ADDR(2),
+      seller: ADDR(3),
+      tokenMint: ADDR(4),
+      tokenProgram: SPL_TOKEN_PROGRAM_ID,
+      usdcMint: ADDR(5),
+      maxPaymentUsdc: 1n,
+      args: attestation,
+      attesterPubkey: new Uint8Array(32).fill(1),
+      signature: new Uint8Array(64),
+      message: new Uint8Array(232),
+    });
+    expect(list.map((i) => i.programId)).toEqual([
+      "ComputeBudget111111111111111111111111111111",
+      "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+      "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+      "Ed25519SigVerify111111111111111111111111111",
+      PROGRAM,
+    ]);
+    expect([...setComputeUnitLimit(120_000).data]).toEqual([2, 0xc0, 0xd4, 0x01, 0x00]);
+    const ata = createAssociatedTokenAccountIdempotent({ payer: ADDR(1), owner: ADDR(3), mint: ADDR(5), tokenProgram: SPL_TOKEN_PROGRAM_ID });
+    expect([...ata.data]).toEqual([1]);
+    expect(ata.keys[1]!.pubkey).toBe(associatedTokenAddress(ADDR(3), ADDR(5), SPL_TOKEN_PROGRAM_ID));
+  });
+});

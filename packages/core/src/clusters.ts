@@ -36,7 +36,7 @@ export const CLUSTER_INFO: Readonly<Record<Cluster, ClusterInfo>> = {
   devnet: {
     cluster: "devnet",
     genesisHash: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
-    usdcMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPgJZJDncDU",
+    usdcMint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
     explorerCluster: "devnet",
   },
   localnet: {

@@ -1,0 +1,25 @@
+{
+  "name": "@midpoint/scripts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Operator scripts: attester key generation, config initialization, devnet end-to-end check.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "gen-attester-key": "tsx src/gen-attester-key.ts",
+    "init-config": "tsx src/init-config.ts",
+    "devnet-e2e": "tsx src/devnet-e2e.ts",
+    "check-clusters": "tsx src/check-clusters.ts"
+  },
+  "dependencies": {
+    "@midpoint/core": "workspace:*",
+    "@noble/curves": "^2.5.0",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.98.4"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "tsx": "^4.23.15",
+    "typescript": "catalog:"
+  }
+}

@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - app
+  - scripts
 
 # Shared dependency versions. Reference with "catalog:" in package.json.
 catalog:
@@ -10,5 +11,9 @@ catalog:
 
 # Native build scripts pnpm may skip (prebuilt binaries are used instead).
 ignoredBuiltDependencies:
+  # web3.js optional native speedups; the pure-JS fallbacks are used.
+  - bigint-buffer
+  - bufferutil
+  - utf-8-validate
   - sharp
   - unrs-resolver

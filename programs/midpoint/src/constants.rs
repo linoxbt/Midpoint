@@ -69,7 +69,7 @@ mod cluster {
     pub const GENESIS_HASH: [u8; 32] =
         pubkey!("EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG").to_bytes();
     /// Circle USDC on devnet.
-    pub const USDC_MINT: Pubkey = pubkey!("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPgJZJDncDU");
+    pub const USDC_MINT: Pubkey = pubkey!("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 }
 
 #[cfg(feature = "localnet")]

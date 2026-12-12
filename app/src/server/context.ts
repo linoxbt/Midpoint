@@ -1,0 +1,139 @@
+import "server-only";
+
+/**
+ * Server wiring: builds the real dependencies from the validated environment,
+ * once per server instance. The only module that reads ATTESTER_SECRET_KEY.
+ */
+import postgres from "postgres";
+
+import { keypairSigner, type AttestationSigner } from "@midpoint/core/attest";
+import { base58Decode } from "@midpoint/core/base58";
+import { CLUSTER_INFO } from "@midpoint/core/clusters";
+import { CoinGeckoClient } from "@midpoint/core/coingecko";
+import { RATE_LIMITS } from "@midpoint/core/config";
+import { type EvaluateDeps, mintChecker } from "@midpoint/core/evaluate";
+import { fixtureCoinGecko } from "@midpoint/core/fixture-market";
+import { JupiterClient } from "@midpoint/core/jupiter";
+import { SolanaRpc } from "@midpoint/core/solana";
+
+import { getServerEnv, type ServerEnv } from "./env";
+import {
+  type KvStore,
+  memoryKv,
+  memoryRateLimiter,
+  type RateLimiter,
+  upstashKv,
+  upstashRateLimiter,
+  upstashRedis,
+} from "./limits";
+import { type AttestationLog, memoryLog, sqlLog } from "./log";
+import type { AttestDeps } from "./services/attest";
+import { PREVIEW_PER_IP_PER_MINUTE, type PreviewDeps } from "./services/preview";
+import { QUOTE_PER_IP_PER_MINUTE, type QuoteDeps } from "./services/quote";
+
+export interface ServerContext {
+  env: ServerEnv;
+  rpc: SolanaRpc;
+  signer: AttestationSigner;
+  evaluator: EvaluateDeps;
+  jupiter: JupiterClient;
+  log: AttestationLog;
+  kv: KvStore;
+  limiters: { attest: RateLimiter; preview: RateLimiter; quote: RateLimiter };
+  /** Which backends are in use, for the startup report. Never secrets. */
+  backends: { log: "postgres" | "memory"; limits: "upstash" | "memory" };
+}
+
+let cached: ServerContext | undefined;
+
+export function getServerContext(): ServerContext {
+  cached ??= buildContext(getServerEnv());
+  return cached;
+}
+
+function buildContext(env: ServerEnv): ServerContext {
+  const cluster = CLUSTER_INFO[env.SOLANA_CLUSTER];
+  const rpc = new SolanaRpc(env.RPC_URL);
+  const signer = keypairSigner(base58Decode(env.ATTESTER_SECRET_KEY));
+
+  const coingecko =
+    env.ATTESTER_MODE === "fixture" ? fixtureCoinGecko() : new CoinGeckoClient({ apiKey: env.COINGECKO_API_KEY! });
+  const evaluator: EvaluateDeps = {
+    coingecko,
+    checkMint: mintChecker(rpc, { usdcMint: cluster.usdcMint, token2022Enabled: env.TOKEN2022_ENABLED === "true" }),
+  };
+  const jupiter = new JupiterClient({ apiKey: env.JUPITER_API_KEY });
+
+  let log: AttestationLog;
+  if (env.DATABASE_URL) {
+    // Small pool: serverless instances each hold their own. prepare:false suits
+    // transaction poolers (Supabase/Neon), which do not support prepared statements.
+    const sql = postgres(env.DATABASE_URL, { max: 3, prepare: false, idle_timeout: 20, connect_timeout: 10 });
+    log = sqlLog((text, params) => sql.unsafe(text, params as never[]));
+  } else {
+    warnDev("DATABASE_URL is unset: attestations are kept in memory and lost on restart");
+    log = memoryLog();
+  }
+
+  let kv: KvStore;
+  let limiters: ServerContext["limiters"];
+  if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
+    // The rate limiter needs Upstash's default response parsing; the store reads raw strings.
+    const redisForLimits = upstashRedis(env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN, true);
+    kv = upstashKv(upstashRedis(env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN));
+    limiters = {
+      attest: upstashRateLimiter(redisForLimits, "attest", RATE_LIMITS.ATTEST_PER_IP_PER_MINUTE, 60),
+      preview: upstashRateLimiter(redisForLimits, "preview", PREVIEW_PER_IP_PER_MINUTE, 60),
+      quote: upstashRateLimiter(redisForLimits, "quote", QUOTE_PER_IP_PER_MINUTE, 60),
+    };
+  } else {
+    warnDev("Upstash is unset: rate limits and the per-deal cache are per process");
+    kv = memoryKv();
+    limiters = {
+      attest: memoryRateLimiter(RATE_LIMITS.ATTEST_PER_IP_PER_MINUTE, 60_000),
+      preview: memoryRateLimiter(PREVIEW_PER_IP_PER_MINUTE, 60_000),
+      quote: memoryRateLimiter(QUOTE_PER_IP_PER_MINUTE, 60_000),
+    };
+  }
+
+  return {
+    env,
+    rpc,
+    signer,
+    evaluator,
+    jupiter,
+    log,
+    kv,
+    limiters,
+    backends: { log: env.DATABASE_URL ? "postgres" : "memory", limits: env.UPSTASH_REDIS_REST_URL ? "upstash" : "memory" },
+  };
+}
+
+function warnDev(message: string): void {
+  console.warn(`[midpoint] ${message}`);
+}
+
+const nowSecs = () => Math.floor(Date.now() / 1000);
+
+export function attestDeps(ctx: ServerContext): AttestDeps {
+  return {
+    cluster: ctx.env.SOLANA_CLUSTER,
+    programId: ctx.env.NEXT_PUBLIC_PROGRAM_ID,
+    mode: ctx.env.ATTESTER_MODE,
+    rpc: ctx.rpc,
+    evaluator: ctx.evaluator,
+    signer: ctx.signer,
+    log: ctx.log,
+    ipLimiter: ctx.limiters.attest,
+    kv: ctx.kv,
+    nowSecs,
+  };
+}
+
+export function previewDeps(ctx: ServerContext): PreviewDeps {
+  return { mode: ctx.env.ATTESTER_MODE, evaluator: ctx.evaluator, limiter: ctx.limiters.preview, nowSecs };
+}
+
+export function quoteDeps(ctx: ServerContext): QuoteDeps {
+  return { cluster: ctx.env.SOLANA_CLUSTER, jupiter: ctx.jupiter, limiter: ctx.limiters.quote, nowMs: Date.now };
+}

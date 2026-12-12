@@ -11,9 +11,10 @@ import { describe, expect, it } from "vitest";
 import { CoinGeckoClient } from "../src/coingecko";
 import { evaluateLive } from "../src/evaluate";
 import type { FetchLike } from "../src/http";
-import { mintCheckFor } from "./builders";
+import { FIXTURE_MARKET, fixtureCoinGecko } from "../src/fixture-market";
+import { addr, mintCheckFor } from "./builders";
 
-const DIR = fileURLToPath(new URL("./fixtures/recorded/bonk-e2e/", import.meta.url));
+const DIR = fileURLToPath(new URL("../fixtures/bonk-market/", import.meta.url));
 const files = Object.fromEntries(
   readdirSync(DIR)
     .filter((f) => f.endsWith(".json"))
@@ -67,5 +68,20 @@ describe("recorded BONK market, checked against the Python oracle", () => {
     // One token response plus one candle response per candidate, each hashed for the log.
     expect(result.sources.map((s) => s.kind)).toEqual(["token", "candles", "candles", "candles"]);
     for (const s of result.sources) expect(s.sha256).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  it("fixture mode reproduces the oracle from the bundled market, for any mint", async () => {
+    const devnetMint = addr(42);
+    const result = await evaluateLive(
+      { coingecko: fixtureCoinGecko(), checkMint: async (m) => mintCheckFor("classic-revoked", m) },
+      devnetMint,
+      FIXTURE_MARKET.now,
+    );
+    expect(FIXTURE_MARKET.now).toBe(expected.now);
+    expect(result.report.mint).toBe(devnetMint);
+    expect(result.report.decision).toBe(expected.decision);
+    expect(result.report.priceUsdE18).toBe(expected.priceUsdE18);
+    expect(result.report.poolsHashHex).toBe(expected.poolsHashHex);
+    expect(result.sources.every((s) => s.url.startsWith("https://fixture.invalid/"))).toBe(true);
   });
 });

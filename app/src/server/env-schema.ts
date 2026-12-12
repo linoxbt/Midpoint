@@ -23,19 +23,41 @@ export const serverEnvSchema = z
     NEXT_PUBLIC_RPC_URL: httpsOrLocalUrl,
     NEXT_PUBLIC_PROGRAM_ID: nonEmpty.refine(isBase58Pubkey, { message: "must be a base58 address" }),
     NEXT_PUBLIC_APP_URL: httpsOrLocalUrl,
-    COINGECKO_API_KEY: nonEmpty,
-    JUPITER_API_KEY: nonEmpty,
+    /** Required in live mode; fixture mode never calls CoinGecko. */
+    COINGECKO_API_KEY: nonEmpty.optional(),
+    /** Optional: keyless Jupiter requests work at a lower rate limit. */
+    JUPITER_API_KEY: nonEmpty.optional(),
     ATTESTER_SECRET_KEY: nonEmpty.refine((value) => isBase58OfLength(value, 64), {
       message: "must be a base58 64-byte Ed25519 secret key",
     }),
     ATTESTER_MODE: z.enum(["live", "fixture"]),
-    DATABASE_URL: nonEmpty.refine((value) => /^postgres(ql)?:\/\//.test(value), {
-      message: "must be a postgres:// connection string",
-    }),
-    UPSTASH_REDIS_REST_URL: httpsOrLocalUrl,
-    UPSTASH_REDIS_REST_TOKEN: nonEmpty,
+    /** Whether the deployed program was built with the token2022 feature. */
+    TOKEN2022_ENABLED: z.enum(["true", "false"]).default("false"),
+    // Storage and rate limiting: required in production. In development they
+    // may be omitted, and the server falls back to in-memory versions.
+    DATABASE_URL: nonEmpty
+      .refine((value) => /^postgres(ql)?:\/\//.test(value), { message: "must be a postgres:// connection string" })
+      .optional(),
+    UPSTASH_REDIS_REST_URL: httpsOrLocalUrl.optional(),
+    UPSTASH_REDIS_REST_TOKEN: nonEmpty.optional(),
+    NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   })
   .superRefine((env, ctx) => {
+    if (env.ATTESTER_MODE === "live" && !env.COINGECKO_API_KEY) {
+      ctx.addIssue({ code: "custom", path: ["COINGECKO_API_KEY"], message: "is required when ATTESTER_MODE=live" });
+    }
+    if (env.NODE_ENV === "production") {
+      for (const name of ["DATABASE_URL", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"] as const) {
+        if (!env[name]) ctx.addIssue({ code: "custom", path: [name], message: "is required in production" });
+      }
+    }
+    if (!env.UPSTASH_REDIS_REST_URL !== !env.UPSTASH_REDIS_REST_TOKEN) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["UPSTASH_REDIS_REST_TOKEN"],
+        message: "UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set together",
+      });
+    }
     if (env.ATTESTER_MODE === "fixture" && env.SOLANA_CLUSTER === "mainnet-beta") {
       ctx.addIssue({
         code: "custom",
@@ -75,7 +97,7 @@ export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>
   const issues = result.error.issues.map((issue) => {
     const name = issue.path.join(".") || "(env)";
     // Zod words a missing key differently per type (string, enum, url); report it uniformly.
-    const missing = issue.path.length === 1 && raw[name] === undefined;
+    const missing = issue.code !== "custom" && issue.path.length === 1 && raw[name] === undefined;
     return `${name}: ${missing ? "is required" : issue.message}`;
   });
   throw new EnvError(issues);

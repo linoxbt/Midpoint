@@ -95,6 +95,11 @@ jobs:
           cp target/deploy/midpoint.so target/deploy/midpoint-token2022.so
           anchor build
 
+      # The TypeScript instruction builders are tested against the committed
+      # IDL; it must be exactly what this build produced.
+      - name: Committed IDL matches the build
+        run: diff -u packages/core/idl/midpoint.json target/idl/midpoint.json
+
       # Test-only program for P18 (take through CPI).
       - name: Build CPI proxy
         working-directory: test-programs/cpi-proxy
@@ -133,6 +138,11 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
+
+      # The hard-coded genesis hashes and USDC mints, checked against the live
+      # clusters over public RPC (the mirror test only proves Rust and TS agree).
+      - name: Cluster constants match devnet and mainnet
+        run: pnpm --filter @midpoint/scripts check-clusters
 
   secrets:
     name: Secret scan (gitleaks)

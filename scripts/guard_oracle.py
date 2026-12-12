@@ -4,7 +4,7 @@
 Re-implements steps 2 to 8 of the spec's guard pipeline (guard 4 needs a mint
 account and is covered elsewhere) with Python's exact Fraction type, reading
 the recorded CoinGecko-format responses in
-packages/core/test/fixtures/recorded/bonk-e2e/. It writes expected.json there;
+packages/core/fixtures/bonk-market/. It writes expected.json there;
 packages/core/test/recorded-e2e.test.ts runs the TypeScript pipeline on the
 same files and must reproduce every value.
 
@@ -28,7 +28,7 @@ from fractions import Fraction
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = ROOT / "packages/core/test/fixtures/recorded/bonk-e2e"
+DATA = ROOT / "packages/core/fixtures/bonk-market"
 OUT = DATA / "expected.json"
 
 MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"

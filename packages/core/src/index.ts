@@ -14,3 +14,5 @@ export * from "./jupiter";
 export * from "./solana";
 export * from "./guards";
 export * from "./evaluate";
+export * from "./pda";
+export * from "./instructions";

@@ -1,0 +1,1131 @@
+{
+  "address": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+  "metadata": {
+    "name": "midpoint",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Midpoint: atomic OTC settlement at a signed, manipulation-checked reference price"
+  },
+  "instructions": [
+    {
+      "name": "cancel",
+      "docs": [
+        "The seller recovers the escrowed tokens. Allowed while paused and after expiry."
+      ],
+      "discriminator": [
+        232,
+        219,
+        223,
+        41,
+        219,
+        236,
+        220,
+        190
+      ],
+      "accounts": [
+        {
+          "name": "seller",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "deal"
+          ]
+        },
+        {
+          "name": "deal",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  97,
+                  108
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "deal.seller",
+                "account": "Deal"
+              },
+              {
+                "kind": "account",
+                "path": "deal.deal_id",
+                "account": "Deal"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_mint",
+          "relations": [
+            "deal"
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "`vault_balance`, after the status check: a settled or cancelled deal's",
+            "vault is closed, and replays must fail with `DealNotOpen`."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "deal"
+              }
+            ]
+          }
+        },
+        {
+          "name": "seller_token_account",
+          "writable": true
+        },
+        {
+          "name": "token_program"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_deal",
+      "docs": [
+        "The seller escrows `token_amount` and sets a minimum USDC price."
+      ],
+      "discriminator": [
+        198,
+        212,
+        144,
+        151,
+        97,
+        56,
+        149,
+        113
+      ],
+      "accounts": [
+        {
+          "name": "seller",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "deal",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  97,
+                  108
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "seller"
+              },
+              {
+                "kind": "arg",
+                "path": "deal_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_mint"
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "by the deal PDA in the handler, after the mint passes every rule."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "deal"
+              }
+            ]
+          }
+        },
+        {
+          "name": "seller_token_account",
+          "writable": true
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "deal_id",
+          "type": "u64"
+        },
+        {
+          "name": "token_amount",
+          "type": "u64"
+        },
+        {
+          "name": "min_proceeds_usdc",
+          "type": "u64"
+        },
+        {
+          "name": "discount_bps",
+          "type": "u16"
+        },
+        {
+          "name": "expires_at",
+          "type": "i64"
+        },
+        {
+          "name": "allowed_buyer",
+          "type": {
+            "option": "pubkey"
+          }
+        }
+      ]
+    },
+    {
+      "name": "initialize_config",
+      "docs": [
+        "One time, by the program's upgrade authority, who becomes the admin."
+      ],
+      "discriminator": [
+        208,
+        127,
+        21,
+        1,
+        194,
+        190,
+        196,
+        70
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "docs": [
+            "The program's upgrade authority. Becomes the admin and pays rent."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program",
+          "address": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC"
+        },
+        {
+          "name": "program_data"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "attester",
+          "type": "pubkey"
+        },
+        {
+          "name": "usdc_mint",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "set_config",
+      "docs": [
+        "Admin only: rotate the attester, pause or unpause, hand over the admin role."
+      ],
+      "discriminator": [
+        108,
+        158,
+        154,
+        175,
+        212,
+        98,
+        52,
+        66
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "signer": true,
+          "relations": [
+            "config"
+          ]
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": [
+        {
+          "name": "attester",
+          "type": {
+            "option": "pubkey"
+          }
+        },
+        {
+          "name": "paused",
+          "type": {
+            "option": "bool"
+          }
+        },
+        {
+          "name": "admin",
+          "type": {
+            "option": "pubkey"
+          }
+        }
+      ]
+    },
+    {
+      "name": "take",
+      "docs": [
+        "The buyer settles at the attested price, paying at most `max_payment_usdc`."
+      ],
+      "discriminator": [
+        149,
+        226,
+        52,
+        104,
+        6,
+        142,
+        230,
+        39
+      ],
+      "accounts": [
+        {
+          "name": "buyer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "deal",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  100,
+                  101,
+                  97,
+                  108
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "deal.seller",
+                "account": "Deal"
+              },
+              {
+                "kind": "account",
+                "path": "deal.deal_id",
+                "account": "Deal"
+              }
+            ]
+          }
+        },
+        {
+          "name": "seller",
+          "writable": true,
+          "relations": [
+            "deal"
+          ]
+        },
+        {
+          "name": "token_mint",
+          "relations": [
+            "deal"
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "`vault_balance`, after the status check: a settled or cancelled deal's",
+            "vault is closed, and replays must fail with `DealNotOpen`."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "deal"
+              }
+            ]
+          }
+        },
+        {
+          "name": "buyer_token_account",
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "buyer_usdc",
+          "writable": true
+        },
+        {
+          "name": "seller_usdc",
+          "writable": true
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "usdc_token_program",
+          "docs": [
+            "USDC lives under classic SPL Token on every cluster."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "max_payment_usdc",
+          "type": "u64"
+        },
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "AttestationArgs"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Config",
+      "discriminator": [
+        155,
+        12,
+        170,
+        224,
+        30,
+        250,
+        204,
+        130
+      ]
+    },
+    {
+      "name": "Deal",
+      "discriminator": [
+        125,
+        223,
+        160,
+        234,
+        71,
+        162,
+        182,
+        219
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "ConfigUpdated",
+      "discriminator": [
+        40,
+        241,
+        230,
+        122,
+        11,
+        19,
+        198,
+        194
+      ]
+    },
+    {
+      "name": "DealCancelled",
+      "discriminator": [
+        229,
+        189,
+        86,
+        176,
+        134,
+        151,
+        43,
+        152
+      ]
+    },
+    {
+      "name": "DealCreated",
+      "discriminator": [
+        27,
+        18,
+        50,
+        52,
+        104,
+        175,
+        46,
+        101
+      ]
+    },
+    {
+      "name": "DealSettled",
+      "discriminator": [
+        41,
+        213,
+        235,
+        64,
+        55,
+        168,
+        51,
+        76
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "Paused",
+      "msg": "The program is paused"
+    },
+    {
+      "code": 6001,
+      "name": "InvalidAmount",
+      "msg": "Amount must be greater than zero and within range"
+    },
+    {
+      "code": 6002,
+      "name": "DiscountTooHigh",
+      "msg": "Discount exceeds the maximum"
+    },
+    {
+      "code": 6003,
+      "name": "InvalidExpiry",
+      "msg": "Expiry must be in the future and within the maximum deal duration"
+    },
+    {
+      "code": 6004,
+      "name": "DealExpired",
+      "msg": "The deal has expired"
+    },
+    {
+      "code": 6005,
+      "name": "DealNotOpen",
+      "msg": "The deal is not open"
+    },
+    {
+      "code": 6006,
+      "name": "BuyerNotAllowed",
+      "msg": "This deal is reserved for a different buyer"
+    },
+    {
+      "code": 6007,
+      "name": "Unauthorized",
+      "msg": "Signer is not authorized"
+    },
+    {
+      "code": 6008,
+      "name": "UnsupportedTokenProgram",
+      "msg": "Token mint is not owned by a supported token program"
+    },
+    {
+      "code": 6009,
+      "name": "UnsupportedTokenExtension",
+      "msg": "Token mint carries an unsupported Token-2022 extension"
+    },
+    {
+      "code": 6010,
+      "name": "MintAuthorityActive",
+      "msg": "Token mint authority must be revoked"
+    },
+    {
+      "code": 6011,
+      "name": "FreezeAuthorityActive",
+      "msg": "Token freeze authority must be revoked"
+    },
+    {
+      "code": 6012,
+      "name": "UnsupportedDecimals",
+      "msg": "Token decimals exceed the maximum"
+    },
+    {
+      "code": 6013,
+      "name": "InvalidUsdcMint",
+      "msg": "USDC mint does not match this cluster"
+    },
+    {
+      "code": 6014,
+      "name": "MintIsUsdc",
+      "msg": "The token being sold cannot be USDC"
+    },
+    {
+      "code": 6015,
+      "name": "VaultAmountMismatch",
+      "msg": "Vault balance does not match the escrowed amount"
+    },
+    {
+      "code": 6016,
+      "name": "NotTopLevel",
+      "msg": "take must be a top-level instruction"
+    },
+    {
+      "code": 6017,
+      "name": "MissingEd25519Instruction",
+      "msg": "The Ed25519 verify instruction must immediately precede take"
+    },
+    {
+      "code": 6018,
+      "name": "InvalidEd25519Instruction",
+      "msg": "The Ed25519 verify instruction is malformed"
+    },
+    {
+      "code": 6019,
+      "name": "AttesterMismatch",
+      "msg": "Attestation was not signed by the configured attester"
+    },
+    {
+      "code": 6020,
+      "name": "MessageMismatch",
+      "msg": "Signed message does not match the rebuilt attestation"
+    },
+    {
+      "code": 6021,
+      "name": "AttestationExpired",
+      "msg": "Attestation has expired"
+    },
+    {
+      "code": 6022,
+      "name": "AttestationFromFuture",
+      "msg": "Attestation is issued too far in the future"
+    },
+    {
+      "code": 6023,
+      "name": "AttestationTtlTooLong",
+      "msg": "Attestation lifetime exceeds the maximum"
+    },
+    {
+      "code": 6024,
+      "name": "UnsupportedMethod",
+      "msg": "Unsupported attestation method, window or pool count"
+    },
+    {
+      "code": 6025,
+      "name": "PaymentOverflow",
+      "msg": "Payment does not fit in u64"
+    },
+    {
+      "code": 6026,
+      "name": "ZeroPayment",
+      "msg": "Payment rounds to zero"
+    },
+    {
+      "code": 6027,
+      "name": "MinProceedsNotMet",
+      "msg": "Payment is below the seller's minimum proceeds"
+    },
+    {
+      "code": 6028,
+      "name": "MaxPaymentExceeded",
+      "msg": "Payment exceeds the buyer's maximum"
+    },
+    {
+      "code": 6029,
+      "name": "ZeroAddress",
+      "msg": "Address must not be the default (all-zero) public key"
+    }
+  ],
+  "types": [
+    {
+      "name": "AttestationArgs",
+      "docs": [
+        "What the attester vouches for. Passed to `take` alongside the Ed25519",
+        "verify instruction that signs the message built from it."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "price_usd_e18",
+            "docs": [
+              "USD per one whole token x 10^18 (volume-weighted candle-price estimate)."
+            ],
+            "type": "u128"
+          },
+          {
+            "name": "liquidity_usd_cents",
+            "docs": [
+              "Combined reserves of the qualifying pools, in US cents."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "pool_count",
+            "type": "u8"
+          },
+          {
+            "name": "pools_hash",
+            "docs": [
+              "SHA-256 over the qualifying pools; see `packages/core/src/pools.ts`."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "method",
+            "docs": [
+              "1 = volume-weighted candle estimate over 30 one-minute candles."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "flags",
+            "docs": [
+              "Bit 0: only one pool qualified, so no cross-pool check was possible."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "window_secs",
+            "type": "u32"
+          },
+          {
+            "name": "issued_at",
+            "type": "i64"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Config",
+      "docs": [
+        "Global configuration. PDA seeds: [b\"config\"]."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "docs": [
+              "Can pause the program and rotate the attester. Cannot move funds."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "attester",
+            "docs": [
+              "Ed25519 key whose signatures `take` accepts. Only ever compared",
+              "against signed bytes; never an authority over any account."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "usdc_mint",
+            "docs": [
+              "MUST equal the cluster constant `USDC_MINT`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "paused",
+            "type": "bool"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ConfigUpdated",
+      "docs": [
+        "Emitted by `initialize_config` and `set_config` with the resulting state,",
+        "so attester rotations and pauses are publicly auditable."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "admin",
+            "type": "pubkey"
+          },
+          {
+            "name": "attester",
+            "type": "pubkey"
+          },
+          {
+            "name": "paused",
+            "type": "bool"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Deal",
+      "docs": [
+        "One OTC deal. PDA seeds: [b\"deal\", seller, deal_id.to_le_bytes()].",
+        "Never closed, so a deal ID cannot be reused and every settlement stays",
+        "publicly inspectable."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "docs": [
+              "Layout version, `DEAL_VERSION`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "seller",
+            "type": "pubkey"
+          },
+          {
+            "name": "deal_id",
+            "type": "u64"
+          },
+          {
+            "name": "allowed_buyer",
+            "docs": [
+              "None = anyone may take."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "token_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "token_program",
+            "docs": [
+              "SPL Token or Token-2022 program that owns `token_mint`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "token_decimals",
+            "type": "u8"
+          },
+          {
+            "name": "token_amount",
+            "docs": [
+              "Base units escrowed in the vault."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "min_proceeds_usdc",
+            "docs": [
+              "Total USDC base units the seller accepts at minimum."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "discount_bps",
+            "docs": [
+              "Discount applied to the reference price, in basis points."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "created_at",
+            "docs": [
+              "Clock::unix_timestamp at creation. Bound into every attestation."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "DealStatus"
+              }
+            }
+          },
+          {
+            "name": "buyer",
+            "type": "pubkey"
+          },
+          {
+            "name": "payment_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "price_usd_e18",
+            "type": "u128"
+          },
+          {
+            "name": "attestation_digest",
+            "docs": [
+              "sha256 of the 232-byte attestation message."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "settled_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "vault_bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DealCancelled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "deal",
+            "type": "pubkey"
+          },
+          {
+            "name": "seller",
+            "type": "pubkey"
+          },
+          {
+            "name": "token_amount",
+            "docs": [
+              "Token base units returned: the vault's whole balance."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DealCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "deal",
+            "type": "pubkey"
+          },
+          {
+            "name": "seller",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "token_amount",
+            "type": "u64"
+          },
+          {
+            "name": "min_proceeds_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "discount_bps",
+            "type": "u16"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DealSettled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "deal",
+            "type": "pubkey"
+          },
+          {
+            "name": "buyer",
+            "type": "pubkey"
+          },
+          {
+            "name": "payment_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "price_usd_e18",
+            "type": "u128"
+          },
+          {
+            "name": "attestation_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "tokens_delivered",
+            "docs": [
+              "Token base units delivered: the vault's whole balance, at least the",
+              "deal's `token_amount` (anything sent to the vault goes to the buyer)."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "DealStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          {
+            "name": "Open"
+          },
+          {
+            "name": "Settled"
+          },
+          {
+            "name": "Cancelled"
+          }
+        ]
+      }
+    }
+  ]
+}

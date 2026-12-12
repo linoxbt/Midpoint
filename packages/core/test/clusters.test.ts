@@ -25,7 +25,7 @@ describe("cluster table", () => {
 
   it("uses the Circle USDC mints", () => {
     expect(CLUSTER_INFO["mainnet-beta"].usdcMint).toBe("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
-    expect(CLUSTER_INFO.devnet.usdcMint).toBe("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPgJZJDncDU");
+    expect(CLUSTER_INFO.devnet.usdcMint).toBe("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
   });
 });
 

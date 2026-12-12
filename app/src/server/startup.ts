@@ -2,40 +2,70 @@ import "server-only";
 
 import { CLUSTER_INFO, assertClusterMatches } from "@midpoint/core/clusters";
 import { USDC_DECIMALS } from "@midpoint/core/onchain";
-import { getServerEnv } from "./env";
-import { getAccountInfo, getGenesisHash } from "./rpc";
+import { configPda } from "@midpoint/core/pda";
+import { checkMintRules, decodeConfig, parseMint, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
-/** SPL Token program: owner of the USDC mint on every cluster. */
-const SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-/** Byte offset of `decimals` in an SPL Token mint account. */
-const MINT_DECIMALS_OFFSET = 44;
+import { getServerContext } from "./context";
 
 /**
- * Refuses to serve against the wrong cluster. Checks that:
+ * Refuses to serve against the wrong cluster or with the wrong key. Checks that:
  * 1. every environment variable is present and valid (ATTESTER_MODE=fixture is refused on mainnet);
  * 2. RPC_URL serves the genesis hash of SOLANA_CLUSTER;
  * 3. the cluster's USDC mint exists there, owned by SPL Token, with 6 decimals;
- * 4. NEXT_PUBLIC_PROGRAM_ID is a deployed, executable program there.
+ * 4. NEXT_PUBLIC_PROGRAM_ID is a deployed, executable program there;
+ * 5. the program config exists, names this server's attester key and the cluster's USDC;
+ * 6. the attestation log is reachable and migrated (when DATABASE_URL is set).
+ * Returns notes for the startup report.
  */
-export async function runStartupChecks(): Promise<void> {
-  const env = getServerEnv();
+export async function runStartupChecks(): Promise<string[]> {
+  const ctx = getServerContext();
+  const { env, rpc } = ctx;
   const cluster = CLUSTER_INFO[env.SOLANA_CLUSTER];
 
-  assertClusterMatches(env.SOLANA_CLUSTER, { genesisHash: await getGenesisHash(env.RPC_URL) });
+  assertClusterMatches(env.SOLANA_CLUSTER, { genesisHash: await rpc.getGenesisHash() });
 
-  const usdc = await getAccountInfo(env.RPC_URL, cluster.usdcMint);
+  const usdc = await rpc.getAccountInfo(cluster.usdcMint);
   if (!usdc || usdc.owner !== SPL_TOKEN_PROGRAM_ID) {
     throw new Error(`USDC mint ${cluster.usdcMint} is missing or not an SPL Token mint on ${cluster.cluster}`);
   }
-  const decimals = Buffer.from(usdc.data[0], "base64")[MINT_DECIMALS_OFFSET];
+  const decimals = parseMint(usdc.owner, usdc.data).decimals;
   if (decimals !== USDC_DECIMALS) {
     throw new Error(`USDC mint ${cluster.usdcMint} has ${decimals} decimals, expected ${USDC_DECIMALS}`);
   }
+  // Selling USDC is refused by the token rules; a cheap self-test that they are wired to this cluster.
+  if (checkMintRules(cluster.usdcMint, usdc, { usdcMint: cluster.usdcMint, token2022Enabled: false }).ok) {
+    throw new Error("token rules accepted the USDC mint as a sellable token");
+  }
 
-  const program = await getAccountInfo(env.RPC_URL, env.NEXT_PUBLIC_PROGRAM_ID);
+  const program = await rpc.getAccountInfo(env.NEXT_PUBLIC_PROGRAM_ID);
   if (!program?.executable) {
     throw new Error(`Program ${env.NEXT_PUBLIC_PROGRAM_ID} is not deployed on ${cluster.cluster}`);
   }
+
+  const [configAddress] = configPda(env.NEXT_PUBLIC_PROGRAM_ID);
+  const configAccount = await rpc.getAccountInfo(configAddress);
+  if (!configAccount || configAccount.owner !== env.NEXT_PUBLIC_PROGRAM_ID) {
+    throw new Error(`program config ${configAddress} is not initialized (run scripts/init-config.ts)`);
+  }
+  const config = decodeConfig(configAccount.data);
+  if (config.attester !== ctx.signer.publicKey) {
+    throw new Error(`ATTESTER_SECRET_KEY is for ${ctx.signer.publicKey}, but the program config's attester is ${config.attester}`);
+  }
+  if (config.usdcMint !== cluster.usdcMint) {
+    throw new Error(`program config USDC mint ${config.usdcMint} is not ${cluster.cluster} USDC`);
+  }
+
+  await ctx.log.ping();
+
+  const notes = [
+    `cluster ${cluster.cluster}`,
+    `attester ${ctx.signer.publicKey}`,
+    `mode ${env.ATTESTER_MODE}`,
+    `log ${ctx.backends.log}`,
+    `limits ${ctx.backends.limits}`,
+  ];
+  if (config.paused) notes.push("program is PAUSED: /api/attest will refuse");
+  return notes;
 }
 
 /**
@@ -45,8 +75,8 @@ export async function runStartupChecks(): Promise<void> {
  */
 export async function enforceStartupChecks(): Promise<void> {
   try {
-    await runStartupChecks();
-    console.info("[midpoint] startup checks passed");
+    const notes = await runStartupChecks();
+    console.info(`[midpoint] startup checks passed (${notes.join("; ")})`);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (process.env.NODE_ENV === "production") {

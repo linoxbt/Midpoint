@@ -36,11 +36,40 @@ describe("parseServerEnv", () => {
     expect(parseServerEnv(VALID).SOLANA_CLUSTER).toBe("devnet");
   });
 
+  const ALWAYS_REQUIRED = [
+    "SOLANA_CLUSTER",
+    "RPC_URL",
+    "NEXT_PUBLIC_RPC_URL",
+    "NEXT_PUBLIC_PROGRAM_ID",
+    "NEXT_PUBLIC_APP_URL",
+    "ATTESTER_SECRET_KEY",
+    "ATTESTER_MODE",
+  ];
+
   it("lists every missing variable by name", () => {
     const issues = issuesFor({});
-    for (const name of Object.keys(VALID)) {
-      expect(issues).toContain(`${name}: is required`);
-    }
+    for (const name of ALWAYS_REQUIRED) expect(issues).toContain(`${name}: is required`);
+  });
+
+  it("requires storage and rate limiting only in production", () => {
+    const dev = { ...VALID, DATABASE_URL: undefined, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined };
+    expect(issuesFor(dev)).toEqual([]);
+    expect(issuesFor({ ...dev, NODE_ENV: "production" })).toEqual([
+      "DATABASE_URL: is required in production",
+      "UPSTASH_REDIS_REST_URL: is required in production",
+      "UPSTASH_REDIS_REST_TOKEN: is required in production",
+    ]);
+    expect(issuesFor({ ...VALID, NODE_ENV: "production" })).toEqual([]);
+    expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_TOKEN: undefined })).toEqual([
+      "UPSTASH_REDIS_REST_TOKEN: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set together",
+    ]);
+  });
+
+  it("needs the CoinGecko key only in live mode, and never the Jupiter key", () => {
+    expect(issuesFor({ ...VALID, COINGECKO_API_KEY: undefined, JUPITER_API_KEY: undefined })).toEqual([]);
+    expect(issuesFor({ ...VALID, COINGECKO_API_KEY: undefined, ATTESTER_MODE: "live" })).toEqual([
+      "COINGECKO_API_KEY: is required when ATTESTER_MODE=live",
+    ]);
   });
 
   it("refuses fixture mode on mainnet", () => {

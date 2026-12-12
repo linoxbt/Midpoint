@@ -1,0 +1,136 @@
+/**
+ * A fake chain for service tests: accounts in a map, plus encoders for the
+ * program's Config and Deal accounts. The encoders are checked byte for byte
+ * against accounts the real program wrote (packages/core/test/fixtures).
+ */
+import { base58Decode } from "@midpoint/core/base58";
+import { accountDiscriminator, type AccountData, type DealAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
+
+import accounts from "../../../packages/core/test/fixtures/accounts.json" with { type: "json" };
+
+export const FIXTURES = accounts;
+export const PROGRAM_ID = accounts.programId;
+
+class Writer {
+  private readonly parts: number[] = [];
+  bytes(b: Uint8Array): this {
+    this.parts.push(...b);
+    return this;
+  }
+  u8(v: number): this {
+    this.parts.push(v & 0xff);
+    return this;
+  }
+  u16(v: number): this {
+    return this.u8(v).u8(v >> 8);
+  }
+  u64(v: bigint): this {
+    for (let i = 0n; i < 8n; i++) this.parts.push(Number((BigInt.asUintN(64, v) >> (8n * i)) & 0xffn));
+    return this;
+  }
+  i64(v: bigint): this {
+    return this.u64(BigInt.asUintN(64, v));
+  }
+  u128(v: bigint): this {
+    return this.u64(v & ((1n << 64n) - 1n)).u64(v >> 64n);
+  }
+  key(k: string): this {
+    return this.bytes(base58Decode(k));
+  }
+  done(len?: number): Uint8Array {
+    const out = new Uint8Array(Math.max(len ?? 0, this.parts.length));
+    out.set(this.parts);
+    return out;
+  }
+}
+
+const DEAL_LEN = Buffer.from(accounts.deals[0]!.dataBase64, "base64").length;
+const STATUS = { Open: 0, Settled: 1, Cancelled: 2 } as const;
+
+export function encodeConfig(c: { admin: string; attester: string; usdcMint: string; paused: boolean; bump: number }): Uint8Array {
+  return new Writer()
+    .bytes(accountDiscriminator("Config"))
+    .key(c.admin)
+    .key(c.attester)
+    .key(c.usdcMint)
+    .u8(c.paused ? 1 : 0)
+    .u8(c.bump)
+    .done();
+}
+
+export function encodeDeal(d: DealAccount): Uint8Array {
+  const w = new Writer().bytes(accountDiscriminator("Deal")).u8(d.version).key(d.seller).u64(d.dealId);
+  if (d.allowedBuyer === null) w.u8(0);
+  else w.u8(1).key(d.allowedBuyer);
+  return w
+    .key(d.tokenMint)
+    .key(d.tokenProgram)
+    .u8(d.tokenDecimals)
+    .u64(d.tokenAmount)
+    .u64(d.minProceedsUsdc)
+    .u16(d.discountBps)
+    .i64(d.createdAt)
+    .i64(d.expiresAt)
+    .u8(STATUS[d.status])
+    .key(d.buyer)
+    .u64(d.paymentUsdc)
+    .u128(d.priceUsdE18)
+    .bytes(d.attestationDigest)
+    .i64(d.settledAt)
+    .u8(d.bump)
+    .u8(d.vaultBump)
+    .done(DEAL_LEN);
+}
+
+/** The fixture deal's decoded fields, as a DealAccount. */
+export function fixtureDeal(name: string): DealAccount {
+  const e = accounts.deals.find((d) => d.name === name)!.expected;
+  return {
+    version: e.version,
+    seller: e.seller,
+    dealId: BigInt(e.dealId),
+    allowedBuyer: e.allowedBuyer,
+    tokenMint: e.tokenMint,
+    tokenProgram: e.tokenProgram,
+    tokenDecimals: e.tokenDecimals,
+    tokenAmount: BigInt(e.tokenAmount),
+    minProceedsUsdc: BigInt(e.minProceedsUsdc),
+    discountBps: e.discountBps,
+    createdAt: BigInt(e.createdAt),
+    expiresAt: BigInt(e.expiresAt),
+    status: e.status as DealAccount["status"],
+    buyer: e.buyer,
+    paymentUsdc: BigInt(e.paymentUsdc),
+    priceUsdE18: BigInt(e.priceUsdE18),
+    attestationDigest: Uint8Array.from(Buffer.from(e.attestationDigestHex, "hex")),
+    settledAt: BigInt(e.settledAt),
+    bump: e.bump,
+    vaultBump: e.vaultBump,
+  };
+}
+
+export function fixtureMint(name: string): { address: string; account: AccountData } {
+  const m = accounts.mints.find((x) => x.name === name)!;
+  return {
+    address: m.address,
+    account: { owner: m.owner, lamports: 1_461_600n, executable: false, data: Uint8Array.from(Buffer.from(m.dataBase64, "base64")) },
+  };
+}
+
+export class FakeChain {
+  readonly accounts = new Map<string, AccountData>();
+  reads = 0;
+  fail: Error | null = null;
+
+  set(address: string, owner: string, data: Uint8Array): void {
+    this.accounts.set(address, { owner, lamports: 1_000_000n, executable: false, data });
+  }
+
+  async getAccountInfo(address: string): Promise<AccountData | null> {
+    this.reads++;
+    if (this.fail) throw this.fail;
+    return this.accounts.get(address) ?? null;
+  }
+}
+
+export { SPL_TOKEN_PROGRAM_ID };
