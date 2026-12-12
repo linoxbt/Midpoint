@@ -7,7 +7,7 @@ for 20:00 UTC.
 ## Done
 
 - [x] Program, price signer, screens, verification page, Blinks, Pump Test
-- [x] Program live on devnet; signed price for a devnet deal
+- [x] Program live on devnet: signed price, settlement, and the full browser flow (create, take, Blink take, verify, cancel)
 - [x] README: setup, `.env.example`, how the CoinGecko API is used, how Solana
       is used, deployed addresses, security model, screenshots, test results
 - [x] "Powered by Coingecko API" on every screen with its data
@@ -18,7 +18,6 @@ for 20:00 UTC.
 
 | Item | Who | Notes |
 | --- | --- | --- |
-| Devnet settlement | Claude, once the buyer has devnet USDC | `3GArTPr8jM7gkm3vhx6j4wrLG9PCQZGG7UDPsfN7QMEy`, 2 USDC from faucet.circle.com |
 | CoinGecko Analyst key | You | Set only as `COINGECKO_API_KEY` on the host. Never in the repo or chat. |
 | Paid RPC (Helius) | You | Server `RPC_URL` for mainnet. |
 | Postgres, Upstash, Vercel project | You approve, Claude sets up | See README, "Deploying the app". |

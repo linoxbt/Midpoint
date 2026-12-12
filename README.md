@@ -12,9 +12,9 @@ data and is signed only if it passes four manipulation checks.
 
 > **Status (2026-12-12).** The program is live on devnet at
 > `8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`, and a devnet deal gets a
-> signed price. Create, take (in the app and through a Blink), settle, verify
-> and cancel pass end to end in a browser against the devnet build on a local
-> validator. Settlement on devnet itself and the mainnet deployment are next.
+> settles: create, take (in the app and through a Blink), verify and cancel
+> pass end to end in a browser on devnet, with prices from recorded CoinGecko
+> data (labelled SIMULATED). The mainnet deployment is next.
 
 ## How it works
 
@@ -139,6 +139,7 @@ allowed on mainnet.
 | Admin | `GPCFfBVrVFYruboQaRJb59DbVZZUNikddr5xAgkXLQPr` | |
 | USDC | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
 | IDL | published (`anchor idl fetch`) | |
+| Example settlement | [`63pmDbPA…`](https://explorer.solana.com/tx/63pmDbPAepuLK1TxJiCD1fPkWfcMF9ordeXZvZ2KvthfZRMiamB9PeKwrDXC1r2MZ1kRNixqahKtwHmcqF15bAMn?cluster=devnet) (simulated price) | |
 | App | | |
 
 ## Security model and known limitations
@@ -188,8 +189,8 @@ Run on 2026-12-12; CI runs the same on every push.
 | `cargo test -p midpoint --features token2022` | 89 passed |
 | `pnpm --filter @midpoint/core test` | 327 passed |
 | `TEST_DATABASE_URL=… pnpm --filter @midpoint/app test` (with a real Postgres) | 104 passed |
-| `pnpm --filter @midpoint/app e2e` (two browser sessions, local validator) | create, take, take via Blink, verify, cancel: passed |
-| `pnpm --filter @midpoint/scripts devnet-e2e` (devnet) | signed price for a devnet deal, all six bindings checked |
+| `pnpm --filter @midpoint/app e2e` (two browser sessions) | create, take, take via Blink, verify, cancel: passed on devnet and on a local validator |
+| `pnpm --filter @midpoint/scripts devnet-e2e --buyer …` (devnet) | signed price, all six bindings checked, settled for exactly the expected 1.840136 USDC |
 | `pnpm secrets:scan` (gitleaks, full history) | no leaks |
 
 The program suites cover the spec's cases P1 to P33, the TypeScript suites S1
@@ -370,7 +371,11 @@ The deploy sends its upload through RPC (`--use-rpc`): the CLI's direct-to-
 validator path opens a websocket that fails behind TLS-intercepting proxies.
 `RPC_URL` (server) and `NEXT_PUBLIC_RPC_URL` (browser) must be different
 endpoints; the server refuses to start otherwise, so a paid RPC key never
-reaches the browser.
+reaches the browser. Free endpoints rate-limit hard: for devnet,
+`https://devnet.rpcpool.com` (server) with `https://api.devnet.solana.com`
+(browser, which needs websockets) works; OnFinality's public endpoint returned
+429s under the browser test. On mainnet, give the browser a domain-restricted
+key of its own.
 
 ## Deploying to mainnet
 
