@@ -1,0 +1,1003 @@
+{
+  "generator": "scripts/gen_test_vectors.py",
+  "note": "Generated. Do not edit by hand; rerun the generator. Integers wider than 32 bits are decimal strings.",
+  "payment_usdc": [
+    {
+      "name": "spec: 50M tokens at $0.001, 3% discount",
+      "token_amount": "50000000000000",
+      "token_decimals": 6,
+      "price_usd_e18": "1000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "payment_usdc": "48500000000"
+      }
+    },
+    {
+      "name": "spec: 1,234.567891234 tokens at $2.50",
+      "token_amount": "1234567891234",
+      "token_decimals": 9,
+      "price_usd_e18": "2500000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "3086419728"
+      }
+    },
+    {
+      "name": "spec: floor rounding, 0-decimal token",
+      "token_amount": "7",
+      "token_decimals": 0,
+      "price_usd_e18": "333333333333333333",
+      "usdc_decimals": 6,
+      "discount_bps": 100,
+      "expected": {
+        "payment_usdc": "2309999"
+      }
+    },
+    {
+      "name": "spec: overflow",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 0,
+      "price_usd_e18": "1000000000000000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "spec: rounds to zero",
+      "token_amount": "1",
+      "token_decimals": 9,
+      "price_usd_e18": "1000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "spec: decimals too high",
+      "token_amount": "1",
+      "token_decimals": 13,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "UnsupportedDecimals"
+      }
+    },
+    {
+      "name": "max discount (5000 bps)",
+      "token_amount": "1000000",
+      "token_decimals": 6,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 5000,
+      "expected": {
+        "payment_usdc": "500000"
+      }
+    },
+    {
+      "name": "discount one above max",
+      "token_amount": "1000000",
+      "token_decimals": 6,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 5001,
+      "expected": {
+        "error": "DiscountTooHigh"
+      }
+    },
+    {
+      "name": "max token decimals (12)",
+      "token_amount": "1000000000000",
+      "token_decimals": 12,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "1000000"
+      }
+    },
+    {
+      "name": "USDC decimals not 6",
+      "token_amount": "1000000",
+      "token_decimals": 6,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 9,
+      "discount_bps": 0,
+      "expected": {
+        "error": "InvalidUsdcMint"
+      }
+    },
+    {
+      "name": "minimum price (1e-18 USD)",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 0,
+      "price_usd_e18": "1",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "18446744"
+      }
+    },
+    {
+      "name": "price zero",
+      "token_amount": "1000000",
+      "token_decimals": 6,
+      "price_usd_e18": "0",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "InvalidAmount"
+      }
+    },
+    {
+      "name": "maximum price (1e12 USD)",
+      "token_amount": "1",
+      "token_decimals": 0,
+      "price_usd_e18": "1000000000000000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "1000000000000000000"
+      }
+    },
+    {
+      "name": "price one above maximum",
+      "token_amount": "1",
+      "token_decimals": 0,
+      "price_usd_e18": "1000000000000000000000000000001",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "InvalidAmount"
+      }
+    },
+    {
+      "name": "u128::MAX price",
+      "token_amount": "1",
+      "token_decimals": 0,
+      "price_usd_e18": "340282366920938463463374607431768211455",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "InvalidAmount"
+      }
+    },
+    {
+      "name": "result exactly u64::MAX",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 0,
+      "price_usd_e18": "1000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "18446744073709551615"
+      }
+    },
+    {
+      "name": "result u64::MAX + 18446744 (overflow)",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 0,
+      "price_usd_e18": "1000000000001",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "zero token amount",
+      "token_amount": "0",
+      "token_decimals": 6,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "smallest non-zero payment",
+      "token_amount": "1",
+      "token_decimals": 0,
+      "price_usd_e18": "1000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "1"
+      }
+    },
+    {
+      "name": "one base unit below a whole cent",
+      "token_amount": "9999",
+      "token_decimals": 6,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "9999"
+      }
+    },
+    {
+      "name": "u64::MAX amount, 12 decimals, max price, max discount",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 12,
+      "price_usd_e18": "1000000000000000000000000000000",
+      "usdc_decimals": 6,
+      "discount_bps": 5000,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "order: decimals before USDC decimals",
+      "token_amount": "1",
+      "token_decimals": 13,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 9,
+      "discount_bps": 0,
+      "expected": {
+        "error": "UnsupportedDecimals"
+      }
+    },
+    {
+      "name": "order: USDC decimals before discount",
+      "token_amount": "1",
+      "token_decimals": 6,
+      "price_usd_e18": "1000000000000000000",
+      "usdc_decimals": 9,
+      "discount_bps": 6000,
+      "expected": {
+        "error": "InvalidUsdcMint"
+      }
+    },
+    {
+      "name": "order: discount before price",
+      "token_amount": "1",
+      "token_decimals": 6,
+      "price_usd_e18": "0",
+      "usdc_decimals": 6,
+      "discount_bps": 6000,
+      "expected": {
+        "error": "DiscountTooHigh"
+      }
+    },
+    {
+      "name": "random #00",
+      "token_amount": "6",
+      "token_decimals": 4,
+      "price_usd_e18": "4083640787216208",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "2"
+      }
+    },
+    {
+      "name": "random #01",
+      "token_amount": "784776485",
+      "token_decimals": 12,
+      "price_usd_e18": "25967",
+      "usdc_decimals": 6,
+      "discount_bps": 2500,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "random #02",
+      "token_amount": "559592156362",
+      "token_decimals": 2,
+      "price_usd_e18": "2887149168",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "payment_usdc": "15671572"
+      }
+    },
+    {
+      "name": "random #03",
+      "token_amount": "173",
+      "token_decimals": 10,
+      "price_usd_e18": "487304728431889693281526947796",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "8430371801"
+      }
+    },
+    {
+      "name": "random #04",
+      "token_amount": "27321924",
+      "token_decimals": 1,
+      "price_usd_e18": "347146580",
+      "usdc_decimals": 6,
+      "discount_bps": 576,
+      "expected": {
+        "payment_usdc": "893"
+      }
+    },
+    {
+      "name": "random #05",
+      "token_amount": "368537051128",
+      "token_decimals": 7,
+      "price_usd_e18": "215800511988789169",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "payment_usdc": "7714456979"
+      }
+    },
+    {
+      "name": "random #06",
+      "token_amount": "4523697763526",
+      "token_decimals": 8,
+      "price_usd_e18": "123",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "random #07",
+      "token_amount": "370656398892227810",
+      "token_decimals": 8,
+      "price_usd_e18": "6409966619646919053283863833",
+      "usdc_decimals": 6,
+      "discount_bps": 2500,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #08",
+      "token_amount": "666702",
+      "token_decimals": 3,
+      "price_usd_e18": "709219022499653453975402",
+      "usdc_decimals": 6,
+      "discount_bps": 50,
+      "expected": {
+        "payment_usdc": "470473552034871"
+      }
+    },
+    {
+      "name": "random #09",
+      "token_amount": "9080826",
+      "token_decimals": 10,
+      "price_usd_e18": "768518729385449113857",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "697878"
+      }
+    },
+    {
+      "name": "random #10",
+      "token_amount": "6258809082458",
+      "token_decimals": 9,
+      "price_usd_e18": "37946403430422837126290044",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "237499294436945860"
+      }
+    },
+    {
+      "name": "random #11",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 9,
+      "price_usd_e18": "417573841109939808626449659",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #12",
+      "token_amount": "799636589345198",
+      "token_decimals": 4,
+      "price_usd_e18": "2475599278",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "197957976"
+      }
+    },
+    {
+      "name": "random #13",
+      "token_amount": "749915829660",
+      "token_decimals": 6,
+      "price_usd_e18": "3371648752788443588548419265",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #14",
+      "token_amount": "652",
+      "token_decimals": 12,
+      "price_usd_e18": "40",
+      "usdc_decimals": 6,
+      "discount_bps": 50,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "random #15",
+      "token_amount": "20520425037",
+      "token_decimals": 12,
+      "price_usd_e18": "743481928237958",
+      "usdc_decimals": 6,
+      "discount_bps": 5000,
+      "expected": {
+        "payment_usdc": "7"
+      }
+    },
+    {
+      "name": "random #16",
+      "token_amount": "676282187",
+      "token_decimals": 1,
+      "price_usd_e18": "25221115073694712940237765947",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #17",
+      "token_amount": "42",
+      "token_decimals": 5,
+      "price_usd_e18": "3875759643747715",
+      "usdc_decimals": 6,
+      "discount_bps": 50,
+      "expected": {
+        "payment_usdc": "1"
+      }
+    },
+    {
+      "name": "random #18",
+      "token_amount": "848",
+      "token_decimals": 9,
+      "price_usd_e18": "1991508188",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "random #19",
+      "token_amount": "45343766",
+      "token_decimals": 6,
+      "price_usd_e18": "66905892083037416428009",
+      "usdc_decimals": 6,
+      "discount_bps": 1000,
+      "expected": {
+        "payment_usdc": "2730388603171"
+      }
+    },
+    {
+      "name": "random #20",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 3,
+      "price_usd_e18": "796648941479001775402",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #21",
+      "token_amount": "305",
+      "token_decimals": 4,
+      "price_usd_e18": "922824897101419758234799420",
+      "usdc_decimals": 6,
+      "discount_bps": 2500,
+      "expected": {
+        "payment_usdc": "21109619521194"
+      }
+    },
+    {
+      "name": "random #22",
+      "token_amount": "3056",
+      "token_decimals": 7,
+      "price_usd_e18": "71231467942136908635996730",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "21768336603"
+      }
+    },
+    {
+      "name": "random #23",
+      "token_amount": "2710",
+      "token_decimals": 10,
+      "price_usd_e18": "873040384504",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "random #24",
+      "token_amount": "1866795582315",
+      "token_decimals": 2,
+      "price_usd_e18": "916942304687046727217753831",
+      "usdc_decimals": 6,
+      "discount_bps": 5000,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #25",
+      "token_amount": "250060344",
+      "token_decimals": 5,
+      "price_usd_e18": "87499307003383726350915265",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "218801068090277437"
+      }
+    },
+    {
+      "name": "random #26",
+      "token_amount": "49",
+      "token_decimals": 7,
+      "price_usd_e18": "6404068612787951977159095730",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "payment_usdc": "30438538116"
+      }
+    },
+    {
+      "name": "random #27",
+      "token_amount": "96837238120611626",
+      "token_decimals": 12,
+      "price_usd_e18": "84883294970702316",
+      "usdc_decimals": 6,
+      "discount_bps": 5000,
+      "expected": {
+        "payment_usdc": "4109931923"
+      }
+    },
+    {
+      "name": "random #28",
+      "token_amount": "985894",
+      "token_decimals": 8,
+      "price_usd_e18": "58834295122577580515966631",
+      "usdc_decimals": 6,
+      "discount_bps": 50,
+      "expected": {
+        "payment_usdc": "577143566628"
+      }
+    },
+    {
+      "name": "random #29",
+      "token_amount": "763634235560",
+      "token_decimals": 6,
+      "price_usd_e18": "885159059967879647460363433",
+      "usdc_decimals": 6,
+      "discount_bps": 50,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #30",
+      "token_amount": "781401",
+      "token_decimals": 8,
+      "price_usd_e18": "269584851696995065109",
+      "usdc_decimals": 6,
+      "discount_bps": 5000,
+      "expected": {
+        "payment_usdc": "1053269"
+      }
+    },
+    {
+      "name": "random #31",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 1,
+      "price_usd_e18": "1463846567412145761986025",
+      "usdc_decimals": 6,
+      "discount_bps": 50,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #32",
+      "token_amount": "755",
+      "token_decimals": 5,
+      "price_usd_e18": "14183",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "random #33",
+      "token_amount": "49174034454",
+      "token_decimals": 4,
+      "price_usd_e18": "20994796798",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "103239"
+      }
+    },
+    {
+      "name": "random #34",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 1,
+      "price_usd_e18": "860355305790262577943410209",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #35",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 2,
+      "price_usd_e18": "7111269783801411101291857",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #36",
+      "token_amount": "63259",
+      "token_decimals": 7,
+      "price_usd_e18": "13807",
+      "usdc_decimals": 6,
+      "discount_bps": 50,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "random #37",
+      "token_amount": "486",
+      "token_decimals": 7,
+      "price_usd_e18": "8708906439382220932337006089",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "payment_usdc": "423252852953"
+      }
+    },
+    {
+      "name": "random #38",
+      "token_amount": "51668238426",
+      "token_decimals": 3,
+      "price_usd_e18": "7861204",
+      "usdc_decimals": 6,
+      "discount_bps": 2500,
+      "expected": {
+        "payment_usdc": "304"
+      }
+    },
+    {
+      "name": "random #39",
+      "token_amount": "741",
+      "token_decimals": 3,
+      "price_usd_e18": "836256585533043",
+      "usdc_decimals": 6,
+      "discount_bps": 1000,
+      "expected": {
+        "payment_usdc": "557"
+      }
+    },
+    {
+      "name": "random #40",
+      "token_amount": "94320",
+      "token_decimals": 1,
+      "price_usd_e18": "793561570321967878179260715",
+      "usdc_decimals": 6,
+      "discount_bps": 2500,
+      "expected": {
+        "payment_usdc": "5613654548457600770"
+      }
+    },
+    {
+      "name": "random #41",
+      "token_amount": "18446744073709551615",
+      "token_decimals": 9,
+      "price_usd_e18": "817170163",
+      "usdc_decimals": 6,
+      "discount_bps": 2500,
+      "expected": {
+        "payment_usdc": "11305596"
+      }
+    },
+    {
+      "name": "random #42",
+      "token_amount": "775095506447096981",
+      "token_decimals": 2,
+      "price_usd_e18": "1579379446293",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "payment_usdc": "11874448144427101"
+      }
+    },
+    {
+      "name": "random #43",
+      "token_amount": "1682685907910804986",
+      "token_decimals": 4,
+      "price_usd_e18": "628397727096844419",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #44",
+      "token_amount": "1592714688",
+      "token_decimals": 5,
+      "price_usd_e18": "91280",
+      "usdc_decimals": 6,
+      "discount_bps": 0,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    },
+    {
+      "name": "random #45",
+      "token_amount": "173787",
+      "token_decimals": 0,
+      "price_usd_e18": "51172872",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "payment_usdc": "8"
+      }
+    },
+    {
+      "name": "random #46",
+      "token_amount": "28297602975625",
+      "token_decimals": 8,
+      "price_usd_e18": "1057035163076758450877897212",
+      "usdc_decimals": 6,
+      "discount_bps": 1000,
+      "expected": {
+        "error": "PaymentOverflow"
+      }
+    },
+    {
+      "name": "random #47",
+      "token_amount": "2076",
+      "token_decimals": 1,
+      "price_usd_e18": "610855303",
+      "usdc_decimals": 6,
+      "discount_bps": 300,
+      "expected": {
+        "error": "ZeroPayment"
+      }
+    }
+  ],
+  "price_usd_e18": [
+    {
+      "name": "one dollar",
+      "input": "1",
+      "expected": {
+        "price_usd_e18": "1000000000000000000"
+      }
+    },
+    {
+      "name": "one tenth of a cent",
+      "input": "0.001",
+      "expected": {
+        "price_usd_e18": "1000000000000000"
+      }
+    },
+    {
+      "name": "two fifty",
+      "input": "2.50",
+      "expected": {
+        "price_usd_e18": "2500000000000000000"
+      }
+    },
+    {
+      "name": "smallest representable",
+      "input": "0.000000000000000001",
+      "expected": {
+        "price_usd_e18": "1"
+      }
+    },
+    {
+      "name": "truncates below 1e-18",
+      "input": "0.0000000000000000019",
+      "expected": {
+        "price_usd_e18": "1"
+      }
+    },
+    {
+      "name": "truncates to zero",
+      "input": "0.0000000000000000009",
+      "expected": {
+        "error": "ZeroPrice"
+      }
+    },
+    {
+      "name": "zero",
+      "input": "0",
+      "expected": {
+        "error": "ZeroPrice"
+      }
+    },
+    {
+      "name": "zero with decimals",
+      "input": "0.000",
+      "expected": {
+        "error": "ZeroPrice"
+      }
+    },
+    {
+      "name": "maximum (1e12 USD)",
+      "input": "1000000000000",
+      "expected": {
+        "price_usd_e18": "1000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "just above maximum",
+      "input": "1000000000000.000000000000000001",
+      "expected": {
+        "error": "PriceTooHigh"
+      }
+    },
+    {
+      "name": "30 decimal places truncate to 18",
+      "input": "0.123456789012345678901234567890",
+      "expected": {
+        "price_usd_e18": "123456789012345678"
+      }
+    },
+    {
+      "name": "leading zeros",
+      "input": "000012.5",
+      "expected": {
+        "price_usd_e18": "12500000000000000000"
+      }
+    },
+    {
+      "name": "scientific, negative exponent",
+      "input": "1e-7",
+      "expected": {
+        "price_usd_e18": "100000000000"
+      }
+    },
+    {
+      "name": "scientific, upper case, positive exponent",
+      "input": "1.5E+3",
+      "expected": {
+        "price_usd_e18": "1500000000000000000000"
+      }
+    },
+    {
+      "name": "scientific, tiny pump.fun-like price",
+      "input": "4.2069e-9",
+      "expected": {
+        "price_usd_e18": "4206900000"
+      }
+    },
+    {
+      "name": "scientific, below 1e-18",
+      "input": "9e-19",
+      "expected": {
+        "error": "ZeroPrice"
+      }
+    },
+    {
+      "name": "scientific, huge",
+      "input": "1e400",
+      "expected": {
+        "error": "PriceTooHigh"
+      }
+    },
+    {
+      "name": "exponent beyond limit",
+      "input": "1e1001",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "negative",
+      "input": "-1",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "leading plus",
+      "input": "+1",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "leading dot",
+      "input": ".5",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "trailing dot",
+      "input": "1.",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "whitespace",
+      "input": " 1",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "comma decimal separator",
+      "input": "1,5",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "NaN",
+      "input": "NaN",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "Infinity",
+      "input": "Infinity",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "empty",
+      "input": "",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "hexadecimal",
+      "input": "0x10",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "too long",
+      "input": "1.0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    }
+  ]
+}

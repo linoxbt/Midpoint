@@ -9,7 +9,12 @@
     "./config": "./src/config.ts",
     "./clusters": "./src/clusters.ts",
     "./onchain": "./src/onchain.ts",
-    "./base58": "./src/base58.ts"
+    "./base58": "./src/base58.ts",
+    "./errors": "./src/errors.ts",
+    "./math": "./src/math.ts",
+    "./price": "./src/price.ts",
+    "./pools": "./src/pools.ts",
+    "./message": "./src/message.ts"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json --noEmit",
@@ -20,5 +25,8 @@
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
+  },
+  "dependencies": {
+    "@noble/hashes": "^2.5.0"
   }
 }

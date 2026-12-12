@@ -1,0 +1,233 @@
+//! The attestation: arguments to `take`, and the 232-byte message the
+//! attester signs.
+//!
+//! `take` never parses the signed message. It rebuilds the exact bytes from
+//! on-chain state plus its arguments and accepts only a byte-identical match,
+//! so every field below is either on-chain state the attester cannot choose
+//! (cluster, program, deal, mint, creation time) or an argument the program
+//! validates before computing the payment.
+//!
+//! Layout, version 1, all integers little-endian:
+//!
+//! | Offset | Size | Field                | Source in `take`                  |
+//! |--------|------|----------------------|-----------------------------------|
+//! | 0      | 16   | domain tag           | `DOMAIN_TAG`                      |
+//! | 16     | 1    | version = 1          | `MESSAGE_VERSION`                 |
+//! | 17     | 32   | cluster genesis hash | `GENESIS_HASH` (cluster feature)  |
+//! | 49     | 32   | program ID           | `crate::ID`                       |
+//! | 81     | 32   | deal PDA             | `deal.key()`                      |
+//! | 113    | 32   | token mint           | `deal.token_mint`                 |
+//! | 145    | 8    | deal created_at, i64 | `deal.created_at`                 |
+//! | 153    | 16   | price_usd_e18, u128  | argument                          |
+//! | 169    | 8    | liquidity cents, u64 | argument                          |
+//! | 177    | 1    | pool_count, u8       | argument                          |
+//! | 178    | 32   | pools_hash           | argument                          |
+//! | 210    | 1    | method, u8           | argument (must equal 1)           |
+//! | 211    | 1    | flags, u8            | argument (bit 0: single pool)     |
+//! | 212    | 4    | window_secs, u32     | argument (must equal 1800)        |
+//! | 216    | 8    | issued_at, i64       | argument                          |
+//! | 224    | 8    | expires_at, i64      | argument                          |
+
+use anchor_lang::prelude::*;
+
+use crate::constants::{DOMAIN_TAG, GENESIS_HASH, MESSAGE_LEN, MESSAGE_VERSION};
+use crate::state::Deal;
+
+/// What the attester vouches for. Passed to `take` alongside the Ed25519
+/// verify instruction that signs the message built from it.
+#[derive(AnchorSerialize, AnchorDeserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AttestationArgs {
+    /// USD per one whole token x 10^18 (volume-weighted candle-price estimate).
+    pub price_usd_e18: u128,
+    /// Combined reserves of the qualifying pools, in US cents.
+    pub liquidity_usd_cents: u64,
+    pub pool_count: u8,
+    /// SHA-256 over the qualifying pools; see `packages/core/src/pools.ts`.
+    pub pools_hash: [u8; 32],
+    /// 1 = volume-weighted candle estimate over 30 one-minute candles.
+    pub method: u8,
+    /// Bit 0: only one pool qualified, so no cross-pool check was possible.
+    pub flags: u8,
+    pub window_secs: u32,
+    pub issued_at: i64,
+    pub expires_at: i64,
+}
+
+/// Bit 0 of `AttestationArgs::flags`.
+pub const FLAG_SINGLE_POOL: u8 = 1 << 0;
+
+/// Byte offset of each field in the message.
+pub mod offset {
+    pub const DOMAIN_TAG: usize = 0;
+    pub const VERSION: usize = 16;
+    pub const GENESIS_HASH: usize = 17;
+    pub const PROGRAM_ID: usize = 49;
+    pub const DEAL: usize = 81;
+    pub const TOKEN_MINT: usize = 113;
+    pub const CREATED_AT: usize = 145;
+    pub const PRICE_USD_E18: usize = 153;
+    pub const LIQUIDITY_USD_CENTS: usize = 169;
+    pub const POOL_COUNT: usize = 177;
+    pub const POOLS_HASH: usize = 178;
+    pub const METHOD: usize = 210;
+    pub const FLAGS: usize = 211;
+    pub const WINDOW_SECS: usize = 212;
+    pub const ISSUED_AT: usize = 216;
+    pub const EXPIRES_AT: usize = 224;
+}
+
+// The fields tile the message exactly: each starts where the previous one ends.
+const _: () = {
+    use offset::*;
+    assert!(DOMAIN_TAG + 16 == VERSION);
+    assert!(VERSION + 1 == GENESIS_HASH);
+    assert!(GENESIS_HASH + 32 == PROGRAM_ID);
+    assert!(PROGRAM_ID + 32 == DEAL);
+    assert!(DEAL + 32 == TOKEN_MINT);
+    assert!(TOKEN_MINT + 32 == CREATED_AT);
+    assert!(CREATED_AT + 8 == PRICE_USD_E18);
+    assert!(PRICE_USD_E18 + 16 == LIQUIDITY_USD_CENTS);
+    assert!(LIQUIDITY_USD_CENTS + 8 == POOL_COUNT);
+    assert!(POOL_COUNT + 1 == POOLS_HASH);
+    assert!(POOLS_HASH + 32 == METHOD);
+    assert!(METHOD + 1 == FLAGS);
+    assert!(FLAGS + 1 == WINDOW_SECS);
+    assert!(WINDOW_SECS + 4 == ISSUED_AT);
+    assert!(ISSUED_AT + 8 == EXPIRES_AT);
+    assert!(EXPIRES_AT + 8 == crate::constants::MESSAGE_LEN);
+};
+
+/// Encodes a version-1 message from explicit inputs. Pure, for tests and
+/// tooling; `take` uses `build_message`, which supplies the cluster and
+/// program from compile-time constants.
+pub fn encode_message(
+    genesis_hash: &[u8; 32],
+    program_id: &Pubkey,
+    deal: &Pubkey,
+    token_mint: &Pubkey,
+    created_at: i64,
+    args: &AttestationArgs,
+) -> [u8; MESSAGE_LEN] {
+    let mut m = [0u8; MESSAGE_LEN];
+    let mut put = |at: usize, bytes: &[u8]| m[at..at + bytes.len()].copy_from_slice(bytes);
+    put(offset::DOMAIN_TAG, &DOMAIN_TAG);
+    put(offset::VERSION, &[MESSAGE_VERSION]);
+    put(offset::GENESIS_HASH, genesis_hash);
+    put(offset::PROGRAM_ID, program_id.as_ref());
+    put(offset::DEAL, deal.as_ref());
+    put(offset::TOKEN_MINT, token_mint.as_ref());
+    put(offset::CREATED_AT, &created_at.to_le_bytes());
+    put(offset::PRICE_USD_E18, &args.price_usd_e18.to_le_bytes());
+    put(
+        offset::LIQUIDITY_USD_CENTS,
+        &args.liquidity_usd_cents.to_le_bytes(),
+    );
+    put(offset::POOL_COUNT, &[args.pool_count]);
+    put(offset::POOLS_HASH, &args.pools_hash);
+    put(offset::METHOD, &[args.method]);
+    put(offset::FLAGS, &[args.flags]);
+    put(offset::WINDOW_SECS, &args.window_secs.to_le_bytes());
+    put(offset::ISSUED_AT, &args.issued_at.to_le_bytes());
+    put(offset::EXPIRES_AT, &args.expires_at.to_le_bytes());
+    m
+}
+
+/// The message `take` expects for `deal` on this cluster and program.
+pub fn build_message(deal_key: &Pubkey, deal: &Deal, args: &AttestationArgs) -> [u8; MESSAGE_LEN] {
+    encode_message(
+        &GENESIS_HASH,
+        &crate::ID,
+        deal_key,
+        &deal.token_mint,
+        deal.created_at,
+        args,
+    )
+}
+
+/// SHA-256 of a message, recorded on the deal as `attestation_digest`.
+pub fn message_digest(message: &[u8; MESSAGE_LEN]) -> [u8; 32] {
+    solana_sha256_hasher::hash(message).to_bytes()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args() -> AttestationArgs {
+        AttestationArgs {
+            price_usd_e18: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
+            liquidity_usd_cents: 0x1112_1314_1516_1718,
+            pool_count: 3,
+            pools_hash: [0xab; 32],
+            method: 1,
+            flags: FLAG_SINGLE_POOL,
+            window_secs: 1_800,
+            issued_at: -2,
+            expires_at: 178,
+        }
+    }
+
+    #[test]
+    fn fields_land_at_their_offsets() {
+        let (deal, mint) = (
+            Pubkey::new_from_array([7; 32]),
+            Pubkey::new_from_array([9; 32]),
+        );
+        let m = encode_message(&[5; 32], &crate::ID, &deal, &mint, -1, &args());
+        assert_eq!(&m[..16], b"MIDPOINT_ATTEST\0");
+        assert_eq!(m[offset::VERSION], 1);
+        assert_eq!(&m[offset::GENESIS_HASH..offset::PROGRAM_ID], &[5; 32]);
+        assert_eq!(&m[offset::PROGRAM_ID..offset::DEAL], crate::ID.as_ref());
+        assert_eq!(&m[offset::DEAL..offset::TOKEN_MINT], &[7; 32]);
+        assert_eq!(&m[offset::TOKEN_MINT..offset::CREATED_AT], &[9; 32]);
+        assert_eq!(&m[offset::CREATED_AT..offset::PRICE_USD_E18], &[0xff; 8]);
+        // Little-endian: least significant byte first.
+        assert_eq!(m[offset::PRICE_USD_E18], 0x10);
+        assert_eq!(m[offset::LIQUIDITY_USD_CENTS - 1], 0x01);
+        assert_eq!(m[offset::LIQUIDITY_USD_CENTS], 0x18);
+        assert_eq!(m[offset::POOL_COUNT], 3);
+        assert_eq!(&m[offset::POOLS_HASH..offset::METHOD], &[0xab; 32]);
+        assert_eq!((m[offset::METHOD], m[offset::FLAGS]), (1, 1));
+        assert_eq!(
+            &m[offset::WINDOW_SECS..offset::ISSUED_AT],
+            &1_800u32.to_le_bytes()
+        );
+        assert_eq!(
+            &m[offset::ISSUED_AT..offset::EXPIRES_AT],
+            &(-2i64).to_le_bytes()
+        );
+        assert_eq!(&m[offset::EXPIRES_AT..], &178i64.to_le_bytes());
+    }
+
+    #[test]
+    fn every_argument_changes_the_message() {
+        let base = args();
+        let encode = |a: &AttestationArgs| {
+            encode_message(
+                &[0; 32],
+                &crate::ID,
+                &Pubkey::default(),
+                &Pubkey::default(),
+                0,
+                a,
+            )
+        };
+        let reference = encode(&base);
+        let variants: [fn(&mut AttestationArgs); 9] = [
+            |a| a.price_usd_e18 += 1,
+            |a| a.liquidity_usd_cents += 1,
+            |a| a.pool_count += 1,
+            |a| a.pools_hash[31] ^= 1,
+            |a| a.method += 1,
+            |a| a.flags ^= 2,
+            |a| a.window_secs += 1,
+            |a| a.issued_at += 1,
+            |a| a.expires_at += 1,
+        ];
+        for change in variants {
+            let mut a = base.clone();
+            change(&mut a);
+            assert_ne!(encode(&a), reference);
+        }
+    }
+}

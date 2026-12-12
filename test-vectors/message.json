@@ -1,0 +1,294 @@
+{
+  "generator": "scripts/gen_test_vectors.py",
+  "note": "Generated. Do not edit by hand; rerun the generator. Integers wider than 32 bits are decimal strings.",
+  "message_len": 232,
+  "offsets": {
+    "domain_tag": 0,
+    "version": 16,
+    "genesis_hash": 17,
+    "program_id": 49,
+    "deal": 81,
+    "token_mint": 113,
+    "created_at": 145,
+    "price_usd_e18": 153,
+    "liquidity_usd_cents": 169,
+    "pool_count": 177,
+    "pools_hash": 178,
+    "method": 210,
+    "flags": 211,
+    "window_secs": 212,
+    "issued_at": 216,
+    "expires_at": 224
+  },
+  "messages": [
+    {
+      "name": "localnet, three pools (Rust build_message uses this)",
+      "fields": {
+        "genesis_hash": "6ChC3B7mGARZhW7Rt8EkzX1vTGcRk4Hd99cr8hPZLBpS",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "ieZVpGZbEdtNQcX9jrVrxt9RNzAqm1EangKNf8WPBcc",
+        "token_mint": "BgjeXEPXtzZnd4yehy9XE8V1aLrApFJ9PHvg8ooMnrFw",
+        "created_at": "1765500000",
+        "price_usd_e18": "1003212000000000",
+        "liquidity_usd_cents": "4172500000",
+        "pool_count": 3,
+        "pools_hash": "5e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf",
+        "method": 1,
+        "flags": 0,
+        "window_secs": 1800,
+        "issued_at": "1765503600",
+        "expires_at": "1765503780"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f41545445535400014d4944504f494e545f4c4f43414c4e45545f47454e455349535f484153485f5f6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d30aab4860ceea16410c6b6909e03bb3ed86b598295b3d39a06368dc7028e37b199ec2bde94961fb9d8246abbab1dbf5110fa29b5ad28fa55bb433f7cb2b48ca4e60643b690000000000f8e47e6a9003000000000000000000204cb3f800000000035e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf01000807000070723b690000000024733b6900000000",
+        "digest_hex": "6ae746fa5cf804ffbc37ee80de86dcf675dee7ff53bfc96945aa588ab7e205df"
+      }
+    },
+    {
+      "name": "mainnet, single pool flag",
+      "fields": {
+        "genesis_hash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "5cCxydkPy4NbvVQEMhY2EVE2n1B1KZ2Z8B4gNX2VnETf",
+        "token_mint": "9mgr2uMR3MijAi5Xbw7F8oPK5ubNBsi2itPdQ1HNikBT",
+        "created_at": "1765512345",
+        "price_usd_e18": "4206900000",
+        "liquidity_usd_cents": "7500000",
+        "pool_count": 1,
+        "pools_hash": "880cd83491148d0e5eba164641a9735132bcd83a0593f61053c8dfacac72444b",
+        "method": 1,
+        "flags": 1,
+        "window_secs": 1800,
+        "issued_at": "1765512400",
+        "expires_at": "1765512580"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f415454455354000145296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef06e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d344739ae268df5c3845ea9e0b40d9afdf3d0eb62c96bd548c9c45bf3660865a4682501ab603847e3f50ac0514021c9bb0bea4fd2ea6b91f7f5809aca4c4e589a299943b69000000002033c0fa000000000000000000000000e07072000000000001880cd83491148d0e5eba164641a9735132bcd83a0593f61053c8dfacac72444b010108070000d0943b690000000084953b6900000000",
+        "digest_hex": "992bc7a9fae580d294e4a83aa231fb04e17633be7a94c256786e78efaac147bc"
+      }
+    },
+    {
+      "name": "devnet, three pools",
+      "fields": {
+        "genesis_hash": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "GBCStYhWrqBYvPvDemtTkcL4mcux32EZH2t4JvgSMtn8",
+        "token_mint": "2hQyzQkcdY6NtmDWNSjkHAiHaVnZnZayr3sJuyrtBwrh",
+        "created_at": "1765400000",
+        "price_usd_e18": "2500000000000000000",
+        "liquidity_usd_cents": "99000000",
+        "pool_count": 3,
+        "pools_hash": "5e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf",
+        "method": 1,
+        "flags": 0,
+        "window_secs": 1800,
+        "issued_at": "1765400100",
+        "expires_at": "1765400280"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f4154544553540001ce59db5080fc2c6d3bcf7ca90712d3c2e5e6c28f27f0dfbb9953bdb0894c03ab6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d3e17c0deeb5f68eb8ea43d97a20a327798a6199056577672ea2c7d7428f45383519360956eae04bbbee725a45a8d0ffc89e606626c8df322efc6188afb151693ac0dd39690000000000007a22c1c8b1220000000000000000c09ee60500000000035e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf01000807000024de396900000000d8de396900000000",
+        "digest_hex": "f78df1ea08116bd1645e96ea3a0147f83a5c74b8514ee106601a35e2a0300daa"
+      }
+    },
+    {
+      "name": "codec extremes (not valid on-chain)",
+      "fields": {
+        "genesis_hash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "11111111111111111111111111111111",
+        "token_mint": "JEKNVnkbo3jma5nREBBJCDoXFVeKkD56V3xKrvRmWxFG",
+        "created_at": "-9223372036854775808",
+        "price_usd_e18": "340282366920938463463374607431768211455",
+        "liquidity_usd_cents": "18446744073709551615",
+        "pool_count": 255,
+        "pools_hash": "5e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf",
+        "method": 255,
+        "flags": 255,
+        "window_secs": 4294967295,
+        "issued_at": "9223372036854775627",
+        "expires_at": "9223372036854775807"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f415454455354000145296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef06e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d30000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff0000000000000080ffffffffffffffffffffffffffffffffffffffffffffffffff5e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bfffffffffffff4bffffffffffff7fffffffffffffff7f",
+        "digest_hex": "4676032ecb2275661af32b5bcac2215abfde20935d1714f5e7561ab253275930"
+      }
+    },
+    {
+      "name": "codec zeros (not valid on-chain)",
+      "fields": {
+        "genesis_hash": "6ChC3B7mGARZhW7Rt8EkzX1vTGcRk4Hd99cr8hPZLBpS",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "HLHBnDQYymLjiVxZpCQyRQHY9fm6iJWwzDzi1Pztm95o",
+        "token_mint": "6oUNvVk5AdawDcvgbrvXAyKoEuB2eiTB3LQ4hsuBBedU",
+        "created_at": "0",
+        "price_usd_e18": "0",
+        "liquidity_usd_cents": "0",
+        "pool_count": 0,
+        "pools_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "method": 0,
+        "flags": 0,
+        "window_secs": 0,
+        "issued_at": "0",
+        "expires_at": "0"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f41545445535400014d4944504f494e545f4c4f43414c4e45545f47454e455349535f484153485f5f6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d3f2ab53dd745a217710c2848dbc5b073de61f9c204c9a9877ccc2d149ca38e86656321bb44fd2de9767458dd3b4e45dff74167deac0483305ba958e00f4806ca7000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "digest_hex": "a019c22ab817899485f361879ed8e04aef635b1df0d15719aac53885aa091b7a"
+      }
+    }
+  ],
+  "decode_errors": [
+    {
+      "name": "one byte short",
+      "message_hex": "4d4944504f494e545f41545445535400014d4944504f494e545f4c4f43414c4e45545f47454e455349535f484153485f5f6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d30aab4860ceea16410c6b6909e03bb3ed86b598295b3d39a06368dc7028e37b199ec2bde94961fb9d8246abbab1dbf5110fa29b5ad28fa55bb433f7cb2b48ca4e60643b690000000000f8e47e6a9003000000000000000000204cb3f800000000035e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf01000807000070723b690000000024733b69000000",
+      "error": "InvalidLength"
+    },
+    {
+      "name": "one byte long",
+      "message_hex": "4d4944504f494e545f41545445535400014d4944504f494e545f4c4f43414c4e45545f47454e455349535f484153485f5f6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d30aab4860ceea16410c6b6909e03bb3ed86b598295b3d39a06368dc7028e37b199ec2bde94961fb9d8246abbab1dbf5110fa29b5ad28fa55bb433f7cb2b48ca4e60643b690000000000f8e47e6a9003000000000000000000204cb3f800000000035e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf01000807000070723b690000000024733b690000000000",
+      "error": "InvalidLength"
+    },
+    {
+      "name": "wrong domain tag",
+      "message_hex": "4d4944504f494e545f41545445535800014d4944504f494e545f4c4f43414c4e45545f47454e455349535f484153485f5f6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d30aab4860ceea16410c6b6909e03bb3ed86b598295b3d39a06368dc7028e37b199ec2bde94961fb9d8246abbab1dbf5110fa29b5ad28fa55bb433f7cb2b48ca4e60643b690000000000f8e47e6a9003000000000000000000204cb3f800000000035e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf01000807000070723b690000000024733b6900000000",
+      "error": "InvalidDomainTag"
+    },
+    {
+      "name": "unsupported version",
+      "message_hex": "4d4944504f494e545f41545445535400024d4944504f494e545f4c4f43414c4e45545f47454e455349535f484153485f5f6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d30aab4860ceea16410c6b6909e03bb3ed86b598295b3d39a06368dc7028e37b199ec2bde94961fb9d8246abbab1dbf5110fa29b5ad28fa55bb433f7cb2b48ca4e60643b690000000000f8e47e6a9003000000000000000000204cb3f800000000035e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf01000807000070723b690000000024733b6900000000",
+      "error": "UnsupportedVersion"
+    }
+  ],
+  "pools_hash": [
+    {
+      "name": "single pool",
+      "pools": [
+        {
+          "address": "6YjzvSDCrWPUocnPoznMsHsf8DZZU3vifQ8qUZFEYqWD",
+          "reserve_usd_cents": "7500000",
+          "estimate_usd_e18": "1234000000000000"
+        }
+      ],
+      "expected": {
+        "pools_hash": "880cd83491148d0e5eba164641a9735132bcd83a0593f61053c8dfacac72444b"
+      }
+    },
+    {
+      "name": "three pools, unsorted input",
+      "pools": [
+        {
+          "address": "5UKX5GF8GQb6121agvwaaca1MMFvaPm3bFEZjXEKXvVH",
+          "reserve_usd_cents": "12000000",
+          "estimate_usd_e18": "998000000000000"
+        },
+        {
+          "address": "8XdL3Zdww2VYWU3N43ZuZopupXnjRTm8aDLkL7yiEqyz",
+          "reserve_usd_cents": "410000000",
+          "estimate_usd_e18": "1002500000000000"
+        },
+        {
+          "address": "Hs6muE1vvF9H7P4U7Cg43uCm9XrQxGw2S68qXRbhnDdh",
+          "reserve_usd_cents": "2250000",
+          "estimate_usd_e18": "1010000000000000"
+        }
+      ],
+      "expected": {
+        "pools_hash": "5e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf"
+      }
+    },
+    {
+      "name": "byte order differs from base58 order",
+      "pools": [
+        {
+          "address": "JAQxrJ2WuDF4APfSifurJJ4HzV5Z3FyBuBeSMj7mo9aw",
+          "reserve_usd_cents": "3000000",
+          "estimate_usd_e18": "2000000000000000000"
+        },
+        {
+          "address": "LX3EUdRUBUa3TbsYXLEUdj9J3prXkWXvLYSWyYyc2Jj",
+          "reserve_usd_cents": "5000000",
+          "estimate_usd_e18": "1000000000000000000"
+        }
+      ],
+      "expected": {
+        "pools_hash": "0ba6eb807a59cd31517e4f5c559fdd5e29ba569d65475c51be4e55976ace9d42"
+      }
+    },
+    {
+      "name": "five pools at the API cap",
+      "pools": [
+        {
+          "address": "3WEhXEW3rEpN3xyFS6cXSMqzKYewuaPw2dxsaY5NM1ea",
+          "reserve_usd_cents": "4230425238",
+          "estimate_usd_e18": "975105036893987849868546479490"
+        },
+        {
+          "address": "8ccifVbw9pJ9h9TahVMQJT56wgtgqv2WtCAWoyHCvZy8",
+          "reserve_usd_cents": "6305492350",
+          "estimate_usd_e18": "962033610916197407069925192830"
+        },
+        {
+          "address": "7KyFEgyKi2oB2jT1aDDvQueLBmM4MHfQ8wjWcrHy1LdU",
+          "reserve_usd_cents": "5098667914",
+          "estimate_usd_e18": "406310939878083231570748043174"
+        },
+        {
+          "address": "EFVtU2NBakj3njtZYbVAD6gw2YdticBgEX99w6LVLqzg",
+          "reserve_usd_cents": "8731192482",
+          "estimate_usd_e18": "9667655170249901966736954678"
+        },
+        {
+          "address": "6ZdmoBBDt27dZS5RJG6w6xuLV3zf25VLcFiwL6z8yWFF",
+          "reserve_usd_cents": "8894249070",
+          "estimate_usd_e18": "261343988982125261241907267300"
+        }
+      ],
+      "expected": {
+        "pools_hash": "ff59a50b4efe71c8560e292c25492f692fc6d59977b7503db5e4719abd75e99a"
+      }
+    },
+    {
+      "name": "extreme values",
+      "pools": [
+        {
+          "address": "11111111111111111111111111111111",
+          "reserve_usd_cents": "18446744073709551615",
+          "estimate_usd_e18": "340282366920938463463374607431768211455"
+        },
+        {
+          "address": "JEKNVnkbo3jma5nREBBJCDoXFVeKkD56V3xKrvRmWxFG",
+          "reserve_usd_cents": "0",
+          "estimate_usd_e18": "0"
+        }
+      ],
+      "expected": {
+        "pools_hash": "e7db9e3a9ad657b5a3eeea065ba9ac4b9ce298661f9e517407cf150932d6761d"
+      }
+    },
+    {
+      "name": "empty",
+      "pools": [],
+      "expected": {
+        "error": "NoPools"
+      }
+    },
+    {
+      "name": "duplicate address",
+      "pools": [
+        {
+          "address": "FLiKqp1PcTUWNK24kS5LS559v7FtSQBRZP1UdNtEPUkM",
+          "reserve_usd_cents": "1",
+          "estimate_usd_e18": "1"
+        },
+        {
+          "address": "FLiKqp1PcTUWNK24kS5LS559v7FtSQBRZP1UdNtEPUkM",
+          "reserve_usd_cents": "2",
+          "estimate_usd_e18": "1"
+        }
+      ],
+      "expected": {
+        "error": "DuplicatePool"
+      }
+    }
+  ]
+}

@@ -30,6 +30,11 @@ custom-panic = []
 
 [dependencies]
 anchor-lang = "1.2.2"
+# U256 intermediates for the settlement math. no_std: the program never needs std.
+uint = { version = "0.10", default-features = false }
+# sha256 of the attestation message: the sol_sha256 syscall on-chain, the sha2
+# crate off-chain (the feature only applies off-chain).
+solana-sha256-hasher = { version = "3.1", features = ["sha2"] }
 
 [dev-dependencies]
 # Cargo.lock pins LiteSVM's Rust-1.89-compatible dependency graph.
@@ -38,6 +43,9 @@ solana-message = "4"
 solana-transaction = "4"
 solana-signer = "3"
 solana-keypair = "3"
+# Golden vectors in test-vectors/*.json.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }

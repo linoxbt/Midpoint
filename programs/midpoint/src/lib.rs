@@ -11,13 +11,16 @@
 
 #![allow(unexpected_cfgs)]
 
+pub mod attestation;
 pub mod constants;
 pub mod errors;
 pub mod events;
+pub mod math;
 pub mod state;
 
 use anchor_lang::prelude::*;
 
+pub use attestation::AttestationArgs;
 pub use constants::*;
 pub use errors::*;
 pub use events::*;

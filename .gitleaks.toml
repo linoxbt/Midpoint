@@ -29,7 +29,16 @@ regex = '''(?i)(?:coingecko|x-cg-pro-api-key)[\w-]*\s*[:=]\s*["']?(CG-[A-Za-z0-9
 secretGroup = 1
 keywords = ["cg-"]
 
-[allowlist]
-description = "Placeholders and public test vectors"
+[[allowlists]]
+description = "Placeholders and lock files"
 regexes = ['''REPLACE_ME''', '''REPLACE_WITH_PROGRAM_ID''']
 paths = ['''\.env\.example$''', '''pnpm-lock\.yaml$''', '''Cargo\.lock$''']
+
+# A Solana mint address is public. The generic rule flags it because the field
+# name contains "token". Scoped to that rule and to 32-44 base58 characters
+# (a 32-byte key); a 64-byte secret key is 87-88 characters and never matches.
+[[allowlists]]
+description = "Solana mint addresses are public keys, not API keys"
+targetRules = ["generic-api-key"]
+regexTarget = "line"
+regexes = ['''"(?:token_mint|tokenMint|mint)"\s*:\s*"[1-9A-HJ-NP-Za-km-z]{32,44}",?\s*$''']
