@@ -14,14 +14,14 @@ for 20:00 UTC.
 - [x] gitleaks: no leaks in the full history
 - [x] Mainnet deploy script, admin script, database migration runner
 - [x] Pump Test data recorded from CoinGecko's Pro API
+- [x] Live devnet demo on Render, <https://midpoint-fsd3.onrender.com>: the full browser flow passes against it
 
 ## Left
 
 | Item | Who | Notes |
 | --- | --- | --- |
-| CoinGecko Analyst key | You | Set only as `COINGECKO_API_KEY` on the host. Never in the repo or chat. |
+| CoinGecko key on the mainnet host | You | Live mode needs `COINGECKO_API_KEY` on the host. Never in the repo or chat. (The devnet demo uses recorded data and needs none.) |
 | Paid RPC (Helius) | You | Server `RPC_URL` for mainnet. |
-| Postgres, Upstash, Vercel project | You approve, Claude sets up | See README, "Deploying the app". |
 | Mainnet deploy | You fund and approve, Claude runs | About 1.9 SOL to the mainnet deployer; choose `TOKEN2022`. |
 | One live mainnet settlement | You | $5–20 of a real long-tail token and the matching USDC. |
 | Demo video, 3:00 or less | You | Follow `docs/demo-script.md`. |
