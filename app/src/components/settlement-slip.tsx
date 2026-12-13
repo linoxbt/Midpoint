@@ -34,10 +34,10 @@ export function SettlementSlip({
 }) {
   return (
     <figure className="w-full">
-      <div className="relative overflow-hidden rounded-xl border border-rule-strong bg-gradient-to-b from-raised to-surface shadow-[0_30px_80px_-40px_rgb(76_125_255/0.55)]">
+      <div className="card relative overflow-hidden">
         <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-2.5 font-mono text-[11px] text-dim">
           <span className="flex items-center gap-2">
-            <span aria-hidden className="size-1.5 rounded-full bg-accent" />
+            <span aria-hidden className="size-1.5 rounded-full bg-ink" />
             Midpoint deal{ticketId ? <span className="text-slate">{ticketId}</span> : null}
           </span>
           {stamp ? <Stamp {...stamp} /> : null}
@@ -50,7 +50,7 @@ export function SettlementSlip({
               aria-hidden
               className="absolute -bottom-px left-1/2 hidden size-4 -translate-x-1/2 translate-y-1/2 rounded-full border border-rule-strong bg-paper md:block"
             />
-            <span className="font-mono text-[11px] text-accent-soft">{midpoint.label}</span>
+            <span className="text-xs text-slate">{midpoint.label}</span>
             <span className="mt-1.5 font-mono text-2xl font-medium tracking-tight">{midpoint.value}</span>
             {midpoint.detail ? <span className="mt-1.5 max-w-48 text-xs text-slate">{midpoint.detail}</span> : null}
           </div>

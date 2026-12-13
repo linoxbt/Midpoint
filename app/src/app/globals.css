@@ -1,28 +1,30 @@
 @import "tailwindcss";
 
 /*
- * Midpoint tokens: a midnight settlement desk. Navy surfaces, one blue for
- * actions, and colour that carries state only: mint for settled and passed,
- * coral for refused, violet for simulated data, amber for replays and notices.
+ * Midpoint tokens: soft white paper, ink for text and actions, and colour
+ * only where it carries state: green for passed and settled, red for refused,
+ * violet for simulated data, amber for replays and notices.
  */
 :root {
-  color-scheme: dark;
-  --paper: #050817;
-  --surface: #0a1230;
-  --raised: #0e1a42;
-  --ink: #eef2ff;
-  --slate: #9aa6cb;
-  --dim: #7886af;
-  --rule: rgb(132 160 255 / 0.16);
-  --rule-strong: rgb(132 160 255 / 0.32);
-  --accent: #4c7dff;
-  --accent-soft: #8aa9ff;
-  --pass: #3fe0b5;
-  --fail: #ff7a85;
-  --warn: #ffb547;
-  --simulated: #a288ff;
-  --replay: #ffb547;
-  --focus: #8aa9ff;
+  color-scheme: light;
+  --paper: #f5f5f2;
+  --surface: #ffffff;
+  --raised: #ecece7;
+  --ink: #18181a;
+  --slate: #5c5c63;
+  --dim: #8b8b92;
+  --rule: rgb(24 24 26 / 0.08);
+  --rule-strong: rgb(24 24 26 / 0.15);
+  --accent: #18181a;
+  --accent-soft: #3d3d43;
+  --pass: #0f7a5c;
+  --fail: #c0362c;
+  --warn: #9a5b00;
+  --simulated: #6a4fd6;
+  --replay: #9a5b00;
+  --focus: #18181a;
+  --shadow-soft: 0 1px 2px rgb(24 24 26 / 0.04), 0 12px 32px -12px rgb(24 24 26 / 0.12);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @theme inline {
@@ -49,7 +51,7 @@
   --color-muted: var(--slate);
   --color-border: var(--rule);
   --font-sans: var(--font-mona), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-martian), ui-monospace, monospace;
+  --font-mono: var(--font-mono-face), ui-monospace, monospace;
 }
 
 html {
@@ -62,57 +64,118 @@ body {
   font-feature-settings: "tnum" 1;
 }
 
-/* Form fields share one dark treatment wherever they appear. */
+/* Form fields share one treatment wherever they appear. */
 input:not([type="checkbox"]):not([type="radio"]),
 select,
 textarea {
-  background-color: var(--raised);
+  background-color: var(--surface);
   color: var(--ink);
   border-color: var(--rule-strong);
+  transition:
+    border-color 0.2s var(--ease),
+    box-shadow 0.2s var(--ease);
+}
+input:not([type="checkbox"]):not([type="radio"]):focus,
+select:focus,
+textarea:focus {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 4px rgb(24 24 26 / 0.06);
+  outline: none;
 }
 input::placeholder,
 textarea::placeholder {
   color: var(--dim);
 }
 
-/* The primary action: blue, with the arrow box Midpoint buttons carry. */
+/* The primary action: an ink pill. */
 @utility btn-primary {
   display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  border-radius: 0.375rem;
-  background-color: var(--accent);
-  color: #fff;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--ink);
+  color: var(--paper);
   font-weight: 500;
+  transition:
+    transform 0.2s var(--ease),
+    background-color 0.2s var(--ease),
+    box-shadow 0.2s var(--ease);
   box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.18),
-    0 8px 24px -12px rgb(76 125 255 / 0.8);
+    0 1px 2px rgb(24 24 26 / 0.12),
+    0 8px 20px -10px rgb(24 24 26 / 0.45);
   &:hover:not(:disabled) {
-    background-color: #5f8bff;
+    background-color: #2c2c30;
+    transform: translateY(-1px);
+  }
+  &:active:not(:disabled) {
+    transform: translateY(0);
   }
   &:disabled {
     cursor: not-allowed;
-    opacity: 0.5;
+    opacity: 0.4;
+    box-shadow: none;
   }
 }
 
 @utility btn-ghost {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.5rem;
-  border-radius: 0.375rem;
+  border-radius: 9999px;
   border: 1px solid var(--rule-strong);
+  background-color: var(--surface);
   color: var(--ink);
   font-weight: 500;
+  transition:
+    border-color 0.2s var(--ease),
+    background-color 0.2s var(--ease);
   &:hover {
-    background-color: rgb(132 160 255 / 0.08);
+    border-color: rgb(24 24 26 / 0.3);
   }
 }
 
-/* A faint blueprint grid for hero backgrounds. */
-@utility bg-grid {
-  background-image: linear-gradient(var(--rule) 1px, transparent 1px), linear-gradient(90deg, var(--rule) 1px, transparent 1px);
-  background-size: 48px 48px;
+/* A white card with a soft lift. */
+@utility card {
+  border-radius: 1rem;
+  border: 1px solid var(--rule);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-soft);
+}
+
+/* The landing page's one orchestrated entrance. */
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tick {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@utility rise {
+  animation: rise 0.8s var(--ease) both;
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 :focus-visible {
@@ -126,5 +189,8 @@ textarea::placeholder {
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+  html {
+    scroll-behavior: auto;
   }
 }

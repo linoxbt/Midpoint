@@ -44,7 +44,7 @@ function WalletMenu() {
           type="button"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
-          className="flex items-center gap-2 rounded-md border border-rule bg-surface px-3 py-1.5 text-sm hover:border-rule-strong"
+          className="flex items-center gap-2 rounded-full border border-rule bg-surface px-3 py-1.5 text-sm transition-colors duration-200 hover:border-rule-strong"
         >
           {wallet?.adapter.icon ? (
             // eslint-disable-next-line @next/next/no-img-element -- wallet icons are data: URIs supplied by the wallet
@@ -53,10 +53,10 @@ function WalletMenu() {
           <span className="font-mono text-[13px]">{shortAddress(publicKey.toBase58())}</span>
         </button>
         {open ? (
-          <div className="absolute right-0 z-20 mt-2 w-56 rounded-md border border-rule bg-surface p-1 shadow-lg">
+          <div className="absolute right-0 z-20 mt-2 w-56 rounded-2xl border border-rule bg-surface p-1.5 shadow-[var(--shadow-soft)]">
             <button
               type="button"
-              className="w-full rounded px-3 py-2 text-left text-sm hover:bg-raised"
+              className="w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-raised"
               onClick={() => {
                 void navigator.clipboard.writeText(publicKey.toBase58());
                 setOpen(false);
@@ -66,7 +66,7 @@ function WalletMenu() {
             </button>
             <button
               type="button"
-              className="w-full rounded px-3 py-2 text-left text-sm hover:bg-raised"
+              className="w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-raised"
               onClick={() => {
                 setOpen(false);
                 void disconnect();
@@ -87,12 +87,12 @@ function WalletMenu() {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         disabled={connecting}
-        className="btn-primary whitespace-nowrap px-3 py-1.5 text-sm"
+        className="btn-primary px-4 py-1.5 text-sm whitespace-nowrap"
       >
         {connecting ? "Connecting…" : "Connect wallet"}
       </button>
       {open ? (
-        <div className="absolute right-0 z-20 mt-2 w-64 rounded-md border border-rule bg-surface p-1 shadow-lg">
+        <div className="absolute right-0 z-20 mt-2 w-64 rounded-2xl border border-rule bg-surface p-1.5 shadow-[var(--shadow-soft)]">
           {available.length === 0 ? (
             <p className="px-3 py-2 text-sm text-slate">
               No Solana wallet found in this browser. Install{" "}
@@ -114,7 +114,7 @@ function WalletMenu() {
               <button
                 key={w.adapter.name}
                 type="button"
-                className="flex w-full items-center gap-3 rounded px-3 py-2 text-left text-sm hover:bg-raised"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-raised"
                 onClick={() => {
                   setOpen(false);
                   select(w.adapter.name);

@@ -2,9 +2,9 @@
 export function Mark({ className = "size-5" }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden className={className} fill="none">
-      <path d="M11 4a8 8 0 0 0 0 16" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" />
-      <path d="M13 20a8 8 0 0 0 0-16" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" opacity="0.5" />
-      <circle cx="12" cy="12" r="2.3" fill="var(--pass)" />
+      <path d="M11 4a8 8 0 0 0 0 16" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M13 20a8 8 0 0 0 0-16" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" opacity="0.35" />
+      <circle cx="12" cy="12" r="2.3" fill="currentColor" />
     </svg>
   );
 }

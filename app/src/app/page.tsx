@@ -1,60 +1,22 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
+import { toDecimalString } from "@midpoint/core/decimal";
 import { PUMP_REPLAY } from "@midpoint/core/pump-replay";
 
 import { CoinGeckoAttribution } from "@/components/coingecko-attribution";
 import { formatPrice } from "@/lib/amounts";
+import { chartCandles } from "@/server/services/replay";
 
 import { direction, pct, replayRuns, spikeRow } from "./replay/runs";
 
-const STEPS = [
-  {
-    title: "The seller escrows the tokens",
-    body: "Tokens move into a vault only the program controls, with the discount and the least USDC the seller will accept.",
-    fact: "Cancel any time before settlement",
-  },
-  {
-    title: "A reference price is signed",
-    body: "When a buyer takes the deal, Midpoint builds a price from the last thirty minutes of CoinGecko pool candles and signs it only if every check passes.",
-    fact: "Signed for 3 minutes, for this deal only",
-  },
-  {
-    title: "The trade settles in one transaction",
-    body: "The program verifies the signature on-chain and swaps USDC for tokens only if the seller's minimum and the buyer's maximum both hold.",
-    fact: "Both legs move, or nothing does",
-  },
-] as const;
-
-const CHECKS: { title: string; body: string; limit: string; icon: ReactNode }[] = [
-  {
-    title: "Enough liquidity",
-    body: "Pools under $10,000 or younger than thirty minutes are dropped, and the rest must hold $50,000 together.",
-    limit: "Min $50,000 pooled",
-    icon: <IconLayers />,
-  },
-  {
-    title: "No single pool spiking",
-    body: "A pool more than 8% from its own recent average is set aside; if that is half the liquidity, the deal is refused.",
-    limit: "8% from estimate",
-    icon: <IconPulse />,
-  },
-  {
-    title: "Pools agree",
-    body: "With two or more pools, their averages must sit within 15% of each other.",
-    limit: "15% spread",
-    icon: <IconAlign />,
-  },
-  {
-    title: "A token the program accepts",
-    body: "No mint or freeze authority, at most 12 decimals, and no Token-2022 extension beyond metadata.",
-    limit: "Checked on-chain too",
-    icon: <IconShield />,
-  },
-];
-
 function minute(t: number): string {
   return new Date(t * 1000).toISOString().slice(11, 16);
+}
+
+/** Staggers the hero's entrance; the one orchestrated motion on the page. */
+function delay(ms: number): CSSProperties {
+  return { animationDelay: `${ms}ms` };
 }
 
 export default async function Home() {
@@ -63,377 +25,275 @@ export default async function Home() {
   const row = spikeRow(spike);
   const pool = event.poolName ?? "the pool";
   const symbol = spike.token.symbol ?? "the token";
+  const day = new Date(event.spikeAt * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
 
   return (
-    <div className="space-y-28">
+    <div className="space-y-32 sm:space-y-40">
       {/* Hero */}
-      <section className="relative">
-        <div
-          aria-hidden
-          className="bg-grid pointer-events-none absolute -inset-x-5 -top-14 bottom-[-4rem] sm:-inset-x-8 [mask-image:radial-gradient(ellipse_60%_60%_at_70%_40%,black,transparent)] opacity-60"
-        />
-        <div
-          aria-hidden
-          className="pointer-events-none absolute top-0 right-0 size-[34rem] rounded-full bg-accent/25 blur-[120px] lg:right-10"
-        />
-        <div className="relative grid items-center gap-14 lg:grid-cols-[1.1fr_0.9fr]">
-          <div>
-            <Link
-              href="/replay"
-              className="inline-flex items-center gap-2 rounded-full border border-rule bg-surface/70 py-1 pr-3 pl-1 text-xs text-slate hover:text-ink"
-            >
-              <span className="rounded-full bg-warn px-2 py-0.5 font-mono text-[10px] font-medium text-paper">Pump Test</span>
-              Watch the checks refuse a real price spike
-              <Arrow />
+      <section className="grid items-center gap-16 pt-4 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12 lg:pt-10">
+        <div>
+          <h1
+            className="rise max-w-[13ch] text-[2.9rem] leading-[1.02] font-semibold tracking-[-0.04em] text-balance sm:text-[4.4rem]"
+            style={delay(0)}
+          >
+            Sell a large position in one trade.
+          </h1>
+          <p className="rise mt-7 max-w-[34rem] text-lg leading-relaxed text-slate" style={delay(120)}>
+            Selling a big block into a thin pool drags the price down as you go. Midpoint settles the whole block with one buyer, in one
+            Solana transaction, at a reference price that is signed only after it passes four manipulation checks.
+          </p>
+          <div className="rise mt-10 flex flex-wrap items-center gap-3" style={delay(220)}>
+            <Link href="/new" className="btn-primary h-12 px-6 text-[15px]">
+              Create a deal
             </Link>
-            <h1 className="mt-7 text-[2.75rem] leading-[0.98] font-semibold tracking-[-0.035em] text-balance [font-stretch:110%] sm:text-[4.25rem]">
-              Sell the whole block at a price both sides can check.
-            </h1>
-            <p className="mt-6 max-w-xl text-lg leading-relaxed text-slate">
-              Dumping a large position into a thin pool moves the price against you. Midpoint settles the block in one Solana transaction,
-              at a reference price that is signed only after it passes four manipulation checks.
-            </p>
-            <div className="mt-9 flex flex-wrap items-center gap-3">
-              <Link href="/new" className="btn-primary py-1.5 pr-1.5 pl-4 text-sm">
-                Create a deal
-                <span className="grid size-7 place-items-center rounded bg-white/15">
-                  <Arrow />
-                </span>
-              </Link>
-              <a href="#checks" className="btn-ghost px-4 py-2.5 text-sm">
-                What the price check refuses
-              </a>
-            </div>
-            <dl className="mt-12 grid max-w-lg grid-cols-3 gap-6 border-t border-rule pt-6">
-              <Stat label="Settles in" value="1 tx" />
-              <Stat label="Price checks" value="4" />
-              <Stat label="Signed price lasts" value="3 min" />
-            </dl>
+            <Link href="/replay" className="btn-ghost h-12 px-6 text-[15px]">
+              See a spike get refused
+            </Link>
           </div>
-          <HeroTicket />
         </div>
-      </section>
-
-      {/* Pump Test band: the two real runs. */}
-      <section aria-label="Pump Test results" className="-mx-5 border-y border-rule bg-surface/60 sm:-mx-8">
-        <div className="flex flex-wrap items-center gap-x-8 gap-y-3 px-5 py-3.5 font-mono text-xs sm:px-8">
-          <span className="flex items-center gap-2 text-warn">
-            <span aria-hidden className="size-1.5 rounded-full bg-warn" />
-            Historical replay
-          </span>
-          <span className="text-slate">
-            {pool}, {minute(event.calmAt)} UTC <span className="text-ink">would sign {formatPrice(calm.guardReport.priceUsd)}</span>{" "}
-            <Pill tone="pass">Sign</Pill>
-          </span>
-          <span className="text-slate">
-            {minute(event.spikeAt)} UTC{" "}
-            <span className="text-ink">
-              {pct(row?.deviation ?? null)} {direction(row)} estimate
-            </span>{" "}
-            <Pill tone="fail">Refused</Pill>
-          </span>
-          <Link href="/replay" className="ml-auto text-accent-soft hover:text-ink">
-            Replay it
-          </Link>
-        </div>
+        <DealCard />
       </section>
 
       {/* How it settles */}
-      <section id="how" aria-labelledby="how-h" className="scroll-mt-24">
-        <SectionHead
-          id="how-h"
-          kicker="Settlement"
-          title="One deal, three moves."
-          aside="No order book, no slippage, no partial fills. The seller sets the terms, the buyer accepts the checked price, and the program does the rest."
-        />
-        <ol className="mt-10 grid gap-4 md:grid-cols-3">
-          {STEPS.map((step, i) => (
-            <li key={step.title} className="relative flex flex-col rounded-xl border border-rule bg-surface p-6">
-              <span className="grid size-8 place-items-center rounded-md border border-accent/40 bg-accent/10 font-mono text-sm text-accent-soft">
-                {i + 1}
-              </span>
-              <h3 className="mt-5 text-lg font-medium tracking-tight">{step.title}</h3>
-              <p className="mt-2 text-sm leading-relaxed text-slate">{step.body}</p>
-              <p className="mt-auto flex items-center gap-2 border-t border-dashed border-rule pt-4 font-mono text-[11px] text-pass">
-                <Check /> {step.fact}
-              </p>
-            </li>
-          ))}
+      <section id="how" aria-labelledby="how-h" className="scroll-mt-28">
+        <SectionHead id="how-h" title="One deal. Three steps." lede="No order book and no partial fills. Both sides see the same terms." />
+        <ol className="mt-14 grid gap-10 sm:grid-cols-3 sm:gap-8">
+          <Step n={1} title="The seller escrows the tokens">
+            Tokens go into a vault only the program controls, with the discount and the least USDC the seller will accept. They can cancel
+            at any time before it settles.
+          </Step>
+          <Step n={2} title="A reference price is signed">
+            When a buyer takes the deal, Midpoint prices the token from CoinGecko pool data and signs that price only if every check passes.
+            The signature lasts three minutes and covers this deal only.
+          </Step>
+          <Step n={3} title="Both sides settle at once">
+            The program checks the signature on-chain, then moves the USDC and the tokens in the same transaction. If either limit is
+            broken, nothing moves.
+          </Step>
         </ol>
       </section>
 
-      {/* Price checkpoint */}
-      <section id="checks" aria-labelledby="checks-h" className="scroll-mt-24">
-        <SectionHead
-          id="checks-h"
-          kicker="Price checkpoint"
-          title="Checked before it is signed. Checked again on-chain."
-          aside="Every deal is priced from the same four checks, and the full report is shown to both sides before anyone signs."
-        />
-        <div className="mt-10 overflow-hidden rounded-xl border border-rule bg-surface">
-          <div className="flex items-center justify-between border-b border-rule px-5 py-3 font-mono text-[11px] text-slate">
-            <span className="flex items-center gap-2">
-              <IconShield className="size-3.5 text-accent-soft" />
-              Runs before every signature
-            </span>
-            <span className="hidden text-dim sm:inline">Data: CoinGecko on-chain pools</span>
-          </div>
-          <dl className="grid divide-y divide-rule sm:grid-cols-2 sm:divide-x lg:grid-cols-4 lg:divide-y-0">
-            {CHECKS.map((c) => (
-              <div key={c.title} className="flex flex-col p-6">
-                <span className="text-accent-soft">{c.icon}</span>
-                <dt className="mt-5 font-medium">{c.title}</dt>
-                <dd className="mt-2 text-sm leading-relaxed text-slate">{c.body}</dd>
-                <dd className="mt-auto pt-5 font-mono text-[11px] text-warn">{c.limit}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
-      </section>
-
-      {/* Pump Test board */}
-      <section aria-labelledby="board-h" className="grid items-start gap-10 lg:grid-cols-[0.8fr_1.2fr]">
+      {/* Pump Test */}
+      <section aria-labelledby="proof-h" className="grid items-center gap-12 lg:grid-cols-[0.85fr_1.15fr]">
         <div>
-          <Kicker>Pump Test</Kicker>
-          <h2 id="board-h" className="mt-4 text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-4xl">
+          <h2 id="proof-h" className="text-3xl leading-tight font-semibold tracking-[-0.03em] text-balance sm:text-[2.6rem]">
             A real spike. The same code. A refusal.
           </h2>
-          <p className="mt-4 leading-relaxed text-slate">
-            On {new Date(event.spikeAt * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" })}, {symbol}{" "}
-            ran far above its average in the {pool} pool. Replayed minute by minute from recorded CoinGecko data, the price signer would
-            have signed before the spike and refused during it.
+          <p className="mt-5 max-w-md leading-relaxed text-slate">
+            On {day}, {symbol} jumped far above its recent average in the {pool} pool. Replayed minute by minute from recorded CoinGecko
+            data, Midpoint would have signed a price before the jump and refused to sign during it.
           </p>
-          <Link href="/replay" className="btn-ghost mt-7 px-4 py-2.5 text-sm">
-            Open the Pump Test <Arrow />
+          <Link
+            href="/replay"
+            className="mt-8 inline-flex items-center gap-2 text-[15px] font-medium underline decoration-rule-strong underline-offset-[6px] transition-colors hover:decoration-ink"
+          >
+            Open the Pump Test
           </Link>
         </div>
-        <div className="overflow-hidden rounded-xl border border-rule bg-[#060b20]">
-          <div className="flex items-center justify-between border-b border-rule px-5 py-3 font-mono text-[11px]">
-            <span className="text-warn">Price signer log · {pool}</span>
-            <span className="text-dim">Replay, UTC</span>
-          </div>
-          <table className="w-full font-mono text-xs sm:text-[13px]">
-            <thead className="text-[10px] text-dim">
-              <tr>
-                <th className="py-2.5 pr-2 pl-4 text-left font-normal sm:px-5">Time</th>
-                <th className="px-2 py-2.5 text-right font-normal sm:px-3">Live</th>
-                <th className="px-2 py-2.5 text-right font-normal sm:px-3">Vs estimate</th>
-                <th className="py-2.5 pr-4 pl-2 text-right font-normal sm:px-5">Decision</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-rule">
-              <BoardRow
-                time={minute(event.calmAt)}
-                live={formatPrice(spikeRow(calm)?.liveUsd ?? calm.guardReport.priceUsd)}
-                gap={pct(spikeRow(calm)?.deviation ?? null)}
-                decision={<Pill tone="pass">Sign</Pill>}
-              />
-              <BoardRow
-                time={minute(event.spikeAt)}
-                live={formatPrice(row?.liveUsd ?? null)}
-                gap={pct(row?.deviation ?? null)}
-                decision={<Pill tone="fail">Refused</Pill>}
-                alert
-              />
-            </tbody>
-          </table>
-          <div className="border-t border-rule px-5 py-3">
-            <CoinGeckoAttribution />
-          </div>
-        </div>
+        <Sparkline
+          calmLabel={`${minute(event.calmAt)} UTC: would sign at ${formatPrice(calm.guardReport.priceUsd)}`}
+          spikeLabel={`${minute(event.spikeAt)} UTC: refused, ${pct(row?.deviation ?? null)} ${direction(row)} estimate`}
+        />
       </section>
 
-      {/* Closing call to action */}
-      <section className="relative overflow-hidden rounded-2xl border border-rule-strong bg-gradient-to-br from-raised via-surface to-paper px-6 py-14 sm:px-12">
-        <div
-          aria-hidden
-          className="pointer-events-none absolute -right-24 -bottom-32 size-[26rem] rounded-full bg-accent/30 blur-[100px]"
+      {/* Price checks */}
+      <section id="checks" aria-labelledby="checks-h" className="scroll-mt-28">
+        <SectionHead
+          id="checks-h"
+          title="Four checks before any price is signed."
+          lede="They run in order on every request, and the program checks the signature again on-chain. The full report is shown to both sides."
         />
-        <div className="relative max-w-xl">
-          <h2 className="text-3xl leading-tight font-semibold tracking-tight sm:text-4xl">Put a block up for sale.</h2>
-          <p className="mt-4 leading-relaxed text-slate">
-            Choose the token, the amount and your discount. You get a link to send to your buyer, and your tokens stay yours until the trade
-            settles or you cancel.
+        <dl className="mt-14 grid gap-px overflow-hidden rounded-2xl border border-rule bg-rule sm:grid-cols-2">
+          <Check title="Enough liquidity" limit="At least $50,000 pooled">
+            Pools under $10,000 or younger than thirty minutes are dropped. What remains must hold enough to price a block.
+          </Check>
+          <Check title="No pool spiking" limit="Within 8% of its own average">
+            A pool whose live price strays from its last thirty minutes is set aside. If those pools hold half the liquidity, the price is
+            refused.
+          </Check>
+          <Check title="Pools agree" limit="Within 15% of each other">
+            With two or more pools left, their averages must sit close together, so no single venue sets the price.
+          </Check>
+          <Check title="A token the program accepts" limit="Checked on-chain too">
+            No mint or freeze authority, at most 12 decimals, and no Token-2022 extensions beyond metadata.
+          </Check>
+        </dl>
+      </section>
+
+      {/* Closing */}
+      <section className="flex flex-col items-start justify-between gap-8 border-t border-rule pt-16 sm:flex-row sm:items-end">
+        <div>
+          <h2 className="text-3xl font-semibold tracking-[-0.03em] sm:text-[2.6rem]">Put a block up for sale.</h2>
+          <p className="mt-4 max-w-md leading-relaxed text-slate">
+            Choose the token, the amount and your discount. You get a link for your buyer, and your tokens stay yours until it settles or
+            you cancel.
           </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/new" className="btn-primary py-1.5 pr-1.5 pl-4 text-sm">
-              Create a deal
-              <span className="grid size-7 place-items-center rounded bg-white/15">
-                <Arrow />
-              </span>
-            </Link>
-          </div>
         </div>
+        <Link href="/new" className="btn-primary h-12 shrink-0 px-6 text-[15px]">
+          Create a deal
+        </Link>
       </section>
     </div>
   );
 }
 
-/** The hero's illustrative deal, drawn as a boarding-pass style ticket. */
-function HeroTicket() {
+/**
+ * An example deal that assembles itself on load: terms, then each check, then
+ * the signed price and the settlement. Illustrative numbers, labelled so.
+ */
+function DealCard() {
+  const checks = ["Enough liquidity", "No pool spiking", "Pools agree", "Token accepted"];
   return (
-    <figure className="relative mx-auto w-full max-w-sm lg:rotate-[2.5deg]">
-      <div className="overflow-hidden rounded-2xl border border-rule-strong bg-gradient-to-b from-raised to-surface shadow-[0_40px_100px_-30px_rgb(76_125_255/0.6)]">
-        <div className="flex items-center justify-between border-b border-rule px-5 py-3 font-mono text-[11px] text-dim">
-          <span>Midpoint deal · MP-7Q2F</span>
-          <span className="rounded-sm border border-pass/40 bg-pass/10 px-1.5 py-px text-[10px] tracking-wider text-pass uppercase">
+    <figure className="rise relative mx-auto w-full max-w-md lg:mr-0" style={delay(300)}>
+      <div className="card overflow-hidden">
+        <div className="flex items-center justify-between px-6 pt-5">
+          <span className="text-sm font-medium">Deal</span>
+          <span
+            className="rounded-full bg-pass/10 px-2.5 py-0.5 text-xs font-medium text-pass [animation:tick_0.5s_var(--ease)_both]"
+            style={delay(2100)}
+          >
             Settled
           </span>
         </div>
-        <div className="px-5 pt-5 pb-6">
-          <p className="text-xs text-slate">Seller gives</p>
-          <p className="mt-1 font-mono text-2xl font-medium tracking-tight">25,000,000</p>
-          <p className="font-mono text-xs text-dim">TOKEN · escrowed</p>
-          <dl className="mt-4 grid grid-cols-2 gap-3 text-xs">
-            <MiniStat label="Discount" value="3%" />
-            <MiniStat label="Accepts at least" value="$38,000" />
-          </dl>
+
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-5 px-6 pt-6 pb-6">
+          <Field label="Seller escrows" value="25,000,000 TOKEN" wide />
+          <Field label="Discount" value="3%" />
+          <Field label="Accepts at least" value="$38,000" />
+        </dl>
+
+        <ul className="space-y-2.5 border-t border-rule px-6 py-5">
+          {checks.map((c, i) => (
+            <li key={c} className="flex items-center justify-between text-sm">
+              <span className="text-slate">{c}</span>
+              <span
+                aria-label="passed"
+                className="grid size-5 place-items-center rounded-full bg-pass text-surface [animation:tick_0.45s_var(--ease)_both]"
+                style={delay(800 + i * 220)}
+              >
+                <svg aria-hidden viewBox="0 0 12 12" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.8">
+                  <path d="M2.5 6.2l2.3 2.3 4.7-5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </span>
+            </li>
+          ))}
+        </ul>
+
+        <div className="rise grid grid-cols-2 gap-6 border-t border-rule bg-paper/60 px-6 py-5" style={delay(1750)}>
+          <div>
+            <p className="text-xs text-dim">Signed reference price</p>
+            <p className="mt-1 font-mono text-lg tracking-tight tabular-nums">$0.001652</p>
+          </div>
+          <div className="text-right">
+            <p className="text-xs text-dim">Buyer pays</p>
+            <p className="mt-1 font-mono text-lg tracking-tight tabular-nums">$40,061.00</p>
+          </div>
         </div>
-        <div className="relative border-y border-dashed border-rule-strong bg-accent/[0.07] px-5 py-4 text-center">
-          <span
-            aria-hidden
-            className="absolute top-1/2 -left-2.5 size-5 -translate-y-1/2 rounded-full border border-rule-strong bg-paper"
-          />
-          <span
-            aria-hidden
-            className="absolute top-1/2 -right-2.5 size-5 -translate-y-1/2 rounded-full border border-rule-strong bg-paper"
-          />
-          <p className="font-mono text-[11px] text-accent-soft">Reference price</p>
-          <p className="mt-1 font-mono text-xl">$0.001652</p>
-          <p className="mt-1 text-[11px] text-slate">Signed after four checks passed</p>
-        </div>
-        <div className="px-5 pt-5 pb-4">
-          <p className="text-xs text-slate">Buyer pays</p>
-          <p className="mt-1 font-mono text-2xl font-medium tracking-tight">$40,061.00</p>
-          <p className="font-mono text-xs text-dim">USDC · in the same transaction</p>
-          <ul className="mt-4 flex flex-wrap gap-1.5">
-            {["Liquidity", "No spike", "Pools agree", "Token rules"].map((c) => (
-              <li key={c} className="flex items-center gap-1 rounded-sm bg-pass/10 px-1.5 py-0.5 font-mono text-[10px] text-pass">
-                <Check /> {c}
-              </li>
-            ))}
-          </ul>
-        </div>
-        <div
-          aria-hidden
-          className="mx-5 mb-5 h-9 rounded-sm opacity-50 [background:repeating-linear-gradient(90deg,var(--ink)_0_2px,transparent_2px_4px,var(--ink)_4px_5px,transparent_5px_9px)]"
-        />
       </div>
-      <figcaption className="mt-4 text-center text-xs text-dim">An example deal. The numbers are illustrative, not market data.</figcaption>
+      <figcaption className="mt-3 text-center text-xs text-dim lg:text-right">Example deal. The numbers are illustrative.</figcaption>
     </figure>
   );
 }
 
-function SectionHead({ id, kicker, title, aside }: { id: string; kicker: string; title: string; aside: string }) {
+function Field({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
   return (
-    <div className="grid gap-6 lg:grid-cols-[1fr_0.8fr] lg:items-end">
-      <div>
-        <Kicker>{kicker}</Kicker>
-        <h2 id={id} className="mt-4 text-3xl leading-tight font-semibold tracking-tight text-balance sm:text-[2.6rem]">
-          {title}
-        </h2>
+    <div className={wide ? "col-span-2" : ""}>
+      <dt className="text-xs text-dim">{label}</dt>
+      <dd className={`mt-1 font-mono tracking-tight tabular-nums ${wide ? "text-2xl" : "text-base"}`}>{value}</dd>
+    </div>
+  );
+}
+
+function SectionHead({ id, title, lede }: { id: string; title: string; lede: string }) {
+  return (
+    <div className="grid gap-5 lg:grid-cols-[1fr_0.8fr] lg:items-end">
+      <h2 id={id} className="max-w-[18ch] text-3xl leading-tight font-semibold tracking-[-0.03em] text-balance sm:text-[2.6rem]">
+        {title}
+      </h2>
+      <p className="max-w-md leading-relaxed text-slate">{lede}</p>
+    </div>
+  );
+}
+
+function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <li className="relative border-t border-ink pt-6">
+      <span className="font-mono text-sm text-dim">0{n}</span>
+      <h3 className="mt-3 text-lg font-semibold tracking-tight">{title}</h3>
+      <p className="mt-2 text-[15px] leading-relaxed text-slate">{children}</p>
+    </li>
+  );
+}
+
+function Check({ title, limit, children }: { title: string; limit: string; children: ReactNode }) {
+  return (
+    <div className="bg-surface p-7">
+      <dt className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <span className="text-lg font-semibold tracking-tight">{title}</span>
+        <span className="text-xs text-dim">{limit}</span>
+      </dt>
+      <dd className="mt-3 text-[15px] leading-relaxed text-slate">{children}</dd>
+    </div>
+  );
+}
+
+/**
+ * The real closing prices around the Pump Test spike, with the two replayed
+ * minutes marked. Drawn from the recorded CoinGecko candles.
+ */
+function Sparkline({ calmLabel, spikeLabel }: { calmLabel: string; spikeLabel: string }) {
+  const { event } = PUMP_REPLAY;
+  const pts = chartCandles(PUMP_REPLAY).map((c) => ({ t: c.timestamp, v: Number(toDecimalString(c.close, 12)) }));
+  const W = 600;
+  const H = 240;
+  const pad = { x: 8, top: 24, bottom: 16 };
+  const t0 = pts[0]?.t ?? 0;
+  const t1 = pts[pts.length - 1]?.t ?? 1;
+  const max = Math.max(...pts.map((p) => p.v));
+  const x = (t: number) => pad.x + ((t - t0) / Math.max(1, t1 - t0)) * (W - 2 * pad.x);
+  const y = (v: number) => pad.top + (1 - v / max) * (H - pad.top - pad.bottom);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
+  const area = `${line} L${x(t1).toFixed(1)},${H} L${x(t0).toFixed(1)},${H} Z`;
+  const at = (t: number) => pts.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+  const calm = at(event.calmAt);
+  const hot = at(event.spikeAt);
+
+  return (
+    <figure className="card p-6 sm:p-8">
+      <div className="flex items-baseline justify-between gap-4">
+        <p className="text-sm font-medium">{event.poolName ?? "Pool"}, closing price by minute</p>
+        <p className="shrink-0 text-xs text-replay">Historical replay</p>
       </div>
-      <p className="leading-relaxed text-slate lg:pb-1.5">{aside}</p>
-    </div>
-  );
-}
-
-function Kicker({ children }: { children: ReactNode }) {
-  return (
-    <p className="flex items-center gap-2 font-mono text-xs text-accent-soft">
-      <span aria-hidden className="size-2 rounded-[2px] bg-accent" />
-      {children}
-    </p>
-  );
-}
-
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <div>
-      <dt className="font-mono text-[11px] text-dim">{label}</dt>
-      <dd className="mt-1 text-2xl font-medium tracking-tight">{value}</dd>
-    </div>
-  );
-}
-
-function MiniStat({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-md border border-rule px-2.5 py-2">
-      <dt className="text-[11px] text-dim">{label}</dt>
-      <dd className="mt-0.5 font-mono text-sm">{value}</dd>
-    </div>
-  );
-}
-
-function BoardRow({ time, live, gap, decision, alert }: { time: string; live: string; gap: string; decision: ReactNode; alert?: boolean }) {
-  return (
-    <tr>
-      <td className="py-4 pr-2 pl-4 sm:px-5">
-        <span className="rounded-sm bg-raised px-1.5 py-1 sm:tracking-widest">{time}</span>
-      </td>
-      <td className="px-2 py-4 text-right tabular-nums sm:px-3">{live}</td>
-      <td className={`px-2 py-4 text-right tabular-nums sm:px-3 ${alert ? "text-fail" : "text-slate"}`}>{gap}</td>
-      <td className="py-4 pr-4 pl-2 text-right sm:px-5">{decision}</td>
-    </tr>
-  );
-}
-
-function Pill({ tone, children }: { tone: "pass" | "fail"; children: ReactNode }) {
-  const style = tone === "pass" ? "border-pass/40 bg-pass/10 text-pass" : "border-fail/40 bg-fail/10 text-fail";
-  return (
-    <span className={`inline-block rounded-sm border px-1.5 py-px font-mono text-[10px] tracking-wider uppercase ${style}`}>
-      {children}
-    </span>
-  );
-}
-
-function Arrow() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden className="size-3.5" fill="none" stroke="currentColor" strokeWidth="1.6">
-      <path d="M3 8h10M9 4l4 4-4 4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function Check() {
-  return (
-    <svg viewBox="0 0 16 16" aria-hidden className="size-3" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="M3.5 8.5l3 3 6-7" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconLayers() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className="size-6" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <path d="M12 3l9 5-9 5-9-5 9-5z" strokeLinejoin="round" />
-      <path d="M3 13l9 5 9-5" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconPulse() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className="size-6" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <path d="M3 12h4l2-6 4 12 2-6h6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconAlign() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className="size-6" fill="none" stroke="currentColor" strokeWidth="1.5">
-      <path d="M4 7h16M4 12h16M4 17h16" strokeLinecap="round" />
-      <circle cx="12" cy="12" r="2" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-function IconShield({ className = "size-6" }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className={className} fill="none" stroke="currentColor" strokeWidth="1.5">
-      <path d="M12 3l7 3v6c0 4.2-3 7.6-7 9-4-1.4-7-4.8-7-9V6l7-3z" strokeLinejoin="round" />
-      <path d="M9 12l2 2 4-4" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
+      <svg
+        viewBox={`0 0 ${W} ${H}`}
+        className="mt-6 h-auto w-full overflow-visible"
+        role="img"
+        aria-label="Closing price by minute: flat, then jumping to about three times its level"
+      >
+        <defs>
+          <linearGradient id="spark-fill" x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0" stopColor="var(--ink)" stopOpacity="0.08" />
+            <stop offset="1" stopColor="var(--ink)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={area} fill="url(#spark-fill)" />
+        <path d={line} fill="none" stroke="var(--ink)" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" />
+        <line x1={x(calm.t)} x2={x(calm.t)} y1={y(calm.v)} y2={H} stroke="var(--pass)" strokeDasharray="2 4" />
+        <line x1={x(hot.t)} x2={x(hot.t)} y1={y(hot.v)} y2={H} stroke="var(--fail)" strokeDasharray="2 4" />
+        <circle cx={x(calm.t)} cy={y(calm.v)} r="5" fill="var(--pass)" stroke="var(--surface)" strokeWidth="2.5" />
+        <circle cx={x(hot.t)} cy={y(hot.v)} r="5" fill="var(--fail)" stroke="var(--surface)" strokeWidth="2.5" />
+      </svg>
+      <ul className="mt-6 space-y-2">
+        <li className="flex items-center gap-2.5">
+          <span aria-hidden className="size-2 shrink-0 rounded-full bg-pass" />
+          <span className="font-mono text-[13px]">{calmLabel}</span>
+        </li>
+        <li className="flex items-center gap-2.5">
+          <span aria-hidden className="size-2 shrink-0 rounded-full bg-fail" />
+          <span className="font-mono text-[13px]">{spikeLabel}</span>
+        </li>
+      </ul>
+      <CoinGeckoAttribution className="mt-5" />
+    </figure>
   );
 }

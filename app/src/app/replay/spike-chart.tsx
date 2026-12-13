@@ -198,7 +198,7 @@ export function SpikeChart({
           </g>
         ))}
 
-        <path d={path} fill="none" className="stroke-accent-soft" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+        <path d={path} fill="none" className="stroke-ink" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
 
         {/* The spike */}
         <circle cx={x(spike.t)} cy={y(spike.closeN)} r={5} className="fill-fail stroke-surface" strokeWidth={2} />
