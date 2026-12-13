@@ -7,14 +7,16 @@ Selling $40,000 of a thin token on a DEX can lose a fifth of its value to price
 impact. Midpoint lets a seller and a buyer who have already found each other
 trade at a reference price instead: the seller escrows tokens with a discount
 and a minimum, the buyer sets a maximum, and one transaction pays the seller
-and delivers the tokens, or does nothing. The price comes from CoinGecko pool
-data and is signed only if it passes four manipulation checks.
+and delivers the tokens, or does nothing. It also works the other way round: a
+buyer escrows USDC in a **buy request** and any holder (or one named seller)
+fills it at the signed price. The price comes from CoinGecko pool data and is
+signed only if it passes four manipulation checks.
 
-> **Status (2026-12-12).** The program is live on devnet at
-> `8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`, and a devnet deal gets a
-> settles: create, take (in the app and through a Blink), verify and cancel
-> pass end to end in a browser on devnet, with prices from recorded CoinGecko
-> data (labelled SIMULATED). The mainnet deployment is next.
+> **Status (2026-12-13).** The program is live on devnet at
+> `8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`. Deals (create, take in the
+> app and through a Blink, verify, cancel) and buy requests (place, fill,
+> cancel) pass end to end in a browser against the live site on devnet, with
+> prices from recorded CoinGecko data (labelled SIMULATED).
 
 ## How it works
 
@@ -46,6 +48,10 @@ sequenceDiagram
   mint, program, cluster, expiry, price), by the attester in its config. It then
   computes the payment and checks it against both limits. Only the program
   moves funds.
+- **Buy requests** run the same way in reverse: `create_bid` escrows the
+  buyer's maximum USDC, and `fill_bid` (sent by the seller, right after the
+  Ed25519 verify of a message about the bid) delivers the tokens, pays the
+  seller from escrow and returns the rest to the buyer, in one transaction.
 - Anyone can **verify** a settled deal in the browser: the signature, the
   signer, the binding to the deal, the payment and the pool list are checked
   against chain data and the logged CoinGecko responses.
@@ -90,12 +96,14 @@ its data.
 
 ## How Solana is used
 
-- **An Anchor program** (`programs/midpoint`, Anchor 1.2, SBPF v3) with five
+- **An Anchor program** (`programs/midpoint`, Anchor 1.2, SBPF v3) with eight
   instructions: `initialize_config`, `set_config`, `create_deal`, `take`,
-  `cancel`. Tokens sit in a vault owned by the deal account until `take` or
-  `cancel`.
+  `cancel`, and for buy requests `create_bid`, `fill_bid`, `cancel_bid`.
+  Tokens sit in a vault owned by the deal account until `take` or `cancel`;
+  a bid's USDC sits in a vault owned by the bid until `fill_bid` or
+  `cancel_bid`.
 - **Ed25519 signature verification through the instructions sysvar:** `take`
-  reads the preceding native Ed25519 instruction and requires it to verify
+  (and `fill_bid`) reads the preceding native Ed25519 instruction and requires it to verify
   exactly the 232-byte message rebuilt from chain state, with every offset
   inside that instruction. `take` must be called at the top level, not through
   CPI.
@@ -181,15 +189,16 @@ SIMULATED TEST DATA badge). Regenerate with `app/e2e/readme-shots.mjs`.
 
 ## Test results
 
-Run on 2026-12-12; CI runs the same on every push.
+Run on 2026-12-13; CI runs the same on every push.
 
 | Command | Result |
 | --- | --- |
-| `cargo test -p midpoint` (LiteSVM, default build) | 87 passed |
-| `cargo test -p midpoint --features token2022` | 89 passed |
-| `pnpm --filter @midpoint/core test` | 327 passed |
-| `TEST_DATABASE_URL=… pnpm --filter @midpoint/app test` (with a real Postgres) | 104 passed |
+| `cargo test -p midpoint` (LiteSVM, default build) | 107 passed |
+| `cargo test -p midpoint --features token2022` | 109 passed |
+| `pnpm --filter @midpoint/core test` | 335 passed |
+| `pnpm --filter @midpoint/app test` | 139 passed |
 | `pnpm --filter @midpoint/app e2e` (two browser sessions) | create, take, take via Blink, verify, cancel: passed against the live Render deployment, on devnet locally, and on a local validator |
+| `node app/e2e/bid-flow.mjs` (two browser sessions) | place a buy request, fill it, refund checked, cancel a second one: passed against the live Render deployment on devnet and on a local validator |
 | `pnpm --filter @midpoint/scripts devnet-e2e --buyer …` (devnet) | signed price, all six bindings checked, settled for exactly the expected 1.840136 USDC |
 | `pnpm secrets:scan` (gitleaks, full history) | no leaks |
 
@@ -212,7 +221,7 @@ calculations. Midpoint is not a broker and gives no investment advice.
 
 | Path | What |
 | --- | --- |
-| `programs/midpoint` | Anchor program (Rust): five instructions, token rules, Ed25519 attestation check, settlement math. |
+| `programs/midpoint` | Anchor program (Rust): eight instructions (deals and buy requests), token rules, Ed25519 attestation check, settlement math. |
 | `test-programs/cpi-proxy` | Test-only program that calls `take` through CPI (suite P18). Never deployed. |
 | `packages/core` | `@midpoint/core`: shared TypeScript (guard config, clusters, settlement math, attestation message, `pools_hash`, price encoding, exact decimals, CoinGecko/Jupiter/RPC clients, mint and deal decoding, the guard pipeline and signing). |
 | `app` | `@midpoint/app`: Next.js app: API routes (`/api/preview`, `/api/attest`, `/api/quote`), the attestation log (`app/db/migrations`), rate limits, and the UI: the site (`/` pitch, `/replay` Pump Test) and the app under `/app` (Overview, Sell tokens `/app/sell`, Open deals `/app/market`, My deals `/app/deals`, Price check `/app/price-check`) plus deal pages `/d/[deal]` (buyer, cancel, settled summary). `GET /api/deals` lists deals from the chain. `app/e2e` holds the browser end-to-end test and the README screenshot script. |
@@ -267,6 +276,9 @@ program for `SOLANA_CLUSTER`.
 | `create_deal` | seller | Escrows tokens in a vault owned by the deal, with a minimum USDC price. |
 | `take` | buyer | Settles at the attested price: USDC to the seller, tokens to the buyer, in one transaction. |
 | `cancel` | seller | Returns the tokens. Works after expiry and while paused. |
+| `create_bid` | buyer | Escrows the most USDC the buyer will pay in a vault owned by the bid, for an amount of a token at a discount, optionally for one named seller. |
+| `fill_bid` | seller | Settles at the attested price: tokens to the buyer, the payment to the seller from escrow, the rest of the escrow back to the buyer. Fails if the payment exceeds the escrow or is below the seller's own minimum. |
+| `cancel_bid` | buyer | Returns all the escrowed USDC. Works after expiry and while paused. |
 
 `take` must run at the top level, immediately after an Ed25519 verify
 instruction that signs exactly the 232-byte message rebuilt from on-chain
@@ -288,6 +300,11 @@ Beyond the spec:
   than failing on the closed vault.
 - Error `ZeroAddress` (6029) and event `ConfigUpdated` were added; existing
   error codes are unchanged.
+- **Buy requests** reuse the 232-byte attestation message with the bid's
+  address in the deal field. Bids and deals live at different seeds, so a
+  price signed for a deal can never fill a bid (test b14). They add error
+  `SellerNotAllowed` (6030) and events `BidCreated`, `BidFilled` (with the
+  refund) and `BidCancelled`.
 
 ## Price signer engine
 
@@ -324,7 +341,8 @@ Python implementation using exact fractions.
 
 | Route | What |
 | --- | --- |
-| `POST /api/attest` `{"deal"}` | Reads the deal and config from chain (never a client-supplied mint), evaluates, logs the decision, then signs. 200 `{messageB64, signatureB64, attesterPubkey, args, guardReport, expiresAt}`; 422 `{rejected, guardReport}`; 400 bad body; 404 not a Midpoint deal; 409 not open or expired; 429 rate limited (6/min per IP; one evaluation per deal per 15 s, repeats get the cached outcome); 502 upstream down; 503 paused, wrong signer key, config missing, or log unavailable (nothing signed). |
+| `POST /api/attest` `{"deal"}` or `{"bid"}` | Reads the deal or buy request and config from chain (never a client-supplied mint), evaluates, logs the decision, then signs. 200 `{messageB64, signatureB64, attesterPubkey, args, guardReport, expiresAt}`; 422 `{rejected, guardReport}`; 400 bad body; 404 not a Midpoint deal; 409 not open or expired; 429 rate limited (6/min per IP; one evaluation per deal per 15 s, repeats get the cached outcome); 502 upstream down; 503 paused, wrong signer key, config missing, or log unavailable (nothing signed). |
+| `GET /api/deals?scope=open` / `?scope=mine&wallet=`, `GET /api/bids` (same) | Deals and buy requests read from the chain: open ones without a named counterparty, or those a wallet is on, with its side. Cached 10 s; 60/min per IP. |
 | `GET /api/preview?mint=` | Every guard, no signature. Feeds the seller form and buyer preview. 30/min per IP. |
 | `GET /api/quote?mint=&amount=&payment=` | Indicative Jupiter sell and buy quotes, cached 10 s, mainnet only (409 elsewhere). 30/min per IP. |
 | `GET /api/attestations/{digest}` | The logged record of an accepted attestation (message, signature, guard report, pools, source hashes). Immutable; 60/min per IP. |
@@ -472,12 +490,16 @@ Add `--dry-run` to see the change without sending it.
 The site (`/`, `/replay`) has a **Launch app** button. The app has a sidebar
 (a hamburger drawer on phones) with the pages people use:
 
-- `/app`: Overview: paste a deal link to open it, your deal counts and your
-  latest deals.
+- `/app`: Overview: paste a deal or buy request link to open it, your counts
+  and your latest deals and requests.
 - `/app/market`: Open deals: every open, unexpired deal without a named buyer,
   read from the chain by `GET /api/deals?scope=open`.
-- `/app/deals`: My deals: Selling and Buying tabs for the connected wallet
-  (`GET /api/deals?scope=mine&wallet=`).
+- `/app/buy`: Buy tokens: pick a token, the amount, the discount you ask for,
+  an optional seller and the most USDC you will pay (suggested at 105% of
+  today's payment), then sign `create_bid`; share the `/b/[bid]` link.
+- `/app/requests`: Buy requests: every open request without a named seller.
+- `/app/deals`: My deals: Selling and Buying tabs for the connected wallet,
+  deals and buy requests together.
 - `/app/price-check`: run the token rules and the four price checks on any
   mint without creating anything; "Sell this token" opens the sell page with it.
 - `/app/sell`: paste a mint; the token check and the price check preview (with its
@@ -491,6 +513,11 @@ The site (`/`, `/replay`) has a **Launch app** button. The app has a sidebar
   creations, the Ed25519 verify and `take` in one transaction. A refused price
   shows the guard report instead. The seller sees "Cancel" (works after expiry
   and while paused).
+- `/b/[bid]`: a buy request. A seller sets the least USDC they accept
+  (default 1% under today's payment) and presses "Sell into this request":
+  the app gets a signed price for the bid, checks it, and sends the Ed25519
+  verify and `fill_bid` in one transaction. The buyer sees "Cancel request
+  and return USDC".
 - The savings meter compares each side with an indicative Jupiter quote on
   mainnet; on devnet it says there is nothing to compare.
 
