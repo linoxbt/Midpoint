@@ -188,7 +188,7 @@ function importGraph(entry: string): { files: Set<string>; packages: Set<string>
 }
 
 describe("S13 replay path", () => {
-  it.each(["app/api/replay/route.ts", "app/replay/page.tsx"])(
+  it.each(["app/api/replay/route.ts", "app/(site)/replay/page.tsx"])(
     "never calls the signer: nothing that can sign is reachable from %s",
     (entry) => {
       const { files, packages } = importGraph(resolve(APP_SRC, entry));

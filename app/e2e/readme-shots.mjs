@@ -86,7 +86,7 @@ async function viewport(page, name, { fullPage = false } = {}) {
 
 // 1. Seller: the price-check preview (CoinGecko pools, the four guards).
 const sellerPage = await session(seller, sellerAddress);
-await sellerPage.goto(`${APP}/new`);
+await sellerPage.goto(`${APP}/app/sell`);
 await connectWallet(sellerPage, sellerAddress);
 await sellerPage.fill("#mint", MINT);
 await sellerPage.getByRole("button", { name: "Check token" }).click();

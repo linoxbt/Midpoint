@@ -267,3 +267,24 @@ describe("planTake", () => {
     expect(Array.from(fromBase64("AP8="))).toEqual([0, 255]);
   });
 });
+
+describe("dealAddressFrom", () => {
+  const DEAL = "va72KTN6W2FGgRnqWbCxJfNe2swo9uEdVm6MiK7YafK";
+  it("reads a bare address, a deal link, an Actions URL and a dial.to Blink", async () => {
+    const { dealAddressFrom } = await import("@/lib/deal-link");
+    expect(dealAddressFrom(` ${DEAL} `)).toBe(DEAL);
+    expect(dealAddressFrom(`https://midpoint.example/d/${DEAL}`)).toBe(DEAL);
+    expect(dealAddressFrom(`https://midpoint.example/d/${DEAL}?ref=x`)).toBe(DEAL);
+    expect(dealAddressFrom(`https://midpoint.example/api/actions/deal/${DEAL}`)).toBe(DEAL);
+    const dial = `https://dial.to/?${new URLSearchParams({ action: `solana-action:https://midpoint.example/api/actions/deal/${DEAL}`, cluster: "devnet" })}`;
+    expect(dealAddressFrom(dial)).toBe(DEAL);
+  });
+
+  it("returns null for text with no address, or more than one unmarked address", async () => {
+    const { dealAddressFrom } = await import("@/lib/deal-link");
+    expect(dealAddressFrom("")).toBeNull();
+    expect(dealAddressFrom("https://midpoint.example/app")).toBeNull();
+    expect(dealAddressFrom("not a deal")).toBeNull();
+    expect(dealAddressFrom(`${DEAL} 3GArTPr8jM7gkm3vhx6j4wrLG9PCQZGG7UDPsfN7QMEy`)).toBeNull();
+  });
+});

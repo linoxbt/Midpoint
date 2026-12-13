@@ -49,8 +49,8 @@ function NotFound({ text }: { text: string }) {
     <div className="max-w-xl space-y-3">
       <h1 className="text-2xl font-semibold tracking-tight">Deal not found</h1>
       <p className="text-slate">{text}</p>
-      <Link href="/new" className="text-sm underline underline-offset-4">
-        Create a deal
+      <Link href="/app/market" className="text-sm underline underline-offset-4">
+        Browse open deals
       </Link>
     </div>
   );

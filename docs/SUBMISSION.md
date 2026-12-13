@@ -31,7 +31,7 @@ for 20:00 UTC.
 
 ## Final checks before submitting
 
-- [ ] The live URL loads, and `/new` shows a live price check (no SIMULATED badge on mainnet).
+- [ ] The live URL loads, and `/app/price-check` shows a live price check (no SIMULATED badge on mainnet).
 - [ ] The README's Deployed addresses table has the mainnet program, config, app URL and the settlement transaction.
 - [ ] `pnpm secrets:scan` reports no leaks, and no `.env*` file other than `.env.example` is tracked.
 - [ ] The video is public or unlisted and plays without signing in.

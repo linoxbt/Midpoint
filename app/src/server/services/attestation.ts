@@ -42,7 +42,7 @@ function digestParam(raw: string): string {
   return digest;
 }
 
-async function limited(limiter: RateLimiter, key: string, perMinute: number): Promise<ServiceResult | null> {
+export async function limited(limiter: RateLimiter, key: string, perMinute: number): Promise<ServiceResult | null> {
   const limit = await limiter.limit(key);
   if (limit.ok) return null;
   return {

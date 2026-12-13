@@ -1,5 +1,5 @@
 /**
- * Browser end to end: a seller creates a deal on /new, a buyer takes it on
+ * Browser end to end: a seller creates a deal on /app/sell, a buyer takes it on
  * /d/[deal], and a second deal is cancelled by its seller. Every transaction
  * is signed by the Wallet Standard test wallet and sent by the app itself.
  * Afterwards the chain is checked directly, not through the app.
@@ -86,7 +86,7 @@ async function shot(page, name) {
 }
 
 async function createDeal(page, { allowBuyer }) {
-  await page.goto(`${APP}/new`);
+  await page.goto(`${APP}/app/sell`);
   await connectWallet(page, sellerAddress);
   await page.fill("#mint", MINT);
   await page.getByRole("button", { name: "Check token" }).click();

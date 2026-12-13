@@ -102,6 +102,26 @@ export class SolanaRpc {
     };
   }
 
+  /** Every account a program owns that matches the filters, decoded from base64. */
+  async getProgramAccounts(programId: string, filters: unknown[]): Promise<{ pubkey: string; account: AccountData }[]> {
+    const rows = await this.call<
+      { pubkey: string; account: { owner: string; lamports: number; executable: boolean; data: [string, string] } }[]
+    >("getProgramAccounts", [programId, { encoding: "base64", commitment: this.opts.commitment ?? "confirmed", filters }]);
+    if (!Array.isArray(rows)) throw new RpcError("getProgramAccounts", "expected an array");
+    return rows.map((r) => {
+      if (r.account.data[1] !== "base64") throw new RpcError("getProgramAccounts", "unexpected encoding");
+      return {
+        pubkey: r.pubkey,
+        account: {
+          owner: r.account.owner,
+          lamports: BigInt(r.account.lamports),
+          executable: r.account.executable,
+          data: base64ToBytes(r.account.data[0]),
+        },
+      };
+    });
+  }
+
   getGenesisHash(): Promise<string> {
     return this.call<string>("getGenesisHash");
   }
@@ -383,7 +403,7 @@ export function accountDiscriminator(name: string): Uint8Array {
   return sha256(utf8ToBytes(`account:${name}`)).subarray(0, 8);
 }
 
-const DEAL_DISCRIMINATOR = accountDiscriminator("Deal");
+export const DEAL_DISCRIMINATOR = accountDiscriminator("Deal");
 const CONFIG_DISCRIMINATOR = accountDiscriminator("Config");
 
 function checkDiscriminator(data: Uint8Array, expected: Uint8Array, name: string): void {

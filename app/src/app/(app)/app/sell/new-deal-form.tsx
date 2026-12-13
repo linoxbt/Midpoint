@@ -3,7 +3,7 @@
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import type { DeployCluster } from "@midpoint/core/clusters";
@@ -16,6 +16,7 @@ import { SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@midpoint/core/sola
 import { Address, CopyButton } from "@/components/address";
 import { provenanceOf } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
+import { TokenCheck } from "@/components/token-check";
 import { usePublicConfig } from "@/components/providers";
 import { SavingsMeter } from "@/components/savings-meter";
 import { SettlementSlip } from "@/components/settlement-slip";
@@ -75,7 +76,7 @@ interface Created {
   signature: string;
 }
 
-export function NewDealForm() {
+export function NewDealForm({ initialMint = "" }: { initialMint?: string }) {
   const cfg = usePublicConfig();
   if (!cfg) {
     return (
@@ -84,15 +85,26 @@ export function NewDealForm() {
       </p>
     );
   }
-  return <Form programId={cfg.programId} appUrl={cfg.appUrl} cluster={cfg.cluster} />;
+  return <Form programId={cfg.programId} appUrl={cfg.appUrl} cluster={cfg.cluster} initialMint={initialMint} />;
 }
 
-function Form({ programId, appUrl, cluster }: { programId: string; appUrl: string; cluster: DeployCluster }) {
+function Form({
+  programId,
+  appUrl,
+  cluster,
+  initialMint,
+}: {
+  programId: string;
+  appUrl: string;
+  cluster: DeployCluster;
+  initialMint: string;
+}) {
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
 
-  const [mintText, setMintText] = useState("");
-  const [checking, setChecking] = useState(false);
+  const [mintText, setMintText] = useState(initialMint);
+  // A mint passed in the link (from Price check) is checked straight away.
+  const [checking, setChecking] = useState(() => isBase58Pubkey(initialMint.trim()));
   const [preview, setPreview] = useState<ApiResult<PreviewBody> | null>(null);
 
   const [amountText, setAmountText] = useState("");
@@ -155,6 +167,20 @@ function Form({ programId, appUrl, cluster }: { programId: string; appUrl: strin
       live = false;
     };
   }, [connection, balanceKey, created]);
+
+  useEffect(() => {
+    const mint = initialMint.trim();
+    if (!isBase58Pubkey(mint)) return;
+    let live = true;
+    void fetchPreview(mint).then((r) => {
+      if (!live) return;
+      setPreview(r);
+      setChecking(false);
+    });
+    return () => {
+      live = false;
+    };
+  }, [initialMint]);
 
   async function check(e: FormEvent) {
     e.preventDefault();
@@ -247,9 +273,9 @@ function Form({ programId, appUrl, cluster }: { programId: string; appUrl: strin
             spellCheck={false}
             autoComplete="off"
             placeholder="e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
-            className="min-w-0 flex-1 rounded-md border border-rule bg-surface px-3 py-2 font-mono text-sm"
+            className="min-w-0 flex-1 rounded-full border border-rule bg-surface px-4 py-2.5 font-mono text-sm"
           />
-          <button type="submit" disabled={checking} className="btn-primary px-4 py-2 text-sm whitespace-nowrap">
+          <button type="submit" disabled={checking} className="btn-primary h-11 px-5 text-sm whitespace-nowrap">
             {checking ? "Checking…" : "Check token"}
           </button>
         </div>
@@ -384,43 +410,6 @@ function Form({ programId, appUrl, cluster }: { programId: string; appUrl: strin
         </>
       ) : null}
     </div>
-  );
-}
-
-function TokenCheck({ body }: { body: PreviewBody }) {
-  const t = body.token;
-  const rows: [string, ReactNode][] = [
-    ["Name", t.name ? `${t.name}${t.symbol ? ` (${t.symbol})` : ""}` : "Not shown on devnet"],
-    ["Program", t.program === "token-2022" ? "Token-2022" : t.program === "spl-token" ? "SPL Token" : "Unknown"],
-    ["Decimals", t.decimals ?? "—"],
-    ["Mint authority", t.mintAuthority ? <Address key="m" value={t.mintAuthority} /> : "None"],
-    ["Freeze authority", t.freezeAuthority ? <Address key="f" value={t.freezeAuthority} /> : "None"],
-    ["Extensions", t.extensions.length ? t.extensions.join(", ") : "None"],
-  ];
-  return (
-    <section aria-label="Token check" className="rounded-lg border border-rule bg-surface px-5 py-4">
-      <div className="flex flex-wrap items-baseline gap-x-3">
-        <h3 className="font-semibold">Token check</h3>
-        <span className={`text-sm font-medium ${t.rulesOk ? "text-pass" : "text-fail"}`}>{t.rulesOk ? "Accepted" : "Refused"}</span>
-        <span className="ml-auto text-xs text-slate">
-          <Address value={t.mint} />
-        </span>
-      </div>
-      {!t.rulesOk && t.rulesMessage ? (
-        <p className="mt-2 text-sm text-fail">
-          {t.rulesMessage}
-          {t.rulesCode ? ` (${t.rulesCode})` : ""}
-        </p>
-      ) : null}
-      <dl className="mt-3 grid gap-x-8 gap-y-1.5 text-sm sm:grid-cols-2">
-        {rows.map(([k, v]) => (
-          <div key={k} className="flex justify-between gap-4">
-            <dt className="text-slate">{k}</dt>
-            <dd className="text-right">{v}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
   );
 }
 

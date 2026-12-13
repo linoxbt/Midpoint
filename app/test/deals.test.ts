@@ -1,0 +1,126 @@
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { base58Encode } from "@midpoint/core/base58";
+import { type AccountData, DEAL_DISCRIMINATOR, type DealAccount } from "@midpoint/core/solana";
+
+import { memoryRateLimiter } from "@/server/limits";
+import { type DealSummary, listDeals, resetDealsCache } from "@/server/services/deals";
+
+import { encodeDeal, fixtureDeal, PROGRAM_ID } from "./support/chain";
+
+const NOW = 1_796_950_000; // between the fixtures' createdAt and expiresAt
+const SELLER = fixtureDeal("open-named-buyer").seller;
+const NAMED = fixtureDeal("open-named-buyer").allowedBuyer!;
+const BUYER = fixtureDeal("settled").buyer;
+const STRANGER = "So11111111111111111111111111111111111111112";
+
+function deal(over: Partial<DealAccount>): DealAccount {
+  return { ...fixtureDeal("open-named-buyer"), ...over };
+}
+
+const ROWS: { pubkey: string; deal: DealAccount }[] = [
+  { pubkey: "Dea11111111111111111111111111111111111111111", deal: deal({ allowedBuyer: null, createdAt: 10n }) },
+  { pubkey: "Dea12222222222222222222222222222222222222222", deal: deal({ createdAt: 20n }) },
+  { pubkey: "Dea13333333333333333333333333333333333333333", deal: { ...fixtureDeal("settled"), createdAt: 30n } },
+  {
+    pubkey: "Dea14444444444444444444444444444444444444444",
+    deal: deal({ allowedBuyer: null, expiresAt: BigInt(NOW - 1), createdAt: 40n }),
+  },
+  { pubkey: "Dea15555555555555555555555555555555555555555", deal: deal({ allowedBuyer: null, status: "Cancelled", createdAt: 50n }) },
+];
+
+function account(data: Uint8Array): AccountData {
+  return { owner: PROGRAM_ID, lamports: 1n, executable: false, data };
+}
+
+function makeDeps(limit = 100) {
+  const calls: unknown[][] = [];
+  const rpc = {
+    getProgramAccounts: async (programId: string, filters: unknown[]) => {
+      calls.push([programId, filters]);
+      return [
+        ...ROWS.map((r) => ({ pubkey: r.pubkey, account: account(encodeDeal(r.deal)) })),
+        // A malformed account is skipped, not fatal.
+        { pubkey: "Junk111111111111111111111111111111111111111", account: account(new Uint8Array([1, 2, 3])) },
+      ];
+    },
+  };
+  return { deps: { programId: PROGRAM_ID, rpc, limiter: memoryRateLimiter(limit, 60_000), nowSecs: () => NOW, logError: () => {} }, calls };
+}
+
+const deals = (r: { body: unknown }) => (r.body as { deals: DealSummary[] }).deals;
+
+beforeEach(() => resetDealsCache());
+
+describe("GET /api/deals", () => {
+  it("asks the chain only for Deal accounts of this program", async () => {
+    const { deps, calls } = makeDeps();
+    await listDeals(deps, { scope: "open", wallet: null, ip: "1" });
+    expect(calls).toEqual([[PROGRAM_ID, [{ memcmp: { offset: 0, bytes: base58Encode(DEAL_DISCRIMINATOR) } }]]]);
+  });
+
+  it("open: lists only open, unexpired deals without a named buyer", async () => {
+    const { deps } = makeDeps();
+    const r = await listDeals(deps, { scope: "open", wallet: null, ip: "1" });
+    expect(r.status).toBe(200);
+    expect(deals(r).map((d) => d.address)).toEqual([ROWS[0]!.pubkey]);
+    expect(deals(r)[0]).toMatchObject({ status: "Open", seller: SELLER, paymentUsdc: null, buyer: null });
+  });
+
+  it("mine: seller sees every deal they made, newest first, expired marked", async () => {
+    const { deps } = makeDeps();
+    const r = await listDeals(deps, { scope: "mine", wallet: SELLER, ip: "1" });
+    const rows = deals(r).filter((d) => d.role === "seller");
+    expect(rows.map((d) => d.address)).toEqual(
+      ROWS.filter((x) => x.deal.seller === SELLER)
+        .sort((a, b) => Number(b.deal.createdAt - a.deal.createdAt))
+        .map((x) => x.pubkey),
+    );
+    expect(rows.find((d) => d.address === ROWS[3]!.pubkey)?.status).toBe("Expired");
+  });
+
+  it("mine: a named buyer and a settled buyer see their deals as buyer", async () => {
+    const { deps } = makeDeps();
+    const named = deals(await listDeals(deps, { scope: "mine", wallet: NAMED, ip: "1" }));
+    expect(named.map((d) => [d.address, d.role])).toContainEqual([ROWS[1]!.pubkey, "buyer"]);
+    const bought = deals(await listDeals(deps, { scope: "mine", wallet: BUYER, ip: "1" }));
+    const settled = bought.find((d) => d.address === ROWS[2]!.pubkey);
+    expect(settled).toMatchObject({ role: "buyer", status: "Settled", buyer: BUYER });
+    expect(settled?.paymentUsdc).toBe(fixtureDeal("settled").paymentUsdc);
+  });
+
+  it("mine: a stranger sees nothing", async () => {
+    const { deps } = makeDeps();
+    expect(deals(await listDeals(deps, { scope: "mine", wallet: STRANGER, ip: "1" }))).toEqual([]);
+  });
+
+  it("rejects a bad scope or wallet", async () => {
+    const { deps } = makeDeps();
+    expect((await listDeals(deps, { scope: "all", wallet: null, ip: "1" })).status).toBe(400);
+    expect((await listDeals(deps, { scope: "mine", wallet: "nope", ip: "1" })).status).toBe(400);
+    expect((await listDeals(deps, { scope: "mine", wallet: null, ip: "1" })).status).toBe(400);
+  });
+
+  it("reuses one chain read for a short while", async () => {
+    const { deps, calls } = makeDeps();
+    await listDeals(deps, { scope: "open", wallet: null, ip: "1" });
+    await listDeals(deps, { scope: "mine", wallet: SELLER, ip: "1" });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("rate limits per IP", async () => {
+    const { deps } = makeDeps(1);
+    expect((await listDeals(deps, { scope: "open", wallet: null, ip: "1" })).status).toBe(200);
+    expect((await listDeals(deps, { scope: "open", wallet: null, ip: "1" })).status).toBe(429);
+    expect((await listDeals(deps, { scope: "open", wallet: null, ip: "2" })).status).toBe(200);
+  });
+
+  it("reports an RPC failure as an error, not a crash", async () => {
+    const { deps } = makeDeps();
+    const r = await listDeals(
+      { ...deps, rpc: { getProgramAccounts: async () => Promise.reject(new Error("down")) } },
+      { scope: "open", wallet: null, ip: "1" },
+    );
+    expect(r.status).toBeGreaterThanOrEqual(500);
+  });
+});

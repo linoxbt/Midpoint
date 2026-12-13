@@ -1,0 +1,150 @@
+"use client";
+
+import Link from "next/link";
+import type { ReactNode } from "react";
+
+import { formatBps, formatUnits, formatUsdc } from "@/lib/amounts";
+import type { DealRow, DealsState } from "@/lib/deals";
+import { useNow } from "@/lib/use-now";
+
+import { shorten } from "./address";
+
+const STATUS_STYLE: Record<DealRow["status"], string> = {
+  Open: "border-ink/15 bg-ink/[0.04] text-ink",
+  Settled: "border-pass/25 bg-pass/10 text-pass",
+  Cancelled: "border-rule-strong bg-raised text-slate",
+  Expired: "border-warn/25 bg-warn/10 text-warn",
+};
+
+export function StatusPill({ status }: { status: DealRow["status"] }) {
+  return (
+    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${STATUS_STYLE[status]}`}>
+      <span aria-hidden className="size-1.5 rounded-full bg-current" />
+      {status}
+    </span>
+  );
+}
+
+/** "in 5 h", "3 min ago": coarse on purpose; the deal page has the exact time. */
+export function relative(target: number, now: number): string {
+  const d = target - now;
+  const a = Math.abs(d);
+  const unit =
+    a < 3600 ? `${Math.max(1, Math.round(a / 60))} min` : a < 86_400 ? `${Math.round(a / 3600)} h` : `${Math.round(a / 86_400)} d`;
+  return d >= 0 ? `in ${unit}` : `${unit} ago`;
+}
+
+function whenText(d: DealRow, now: number): string {
+  if (!now) return "";
+  if (d.status === "Open") return `Closes ${relative(Number(d.expiresAt), now)}`;
+  if (d.status === "Settled" && d.settledAt) return `Settled ${relative(Number(d.settledAt), now)}`;
+  if (d.status === "Expired") return `Expired ${relative(Number(d.expiresAt), now)}`;
+  return `Created ${relative(Number(d.createdAt), now)}`;
+}
+
+/** A list of deals; each row opens the deal page. */
+export function DealList({ deals, showRole = false, empty }: { deals: DealRow[]; showRole?: boolean; empty: ReactNode }) {
+  const now = useNow();
+  if (deals.length === 0) return <div className="card px-6 py-12 text-center">{empty}</div>;
+  return (
+    <ul className="card divide-y divide-rule overflow-hidden">
+      {deals.map((d) => {
+        const usdc = d.paymentUsdc ?? d.minProceedsUsdc;
+        return (
+          <li key={d.address}>
+            <Link
+              href={`/d/${d.address}`}
+              className="group grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 px-5 py-4 transition-colors duration-200 hover:bg-paper sm:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,0.8fr)_9.5rem_1rem] sm:px-6"
+            >
+              <div className="min-w-0">
+                <p className="truncate font-mono text-[15px] font-medium tabular-nums">
+                  {formatUnits(BigInt(d.tokenAmount), d.tokenDecimals, 2)}{" "}
+                  <span className="font-sans text-sm font-normal text-slate">of {shorten(d.tokenMint)}</span>
+                </p>
+                <p className="mt-0.5 text-xs text-dim">
+                  {showRole && d.role ? (d.role === "seller" ? "You sell" : "You buy") : `Seller ${shorten(d.seller)}`}
+                  {d.allowedBuyer && !showRole ? " · named buyer" : ""}
+                </p>
+                <p className="mt-1 font-mono text-xs text-slate tabular-nums sm:hidden">
+                  {d.paymentUsdc ? "Paid" : "Min"} {formatUsdc(BigInt(usdc))} · {formatBps(d.discountBps)} off
+                </p>
+              </div>
+              <div className="hidden min-w-0 sm:block">
+                <p className="font-mono text-sm tabular-nums">{formatUsdc(BigInt(usdc))}</p>
+                <p className="mt-0.5 text-xs text-dim">{d.paymentUsdc ? "Paid" : "Minimum"}</p>
+              </div>
+              <div className="hidden min-w-0 sm:block">
+                <p className="font-mono text-sm tabular-nums">{formatBps(d.discountBps)}</p>
+                <p className="mt-0.5 text-xs text-dim">Discount</p>
+              </div>
+              <div className="col-start-2 row-span-2 row-start-1 flex flex-col items-end gap-1 sm:col-start-auto sm:row-span-1 sm:row-start-auto">
+                <StatusPill status={d.status} />
+                <span className="text-xs whitespace-nowrap text-dim" suppressHydrationWarning>
+                  {whenText(d, now)}
+                </span>
+              </div>
+              <svg
+                aria-hidden
+                viewBox="0 0 16 16"
+                className="hidden size-4 text-dim transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-ink sm:block"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M6 3.5L10.5 8 6 12.5" />
+              </svg>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The loading and error states every deal list shares, then the list itself. */
+export function DealListState({ state, render }: { state: DealsState; render: (deals: DealRow[]) => ReactNode }) {
+  if (!state.result) {
+    return (
+      <div className="card divide-y divide-rule overflow-hidden" aria-busy="true" aria-label="Loading deals">
+        {[0, 1, 2].map((i) => (
+          <div key={i} className="flex items-center gap-4 px-6 py-5">
+            <div className="h-4 w-40 animate-pulse rounded-full bg-raised" />
+            <div className="ml-auto h-4 w-16 animate-pulse rounded-full bg-raised" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+  if (!state.result.ok) {
+    return (
+      <div className="card flex flex-wrap items-center justify-between gap-3 px-6 py-5 text-sm">
+        <p className="text-fail">Could not load deals: {state.result.error.message}</p>
+        <button type="button" onClick={state.refresh} className="btn-ghost h-9 px-4 text-sm">
+          Try again
+        </button>
+      </div>
+    );
+  }
+  return <>{render(state.result.body.deals)}</>;
+}
+
+export function RefreshButton({ state }: { state: DealsState }) {
+  return (
+    <button type="button" onClick={state.refresh} disabled={state.refreshing} className="btn-ghost h-9 gap-2 px-4 text-sm">
+      <svg
+        aria-hidden
+        viewBox="0 0 16 16"
+        className={`size-3.5 ${state.refreshing ? "animate-spin" : ""}`}
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      >
+        <path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v2.75h-2.75" />
+      </svg>
+      {state.refreshing ? "Refreshing" : "Refresh"}
+    </button>
+  );
+}

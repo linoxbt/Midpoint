@@ -43,8 +43,8 @@ export default async function Home() {
             Solana transaction, at a reference price that is signed only after it passes four manipulation checks.
           </p>
           <div className="rise mt-10 flex flex-wrap items-center gap-3" style={delay(220)}>
-            <Link href="/new" className="btn-primary h-12 px-6 text-[15px]">
-              Create a deal
+            <Link href="/app" className="btn-primary h-12 px-6 text-[15px]">
+              Launch app
             </Link>
             <Link href="/replay" className="btn-ghost h-12 px-6 text-[15px]">
               See a spike get refused
@@ -129,7 +129,7 @@ export default async function Home() {
             you cancel.
           </p>
         </div>
-        <Link href="/new" className="btn-primary h-12 shrink-0 px-6 text-[15px]">
+        <Link href="/app/sell" className="btn-primary h-12 shrink-0 px-6 text-[15px]">
           Create a deal
         </Link>
       </section>
