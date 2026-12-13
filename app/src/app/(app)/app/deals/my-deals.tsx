@@ -23,10 +23,10 @@ export function MyDeals() {
   return (
     <>
       <PageHeader title="My deals" actions={wallet ? <RefreshButton state={state} /> : null}>
-        Deals you are selling, and deals where you are the buyer. Open one to settle it, cancel it, or check how it was priced.
+        Deals you sell or buy.
       </PageHeader>
       {!wallet ? (
-        <ConnectPrompt title="Connect a wallet to see your deals">Your deals are read from the chain by wallet address.</ConnectPrompt>
+        <ConnectPrompt title="Connect a wallet to see your deals" />
       ) : (
         <>
           <div role="tablist" aria-label="Deal side" className="mb-5 inline-flex rounded-full border border-rule bg-surface p-1">
@@ -61,16 +61,16 @@ export function MyDeals() {
                 empty={
                   tab === "seller" ? (
                     <>
-                      <p className="font-medium">You have not sold anything yet</p>
-                      <p className="mt-1 text-sm text-slate">Escrow tokens at a discount to a checked price, and share the link.</p>
+                      <p className="font-medium">No sales yet</p>
+
                       <Link href="/app/sell" className="btn-primary mt-5 h-10 px-5 text-sm">
                         Sell tokens
                       </Link>
                     </>
                   ) : (
                     <>
-                      <p className="font-medium">No deals for this wallet to buy</p>
-                      <p className="mt-1 text-sm text-slate">Deals where a seller named you, and deals you settled, show here.</p>
+                      <p className="font-medium">Nothing to buy yet</p>
+
                       <Link href="/app/market" className="btn-ghost mt-5 h-10 px-5 text-sm">
                         Browse open deals
                       </Link>

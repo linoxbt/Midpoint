@@ -35,10 +35,7 @@ export function PriceCheck() {
 
   return (
     <>
-      <PageHeader title="Price check">
-        See whether Midpoint would sign a price for a token right now: the token&apos;s rules, its pools, and the four checks against
-        manipulation. Nothing is created or signed.
-      </PageHeader>
+      <PageHeader title="Price check">Would Midpoint sign a price for this token?</PageHeader>
 
       <form onSubmit={check} className="card p-6">
         <label htmlFor="mint" className="font-semibold tracking-tight">
@@ -54,7 +51,7 @@ export function PriceCheck() {
             placeholder="e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
             className="min-w-0 flex-1 rounded-full border border-rule bg-paper px-4 py-2.5 font-mono text-sm"
           />
-          <button type="submit" disabled={checking} className="btn-primary h-11 px-5 text-sm whitespace-nowrap">
+          <button type="submit" disabled={checking || !mintText.trim()} className="btn-primary h-11 px-5 text-sm whitespace-nowrap">
             {checking ? "Checking…" : "Run checks"}
           </button>
         </div>

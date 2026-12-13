@@ -19,17 +19,14 @@ export function Overview() {
 
   return (
     <>
-      <PageHeader title="Overview">Sell a position at a checked price, or settle a deal someone shared with you.</PageHeader>
+      <PageHeader title="Overview">Sell tokens or settle a deal.</PageHeader>
 
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         <OpenDealBox />
         <div className="card flex flex-col justify-between gap-5 p-6">
           <div>
-            <h2 className="font-semibold tracking-tight">Selling a large position?</h2>
-            <p className="mt-1 text-sm text-slate">
-              Escrow the tokens, set your discount and the least USDC you will take. A buyer settles at the checked price in one
-              transaction.
-            </p>
+            <h2 className="font-semibold tracking-tight">Sell a large position</h2>
+            <p className="mt-1 text-sm text-slate">One buyer, one transaction, at a checked price.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link href="/app/sell" className="btn-primary h-10 px-5 text-sm">
@@ -54,9 +51,7 @@ export function Overview() {
           ) : null}
         </div>
         {!wallet ? (
-          <ConnectPrompt title="Connect a wallet to see your deals">
-            Deals you are selling and deals where you are the buyer appear here.
-          </ConnectPrompt>
+          <ConnectPrompt title="Connect a wallet to see your deals" />
         ) : (
           <DealListState
             state={state}
@@ -69,7 +64,6 @@ export function Overview() {
                   empty={
                     <>
                       <p className="font-medium">Nothing here yet</p>
-                      <p className="mt-1 text-sm text-slate">Deals you create, and deals made for this wallet, will show here.</p>
                     </>
                   }
                 />
@@ -102,7 +96,7 @@ function OpenDealBox() {
       <label htmlFor="deal-link" className="font-semibold tracking-tight">
         Open a deal
       </label>
-      <p className="mt-1 text-sm text-slate">Got a link from a seller? Paste it to see the terms and settle.</p>
+      <p className="mt-1 text-sm text-slate">Paste a link from a seller.</p>
       <div className="mt-4 flex gap-2">
         <input
           id="deal-link"
@@ -118,7 +112,7 @@ function OpenDealBox() {
           aria-describedby={error ? "deal-link-error" : undefined}
           className="min-w-0 flex-1 rounded-full border border-rule bg-paper px-4 py-2.5 font-mono text-sm"
         />
-        <button type="submit" className="btn-primary h-11 px-5 text-sm">
+        <button type="submit" disabled={!text.trim()} className="btn-primary h-11 px-5 text-sm">
           Open
         </button>
       </div>

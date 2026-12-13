@@ -10,10 +10,7 @@ export const metadata: Metadata = { title: "Sell tokens" };
 export default function SellPage({ searchParams }: PageProps<"/app/sell">) {
   return (
     <>
-      <PageHeader title="Sell tokens">
-        Paste the token you want to sell. Midpoint checks the token and its market, then you set the discount and the least USDC you will
-        accept. Your tokens stay in escrow until a buyer settles or you cancel.
-      </PageHeader>
+      <PageHeader title="Sell tokens">Escrow tokens at a discount to a checked price.</PageHeader>
       <Suspense fallback={<NewDealForm initialMint="" />}>
         <FormFromParams searchParams={searchParams} />
       </Suspense>

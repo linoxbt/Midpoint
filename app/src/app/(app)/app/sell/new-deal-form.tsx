@@ -275,7 +275,7 @@ function Form({
             placeholder="e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
             className="min-w-0 flex-1 rounded-full border border-rule bg-surface px-4 py-2.5 font-mono text-sm"
           />
-          <button type="submit" disabled={checking} className="btn-primary h-11 px-5 text-sm whitespace-nowrap">
+          <button type="submit" disabled={checking || !mintText.trim()} className="btn-primary h-11 px-5 text-sm whitespace-nowrap">
             {checking ? "Checking…" : "Check token"}
           </button>
         </div>
