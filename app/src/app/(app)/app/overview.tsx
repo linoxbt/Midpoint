@@ -10,30 +10,30 @@ import { DealList, DealListState } from "@/components/deal-list";
 import { PageHeader } from "@/components/page-header";
 import { formatUsdc } from "@/lib/amounts";
 import { dealAddressFrom } from "@/lib/deal-link";
-import { type DealRow, useDeals } from "@/lib/deals";
+import { BOTH_KINDS, type OrderRow, useOrders } from "@/lib/deals";
 
 export function Overview() {
   const { publicKey } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
-  const state = useDeals(wallet ? { scope: "mine", wallet } : null);
+  const state = useOrders(wallet ? { scope: "mine", wallet } : null, BOTH_KINDS);
 
   return (
     <>
-      <PageHeader title="Overview">Sell tokens or settle a deal.</PageHeader>
+      <PageHeader title="Overview">Sell, buy, or settle a deal.</PageHeader>
 
       <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
         <OpenDealBox />
         <div className="card flex flex-col justify-between gap-5 p-6">
           <div>
-            <h2 className="font-semibold tracking-tight">Sell a large position</h2>
-            <p className="mt-1 text-sm text-slate">One buyer, one transaction, at a checked price.</p>
+            <h2 className="font-semibold tracking-tight">Trade a large block</h2>
+            <p className="mt-1 text-sm text-slate">Sell into a buyer, or post USDC for sellers to fill.</p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link href="/app/sell" className="btn-primary h-10 px-5 text-sm">
               Sell tokens
             </Link>
-            <Link href="/app/market" className="btn-ghost h-10 px-5 text-sm">
-              Browse open deals
+            <Link href="/app/buy" className="btn-ghost h-10 px-5 text-sm">
+              Buy tokens
             </Link>
           </div>
         </div>
@@ -85,7 +85,7 @@ function OpenDealBox() {
     e.preventDefault();
     const deal = dealAddressFrom(text);
     if (!deal) {
-      setError("Paste the deal link or deal address the seller sent you.");
+      setError("Paste a deal or buy request link, or its address.");
       return;
     }
     router.push(`/d/${deal}`);
@@ -96,7 +96,7 @@ function OpenDealBox() {
       <label htmlFor="deal-link" className="font-semibold tracking-tight">
         Open a deal
       </label>
-      <p className="mt-1 text-sm text-slate">Paste a link from a seller.</p>
+      <p className="mt-1 text-sm text-slate">Paste a deal or buy request link.</p>
       <div className="mt-4 flex gap-2">
         <input
           id="deal-link"
@@ -107,7 +107,7 @@ function OpenDealBox() {
           }}
           spellCheck={false}
           autoComplete="off"
-          placeholder="Deal link or address"
+          placeholder="Link or address"
           aria-invalid={error ? true : undefined}
           aria-describedby={error ? "deal-link-error" : undefined}
           className="min-w-0 flex-1 rounded-full border border-rule bg-paper px-4 py-2.5 font-mono text-sm"
@@ -125,16 +125,18 @@ function OpenDealBox() {
   );
 }
 
-/** Three plain counts above the list: what is live, what waits on this wallet, what was received. */
-function Totals({ deals }: { deals: DealRow[] }) {
-  const selling = deals.filter((d) => d.role === "seller" && d.status === "Open").length;
-  const waiting = deals.filter((d) => d.role === "buyer" && d.status === "Open").length;
+/** Three plain counts above the list: what this wallet has open, what waits on it, what it received. */
+function Totals({ deals }: { deals: OrderRow[] }) {
+  const made = (d: OrderRow) => (d.kind === "deal" ? d.role === "seller" : d.role === "buyer");
+  const open = deals.filter((d) => d.status === "Open");
+  const yours = open.filter(made).length;
+  const waiting = open.filter((d) => !made(d)).length;
   const received = deals
-    .filter((d) => d.role === "seller" && d.status === "Settled" && d.paymentUsdc)
-    .reduce((sum, d) => sum + BigInt(d.paymentUsdc!), 0n);
+    .filter((d) => d.role === "seller" && d.status === "Settled" && d.usdcLabel === "Paid")
+    .reduce((sum, d) => sum + d.usdc, 0n);
   const items: [string, string][] = [
-    ["Selling now", String(selling)],
-    ["Waiting for you to buy", String(waiting)],
+    ["Your open orders", String(yours)],
+    ["Waiting on you", String(waiting)],
     ["Received from sales", formatUsdc(received)],
   ];
   return (

@@ -1,10 +1,10 @@
 /**
  * A fake chain for service tests: accounts in a map, plus encoders for the
- * program's Config and Deal accounts. The encoders are checked byte for byte
+ * program's Config, Deal and Bid accounts. The encoders are checked byte for byte
  * against accounts the real program wrote (packages/core/test/fixtures).
  */
 import { base58Decode } from "@midpoint/core/base58";
-import { accountDiscriminator, type AccountData, type DealAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
+import { accountDiscriminator, type AccountData, type BidAccount, type DealAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
 import accounts from "../../../packages/core/test/fixtures/accounts.json" with { type: "json" };
 
@@ -100,6 +100,57 @@ export function fixtureDeal(name: string): DealAccount {
     expiresAt: BigInt(e.expiresAt),
     status: e.status as DealAccount["status"],
     buyer: e.buyer,
+    paymentUsdc: BigInt(e.paymentUsdc),
+    priceUsdE18: BigInt(e.priceUsdE18),
+    attestationDigest: Uint8Array.from(Buffer.from(e.attestationDigestHex, "hex")),
+    settledAt: BigInt(e.settledAt),
+    bump: e.bump,
+    vaultBump: e.vaultBump,
+  };
+}
+
+export function encodeBid(b: BidAccount): Uint8Array {
+  const w = new Writer().bytes(accountDiscriminator("Bid")).u8(b.version).key(b.buyer).u64(b.bidId);
+  if (b.allowedSeller === null) w.u8(0);
+  else w.u8(1).key(b.allowedSeller);
+  return w
+    .key(b.tokenMint)
+    .key(b.tokenProgram)
+    .u8(b.tokenDecimals)
+    .u64(b.tokenAmount)
+    .u64(b.maxPaymentUsdc)
+    .u16(b.discountBps)
+    .i64(b.createdAt)
+    .i64(b.expiresAt)
+    .u8(STATUS[b.status])
+    .key(b.seller)
+    .u64(b.paymentUsdc)
+    .u128(b.priceUsdE18)
+    .bytes(b.attestationDigest)
+    .i64(b.settledAt)
+    .u8(b.bump)
+    .u8(b.vaultBump)
+    .done(DEAL_LEN);
+}
+
+/** The fixture bid's decoded fields, as a BidAccount. */
+export function fixtureBid(name: string): BidAccount {
+  const e = accounts.bids.find((d) => d.name === name)!.expected;
+  return {
+    version: e.version,
+    buyer: e.buyer,
+    bidId: BigInt(e.bidId),
+    allowedSeller: e.allowedSeller,
+    tokenMint: e.tokenMint,
+    tokenProgram: e.tokenProgram,
+    tokenDecimals: e.tokenDecimals,
+    tokenAmount: BigInt(e.tokenAmount),
+    maxPaymentUsdc: BigInt(e.maxPaymentUsdc),
+    discountBps: e.discountBps,
+    createdAt: BigInt(e.createdAt),
+    expiresAt: BigInt(e.expiresAt),
+    status: e.status as BidAccount["status"],
+    seller: e.seller,
     paymentUsdc: BigInt(e.paymentUsdc),
     priceUsdE18: BigInt(e.priceUsdE18),
     attestationDigest: Uint8Array.from(Buffer.from(e.attestationDigestHex, "hex")),

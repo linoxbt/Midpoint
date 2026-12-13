@@ -5,15 +5,25 @@ import { CLUSTER_INFO } from "@midpoint/core/clusters";
 import { ED25519_PROGRAM_ID } from "@midpoint/core/instructions";
 import { paymentUsdc } from "@midpoint/core/math";
 import { encodeMessage, type AttestationMessage } from "@midpoint/core/message";
-import { dealPda } from "@midpoint/core/pda";
-import { type DealAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
+import { bidPda, dealPda } from "@midpoint/core/pda";
+import { type BidAccount, type DealAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
 import { AmountError, formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
-import { defaultMaxPayment, expectedPayment, randomDealId, suggestedMinProceeds } from "@/lib/deal-math";
+import {
+  defaultFillMinimum,
+  defaultMaxPayment,
+  expectedPayment,
+  randomDealId,
+  suggestedBidMaximum,
+  suggestedMinProceeds,
+} from "@/lib/deal-math";
+import { type BidRow, bidToOrder, type DealRow, dealToOrder, sortOrders } from "@/lib/deals";
+import { planFill } from "@/lib/fill";
 import { describeFailure, findProgramError } from "@/lib/program-errors";
 import { ConfigError, explorerUrl, parsePublicConfig } from "@/lib/public-config";
 import { savingsFromQuote } from "@/lib/savings";
 import { fromBase64, planTake, TakeCheckError } from "@/lib/take";
+import { expiryFromNow, field, parseDiscount, parseHours, parseWallet } from "@/lib/terms";
 
 describe("amounts", () => {
   it("parses typed amounts exactly", () => {
@@ -268,6 +278,115 @@ describe("planTake", () => {
   });
 });
 
+describe("planFill", () => {
+  const programId = "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC";
+  const buyer = "GPCFfBVrVFYruboQaRJb59DbVZZUNikddr5xAgkXLQPr";
+  const seller = "BuVx1NcZQpMZs6yWYJY99d7wF3eZGZZC1WN8vwqmTvwj";
+  const bonk = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
+  const [bidAddress] = bidPda(programId, buyer, 4n);
+  const cluster = CLUSTER_INFO.devnet;
+  const price = 1_897_047_900_778n;
+  const tokenAmount = 1_000_000_000n * 10n ** 5n;
+  const payment = paymentUsdc({ tokenAmount, tokenDecimals: 5, priceUsdE18: price, discountBps: 300 });
+  const bid: BidAccount = {
+    version: 1,
+    buyer,
+    bidId: 4n,
+    allowedSeller: null,
+    tokenMint: bonk,
+    tokenProgram: SPL_TOKEN_PROGRAM_ID,
+    tokenDecimals: 5,
+    tokenAmount,
+    maxPaymentUsdc: payment + 50_000n,
+    discountBps: 300,
+    createdAt: 1_797_000_000n,
+    expiresAt: 1_797_086_400n,
+    status: "Open",
+    seller: "11111111111111111111111111111111",
+    paymentUsdc: 0n,
+    priceUsdE18: 0n,
+    attestationDigest: new Uint8Array(32),
+    settledAt: 0n,
+    bump: 255,
+    vaultBump: 254,
+  };
+  const message: AttestationMessage = {
+    genesisHash: cluster.genesisHash,
+    programId,
+    deal: bidAddress,
+    tokenMint: bonk,
+    createdAt: bid.createdAt,
+    priceUsdE18: price,
+    liquidityUsdCents: 24_027_809n,
+    poolCount: 2,
+    poolsHash: new Uint8Array(32).fill(7),
+    method: 1,
+    flags: 0,
+    windowSecs: 1800,
+    issuedAt: 1_797_000_100n,
+    expiresAt: 1_797_000_280n,
+  };
+  const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
+  const attestation = (m: AttestationMessage = message) => ({
+    messageB64: b64(encodeMessage(m)),
+    signatureB64: b64(new Uint8Array(64).fill(9)),
+    attesterPubkey: base58Encode(new Uint8Array(32).fill(3)),
+  });
+  const plan = (over: Partial<Parameters<typeof planFill>[0]> = {}) =>
+    planFill({
+      attestation: attestation(),
+      bid,
+      bidAddress,
+      seller,
+      programId,
+      cluster,
+      minProceedsUsdc: payment,
+      nowSecs: 1_797_000_200,
+      ...over,
+    });
+  const code = (f: () => unknown) => {
+    try {
+      f();
+    } catch (e) {
+      return e instanceof TakeCheckError ? e.code : String(e);
+    }
+    return "no error";
+  };
+
+  it("builds the fill transaction and reports the buyer's refund", () => {
+    const p = plan();
+    expect(p.payment).toBe(payment);
+    expect(p.refund).toBe(50_000n);
+    expect(p.instructions).toHaveLength(5);
+    expect(p.instructions[3]!.programId).toBe(ED25519_PROGRAM_ID);
+    expect(Buffer.from(p.instructions[3]!.data).includes(Buffer.from(encodeMessage(message)))).toBe(true);
+    const fill = p.instructions[4]!;
+    expect(fill.programId).toBe(programId);
+    expect(fill.keys[0]).toEqual({ pubkey: seller, isSigner: true, isWritable: true });
+    expect(fill.keys[3]!.pubkey).toBe(buyer);
+  });
+
+  it("refuses a signature for anything but this request", () => {
+    expect(code(() => plan({ attestation: attestation({ ...message, deal: dealPda(programId, buyer, 4n)[0] }) }))).toBe("WrongDeal");
+    expect(code(() => plan({ attestation: attestation({ ...message, tokenMint: seller }) }))).toBe("WrongToken");
+    expect(code(() => plan({ attestation: attestation({ ...message, createdAt: 1n }) }))).toBe("WrongCreatedAt");
+    expect(code(() => plan({ attestation: attestation({ ...message, programId: bonk }) }))).toBe("WrongProgram");
+  });
+
+  it("checks expiry, the escrowed maximum and the seller's minimum", () => {
+    expect(code(() => plan({ nowSecs: Number(message.expiresAt) }))).toBe("AttestationExpired");
+    expect(code(() => plan({ bid: { ...bid, maxPaymentUsdc: payment - 1n } }))).toBe("MaxPaymentExceeded");
+    expect(code(() => plan({ minProceedsUsdc: payment + 1n }))).toBe("MinProceedsNotMet");
+  });
+
+  it("suggests an escrow 5% over today and a fill minimum 1% under, both on the safe side", () => {
+    expect(suggestedBidMaximum(100_000_000n)).toBe(105_000_000n);
+    expect(suggestedBidMaximum(1n)).toBe(2n);
+    expect(defaultFillMinimum(100_000_000n)).toBe(99_000_000n);
+    expect(defaultFillMinimum(1n)).toBe(0n);
+  });
+});
+
 describe("dealAddressFrom", () => {
   const DEAL = "va72KTN6W2FGgRnqWbCxJfNe2swo9uEdVm6MiK7YafK";
   it("reads a bare address, a deal link, an Actions URL and a dial.to Blink", async () => {
@@ -275,6 +394,7 @@ describe("dealAddressFrom", () => {
     expect(dealAddressFrom(` ${DEAL} `)).toBe(DEAL);
     expect(dealAddressFrom(`https://midpoint.example/d/${DEAL}`)).toBe(DEAL);
     expect(dealAddressFrom(`https://midpoint.example/d/${DEAL}?ref=x`)).toBe(DEAL);
+    expect(dealAddressFrom(`https://midpoint.example/b/${DEAL}`)).toBe(DEAL);
     expect(dealAddressFrom(`https://midpoint.example/api/actions/deal/${DEAL}`)).toBe(DEAL);
     const dial = `https://dial.to/?${new URLSearchParams({ action: `solana-action:https://midpoint.example/api/actions/deal/${DEAL}`, cluster: "devnet" })}`;
     expect(dealAddressFrom(dial)).toBe(DEAL);
@@ -286,5 +406,93 @@ describe("dealAddressFrom", () => {
     expect(dealAddressFrom("https://midpoint.example/app")).toBeNull();
     expect(dealAddressFrom("not a deal")).toBeNull();
     expect(dealAddressFrom(`${DEAL} 3GArTPr8jM7gkm3vhx6j4wrLG9PCQZGG7UDPsfN7QMEy`)).toBeNull();
+  });
+});
+
+describe("order rows", () => {
+  const deal: DealRow = {
+    address: "D1",
+    status: "Settled",
+    seller: "S",
+    allowedBuyer: "B",
+    buyer: "B",
+    tokenMint: "M",
+    tokenDecimals: 6,
+    tokenAmount: "1000000",
+    minProceedsUsdc: "900000",
+    discountBps: 300,
+    createdAt: "100",
+    expiresAt: "200",
+    paymentUsdc: "950000",
+    settledAt: "150",
+    role: "seller",
+  };
+  const bid: BidRow = {
+    address: "B1",
+    status: "Open",
+    buyer: "B",
+    allowedSeller: null,
+    seller: null,
+    tokenMint: "M",
+    tokenDecimals: 9,
+    tokenAmount: "5",
+    maxPaymentUsdc: "2000000",
+    discountBps: 100,
+    createdAt: "50",
+    expiresAt: "500",
+    paymentUsdc: null,
+    settledAt: null,
+    role: "buyer",
+  };
+
+  it("shows a settled deal's payment and an open bid's escrowed maximum", () => {
+    const d = dealToOrder(deal);
+    expect(d).toMatchObject({ kind: "deal", href: "/d/D1", maker: "S", named: "B", usdc: 950_000n, usdcLabel: "Paid", settledAt: 150 });
+    const b = bidToOrder(bid);
+    expect(b).toMatchObject({ kind: "bid", href: "/b/B1", maker: "B", named: null, usdc: 2_000_000n, usdcLabel: "Up to", settledAt: null });
+    expect(dealToOrder({ ...deal, paymentUsdc: null, status: "Open" })).toMatchObject({ usdc: 900_000n, usdcLabel: "Minimum" });
+  });
+
+  it("lists open orders first, newest first within each group", () => {
+    const rows = sortOrders([
+      dealToOrder(deal),
+      bidToOrder(bid),
+      bidToOrder({ ...bid, address: "B2", createdAt: "60" }),
+      dealToOrder({ ...deal, address: "D2", createdAt: "300" }),
+    ]);
+    expect(rows.map((r) => r.address)).toEqual(["B2", "B1", "D2", "D1"]);
+  });
+});
+
+describe("order terms", () => {
+  it("parses discounts within the program's limit", () => {
+    expect(parseDiscount("3")).toBe(300);
+    expect(parseDiscount("0")).toBe(0);
+    expect(parseDiscount("2.5")).toBe(250);
+    expect(() => parseDiscount("51")).toThrow(/at most/);
+  });
+
+  it("parses hours up to seven days", () => {
+    expect(parseHours("24")).toBe(24);
+    expect(() => parseHours("0")).toThrow();
+    expect(() => parseHours("169")).toThrow(/7 days/);
+  });
+
+  it("accepts only Solana addresses for a named counterparty", () => {
+    expect(parseWallet(" 11111111111111111111111111111111 ")).toBe("11111111111111111111111111111111");
+    expect(() => parseWallet("not-an-address")).toThrow(/Solana address/);
+  });
+
+  it("keeps a full-length order inside the 7-day limit", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const at = Number(expiryFromNow(168));
+    expect(at).toBeGreaterThan(now + 167 * 3600);
+    expect(at).toBeLessThan(now + 7 * 86_400);
+  });
+
+  it("reports an empty field without an error and a bad one with it", () => {
+    expect(field("", parseHours)).toEqual({ ok: false, error: null });
+    expect(field("x", parseHours)).toMatchObject({ ok: false, error: "enter a number of hours" });
+    expect(field("2", parseHours)).toEqual({ ok: true, value: 2 });
   });
 });

@@ -31,6 +31,7 @@ import {
 import { type AttestationLog, memoryLog, postgresJsExecutor, type SqlExecutor, sqlLog } from "./log";
 import type { ActionDeps } from "./services/actions";
 import type { AttestDeps } from "./services/attest";
+import type { BidsDeps } from "./services/bids";
 import type { DealsDeps } from "./services/deals";
 import { type AttestationReadDeps, type PriceDeps, READ_PER_IP_PER_MINUTE } from "./services/attestation";
 import { PREVIEW_PER_IP_PER_MINUTE, type PreviewDeps } from "./services/preview";
@@ -177,6 +178,10 @@ export function actionDeps(ctx: ServerContext): ActionDeps {
     rpc: ctx.rpc,
     nowSecs,
   };
+}
+
+export function bidsDeps(ctx: ServerContext): BidsDeps {
+  return { programId: ctx.env.NEXT_PUBLIC_PROGRAM_ID, rpc: ctx.rpc, limiter: ctx.limiters.read, nowSecs };
 }
 
 export function dealsDeps(ctx: ServerContext): DealsDeps {

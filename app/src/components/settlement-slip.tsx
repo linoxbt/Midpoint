@@ -21,6 +21,7 @@ export function SettlementSlip({
   caption,
   ticketId,
   stamp,
+  kind = "deal",
 }: {
   seller: SlipSide;
   buyer: SlipSide;
@@ -31,6 +32,8 @@ export function SettlementSlip({
   ticketId?: ReactNode;
   /** A state stamp in the header strip, e.g. "Settled". */
   stamp?: { label: string; tone: StampTone };
+  /** Names the strip: a deal or a buy request. */
+  kind?: "deal" | "bid";
 }) {
   return (
     <figure className="w-full">
@@ -38,7 +41,8 @@ export function SettlementSlip({
         <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-2.5 font-mono text-[11px] text-dim">
           <span className="flex items-center gap-2">
             <span aria-hidden className="size-1.5 rounded-full bg-ink" />
-            Midpoint deal{ticketId ? <span className="text-slate">{ticketId}</span> : null}
+            {kind === "bid" ? "Midpoint buy request" : "Midpoint deal"}
+            {ticketId ? <span className="text-slate">{ticketId}</span> : null}
           </span>
           {stamp ? <Stamp {...stamp} /> : null}
         </div>

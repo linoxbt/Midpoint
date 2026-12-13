@@ -8,7 +8,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import { cancel } from "@midpoint/core/instructions";
 import { associatedTokenAddress } from "@midpoint/core/pda";
-import { type DealAccount, decodeDeal, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
+import { BID_DISCRIMINATOR, type BidAccount, type DealAccount, decodeBid, decodeDeal, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
 import { Address } from "@/components/address";
 import { provenanceOf } from "@/components/data-badge";
@@ -26,12 +26,14 @@ import { planTake, TakeCheckError } from "@/lib/take";
 import { logsOf, sendInstructions } from "@/lib/tx";
 import { useNow } from "@/lib/use-now";
 
+import { BidView } from "./bid-view";
 import { Verification } from "./verification";
 
 type Loaded =
   | { key: string; state: "missing" }
   | { key: string; state: "error"; message: string }
-  | { key: string; state: "ok"; deal: DealAccount };
+  | { key: string; state: "ok"; deal: DealAccount }
+  | { key: string; state: "bid"; bid: BidAccount };
 
 export function DealView({ address }: { address: string }) {
   const cfg = usePublicConfig();
@@ -72,7 +74,9 @@ function DealLoader({ address, cfg }: { address: string; cfg: PublicConfig }) {
       .then((info) => {
         if (!info || !info.owner.equals(new PublicKey(cfg.programId))) return done({ key, state: "missing" });
         try {
-          done({ key, state: "ok", deal: decodeDeal(info.data) });
+          // The same page shows buy requests: the account's discriminator decides.
+          if (BID_DISCRIMINATOR.every((b, i) => info.data[i] === b)) done({ key, state: "bid", bid: decodeBid(info.data) });
+          else done({ key, state: "ok", deal: decodeDeal(info.data) });
         } catch {
           done({ key, state: "missing" });
         }
@@ -92,8 +96,9 @@ function DealLoader({ address, cfg }: { address: string; cfg: PublicConfig }) {
   // Keep showing the previous state while a reload is in flight.
   const current = loaded?.key.startsWith(`${address}:`) ? loaded : null;
   if (!current) return <p className="text-slate">Loading the deal…</p>;
-  if (current.state === "missing") return <NotFound text={`No Midpoint deal exists at ${address} on ${cfg.cluster}.`} />;
+  if (current.state === "missing") return <NotFound text={`No Midpoint deal or buy request exists at ${address} on ${cfg.cluster}.`} />;
   if (current.state === "error") return <p className="text-sm text-fail">Could not read the deal from the network: {current.message}</p>;
+  if (current.state === "bid") return <BidView address={address} bid={current.bid} cfg={cfg} reload={() => setVersion((v) => v + 1)} />;
   return <Deal address={address} deal={current.deal} cfg={cfg} reload={() => setVersion((v) => v + 1)} />;
 }
 

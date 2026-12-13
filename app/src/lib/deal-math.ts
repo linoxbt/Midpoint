@@ -39,3 +39,13 @@ export function randomDealId(): bigint {
   crypto.getRandomValues(b);
   return b[0]! === 0n ? 1n : b[0]!;
 }
+
+/** Buy form: what to escrow, today's payment x 1.05 rounded up, so a bid open for days survives a small rise. */
+export function suggestedBidMaximum(payment: bigint): bigint {
+  return (payment * 105n + 99n) / 100n;
+}
+
+/** Seller filling a bid: today's payment x 0.99, rounded down. */
+export function defaultFillMinimum(payment: bigint): bigint {
+  return (payment * 99n) / 100n;
+}

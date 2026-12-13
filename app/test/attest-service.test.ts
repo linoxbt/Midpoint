@@ -8,7 +8,7 @@ import type { EvaluateDeps } from "@midpoint/core/evaluate";
 import { fixtureCoinGecko, FIXTURE_MARKET } from "@midpoint/core/fixture-market";
 import { HttpError } from "@midpoint/core/http";
 import { decodeMessage, messageDigest } from "@midpoint/core/message";
-import { configPda, dealPda } from "@midpoint/core/pda";
+import { bidPda, configPda, dealPda } from "@midpoint/core/pda";
 import { mintChecker } from "@midpoint/core/evaluate";
 import { decodeDeal } from "@midpoint/core/solana";
 
@@ -17,7 +17,7 @@ import { type AttestationLog, type AttestationRecord, memoryLog } from "@/server
 import { type AttestDeps, attest } from "@/server/services/attest";
 
 import { bodyOf } from "./support/json";
-import { encodeConfig, encodeDeal, FakeChain, FIXTURES, fixtureDeal, fixtureMint, PROGRAM_ID } from "./support/chain";
+import { encodeBid, encodeConfig, encodeDeal, FakeChain, FIXTURES, fixtureBid, fixtureDeal, fixtureMint, PROGRAM_ID } from "./support/chain";
 
 const DEVNET = CLUSTER_INFO.devnet;
 const OPEN = fixtureDeal("open-named-buyer");
@@ -104,8 +104,67 @@ describe("test support", () => {
     for (const fixture of FIXTURES.deals) {
       expect(Buffer.from(encodeDeal(fixtureDeal(fixture.name))).toString("base64")).toBe(fixture.dataBase64);
     }
+    for (const fixture of FIXTURES.bids) {
+      expect(Buffer.from(encodeBid(fixtureBid(fixture.name))).toString("base64")).toBe(fixture.dataBase64);
+    }
     const c = FIXTURES.config;
     expect(Buffer.from(encodeConfig(c.expected)).toString("base64")).toBe(c.dataBase64);
+  });
+});
+
+describe("POST /api/attest for bids", () => {
+  const BID = fixtureBid("open-named-seller");
+
+  /** An open bid on the fixture deal's (classic, revoked) mint, at its real PDA. */
+  function addBid(h: Harness, bidId: bigint, patch: Partial<typeof BID> = {}): string {
+    const [address, bump] = bidPda(PROGRAM_ID, BID.buyer, bidId);
+    h.chain.set(
+      address,
+      PROGRAM_ID,
+      encodeBid({ ...BID, bidId, bump, tokenMint: OPEN.tokenMint, tokenProgram: OPEN.tokenProgram, tokenDecimals: 6, ...patch }),
+    );
+    return address;
+  }
+
+  it("signs an open bid with the bid address and its created_at in the message", async () => {
+    const h = harness();
+    const address = addBid(h, 11n);
+    const res = await attest(h.deps, { body: { bid: address }, ip: IP });
+    expect(res.status).toBe(200);
+    const body = bodyOf(res);
+    const message = Buffer.from(body.messageB64, "base64");
+    expect(ed25519.verify(Buffer.from(body.signatureB64, "base64"), message, base58Decode(body.attesterPubkey))).toBe(true);
+    const m = decodeMessage(message);
+    expect(m.deal).toBe(address);
+    expect(m.tokenMint).toBe(OPEN.tokenMint);
+    expect(m.createdAt).toBe(BID.createdAt);
+    expect(h.log.entries).toHaveLength(1);
+    expect((h.log.entries[0] as AttestationRecord).deal).toBe(address);
+
+    // The body key does not decide the kind: the chain does.
+    const h2 = harness();
+    addBid(h2, 11n);
+    expect((await post(h2, address)).status).toBe(200);
+  });
+
+  it("answers 409 for a filled or expired bid, and 404 off its seeds", async () => {
+    const h = harness();
+    const filled = FIXTURES.bids.find((b) => b.name === "filled")!;
+    h.chain.set(filled.address, PROGRAM_ID, Buffer.from(filled.dataBase64, "base64"));
+    const res = await attest(h.deps, { body: { bid: filled.address }, ip: IP });
+    expect(res.status).toBe(409);
+    expect(bodyOf(res).error.code).toBe("DealNotOpen");
+    expect(bodyOf(res).error.message).toBe("bid is settled");
+
+    const expired = addBid(h, 12n, { expiresAt: BigInt(NOW) });
+    const late = await attest(h.deps, { body: { bid: expired }, ip: IP });
+    expect(late.status).toBe(409);
+    expect(bodyOf(late).error.code).toBe("DealExpired");
+
+    const misplaced = base58Encode(new Uint8Array(32).fill(81));
+    h.chain.set(misplaced, PROGRAM_ID, encodeBid({ ...BID, tokenMint: OPEN.tokenMint }));
+    expect((await attest(h.deps, { body: { bid: misplaced }, ip: IP })).status).toBe(404);
+    expect(h.signs.count).toBe(0);
   });
 });
 

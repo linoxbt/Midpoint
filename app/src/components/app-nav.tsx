@@ -43,12 +43,33 @@ export const APP_PAGES: NavItem[] = [
     ),
   },
   {
+    href: "/app/buy",
+    label: "Buy tokens",
+    icon: (
+      <svg aria-hidden viewBox="0 0 20 20" className={ICON} {...stroke}>
+        <path d="M10 3v10M6 9l4 4 4-4" />
+        <path d="M3 12v3a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-3" />
+      </svg>
+    ),
+  },
+  {
     href: "/app/market",
     label: "Open deals",
     icon: (
       <svg aria-hidden viewBox="0 0 20 20" className={ICON} {...stroke}>
         <path d="M3 6.5a1.5 1.5 0 0 1 1.5-1.5h11A1.5 1.5 0 0 1 17 6.5V8a2 2 0 0 0 0 4v1.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 13.5V12a2 2 0 0 0 0-4z" />
         <path d="M12 5v10" strokeDasharray="1.5 2" />
+      </svg>
+    ),
+  },
+  {
+    href: "/app/requests",
+    label: "Buy requests",
+    icon: (
+      <svg aria-hidden viewBox="0 0 20 20" className={ICON} {...stroke}>
+        <rect x="3" y="5" width="14" height="10" rx="2" />
+        <circle cx="10" cy="10" r="2" />
+        <path d="M6 5V4M14 5V4" />
       </svg>
     ),
   },

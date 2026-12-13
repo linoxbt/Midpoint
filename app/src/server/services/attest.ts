@@ -1,10 +1,12 @@
 /**
- * POST /api/attest: signs a reference price for one existing, open deal.
+ * POST /api/attest: signs a reference price for one existing, open deal or bid.
  *
  * Everything the message binds comes from chain or server config, never from
- * the client: the client names a deal, the server reads its mint and
- * created_at, evaluates the market, and signs only an accepted result. The
- * decision is logged before a signature is returned.
+ * the client: the client names an account, the server reads whether it is a
+ * deal or a bid, its mint and created_at, evaluates the market, and signs only
+ * an accepted result. The decision is logged before a signature is returned.
+ * A bid is signed with the same 232-byte message, its own address in the deal
+ * field; `fill_bid` rebuilds it the same way.
  *
  * Order of checks (cheap and local first, upstream last):
  *   400 bad body -> 429 per-IP limit -> cached outcome (15 s per deal)
@@ -17,8 +19,18 @@ import { RATE_LIMITS } from "@midpoint/core/config";
 import { type AttestationSigner, signAttestation } from "@midpoint/core/attest";
 import { type EvaluateDeps, type EvaluationResult, evaluateLive } from "@midpoint/core/evaluate";
 import { FIXTURE_LABEL, FIXTURE_MARKET } from "@midpoint/core/fixture-market";
-import { configPda, dealPda } from "@midpoint/core/pda";
-import { type AccountData, type ConfigAccount, type DealAccount, decodeConfig, decodeDeal } from "@midpoint/core/solana";
+import { bidPda, configPda, dealPda } from "@midpoint/core/pda";
+import {
+  type AccountData,
+  BID_DISCRIMINATOR,
+  type BidAccount,
+  type ConfigAccount,
+  type DealAccount,
+  type DealStatus,
+  decodeBid,
+  decodeConfig,
+  decodeDeal,
+} from "@midpoint/core/solana";
 
 import { ApiError, errorBody, errorResult, retryAfter, type ServiceResult } from "../http";
 import type { KvStore, RateLimiter } from "../limits";
@@ -51,15 +63,17 @@ const IN_PROGRESS_RETRY_SECS = 2;
 const cacheKey = (deal: string) => `attest:result:${deal}`;
 const lockKey = (deal: string) => `attest:lock:${deal}`;
 
+/** `{"deal": "<address>"}` or `{"bid": "<address>"}`; which one it is, the chain decides. */
 export function parseAttestBody(body: unknown): string {
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new ApiError(400, "InvalidRequest", 'body must be a JSON object: {"deal": "<deal address>"}');
+    throw new ApiError(400, "InvalidRequest", 'body must be a JSON object: {"deal": "<deal address>"} or {"bid": "<bid address>"}');
   }
-  const deal = (body as Record<string, unknown>).deal;
-  if (typeof deal !== "string" || !isBase58Pubkey(deal)) {
-    throw new ApiError(400, "InvalidRequest", "deal must be a base58 account address");
+  const rec = body as Record<string, unknown>;
+  const address = rec.deal ?? rec.bid;
+  if (typeof address !== "string" || !isBase58Pubkey(address)) {
+    throw new ApiError(400, "InvalidRequest", "deal (or bid) must be a base58 account address");
   }
-  return deal;
+  return address;
 }
 
 export async function attest(deps: AttestDeps, req: AttestRequest): Promise<ServiceResult> {
@@ -131,10 +145,10 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
     throw new ApiError(503, "ConfigMismatch", "program config USDC mint does not match this cluster");
   }
 
-  const account = await readDeal(deps, deal);
+  const account = await readOrder(deps, deal);
   const now = deps.nowSecs();
-  if (account.status !== "Open") throw new ApiError(409, "DealNotOpen", `deal is ${account.status.toLowerCase()}`);
-  if (BigInt(now) >= account.expiresAt) throw new ApiError(409, "DealExpired", "deal has expired");
+  if (account.status !== "Open") throw new ApiError(409, "DealNotOpen", `${account.kind} is ${account.status.toLowerCase()}`);
+  if (BigInt(now) >= account.expiresAt) throw new ApiError(409, "DealExpired", `${account.kind} has expired`);
 
   // Fixture mode evaluates the recorded market at the time it was recorded;
   // the signature itself is still issued at the wall clock.
@@ -211,8 +225,39 @@ async function readConfig(deps: AttestDeps): Promise<ConfigAccount> {
   return decodeConfig(account.data);
 }
 
-export async function readDeal(deps: Pick<AttestDeps, "rpc" | "programId">, deal: string): Promise<DealAccount> {
-  const account = await deps.rpc.getAccountInfo(deal);
+/** What signing needs from either side of the market. */
+export interface SignableOrder {
+  kind: "deal" | "bid";
+  tokenMint: string;
+  createdAt: bigint;
+  expiresAt: bigint;
+  status: DealStatus;
+}
+
+/** Reads a deal or a bid (by its account discriminator), checked against its seeds. */
+export async function readOrder(deps: Pick<AttestDeps, "rpc" | "programId">, address: string): Promise<SignableOrder> {
+  const account = await deps.rpc.getAccountInfo(address);
+  if (!account || account.owner !== deps.programId) throw new ApiError(404, "DealNotFound", "no Midpoint deal or bid at this address");
+  const isBid = account.data.length >= 8 && BID_DISCRIMINATOR.every((b, i) => account.data[i] === b);
+  if (!isBid) return { kind: "deal", ...(await readDeal(deps, address, account)) };
+  let bid: BidAccount;
+  try {
+    bid = decodeBid(account.data);
+  } catch {
+    throw new ApiError(404, "DealNotFound", "this account is not a Midpoint bid");
+  }
+  if (bidPda(deps.programId, bid.buyer, bid.bidId)[0] !== address) {
+    throw new ApiError(404, "DealNotFound", "bid address does not match its seeds");
+  }
+  return { kind: "bid", ...bid };
+}
+
+export async function readDeal(
+  deps: Pick<AttestDeps, "rpc" | "programId">,
+  deal: string,
+  prefetched?: AccountData,
+): Promise<DealAccount> {
+  const account = prefetched ?? (await deps.rpc.getAccountInfo(deal));
   if (!account || account.owner !== deps.programId) throw new ApiError(404, "DealNotFound", "no Midpoint deal at this address");
   let decoded: DealAccount;
   try {

@@ -4,10 +4,10 @@ import Link from "next/link";
 
 import { DealList, DealListState, RefreshButton } from "@/components/deal-list";
 import { PageHeader } from "@/components/page-header";
-import { useDeals } from "@/lib/deals";
+import { DEALS_ONLY, useOrders } from "@/lib/deals";
 
 export function OpenDeals() {
-  const state = useDeals({ scope: "open" });
+  const state = useOrders({ scope: "open" }, DEALS_ONLY);
   return (
     <>
       <PageHeader title="Open deals" actions={<RefreshButton state={state} />}>

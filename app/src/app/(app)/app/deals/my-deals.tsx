@@ -7,23 +7,23 @@ import { useState } from "react";
 import { ConnectPrompt } from "@/components/connect-prompt";
 import { DealList, DealListState, RefreshButton } from "@/components/deal-list";
 import { PageHeader } from "@/components/page-header";
-import { useDeals } from "@/lib/deals";
+import { BOTH_KINDS, useOrders } from "@/lib/deals";
 
 type Tab = "seller" | "buyer";
 
 export function MyDeals() {
   const { publicKey } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
-  const state = useDeals(wallet ? { scope: "mine", wallet } : null);
+  const state = useOrders(wallet ? { scope: "mine", wallet } : null, BOTH_KINDS);
   const [tab, setTab] = useState<Tab>("seller");
 
-  const all = state.result?.ok ? state.result.body.deals : [];
+  const all = state.result?.ok ? state.result.body : [];
   const count = (t: Tab) => all.filter((d) => d.role === t).length;
 
   return (
     <>
       <PageHeader title="My deals" actions={wallet ? <RefreshButton state={state} /> : null}>
-        Deals you sell or buy.
+        Deals and buy requests on your wallet.
       </PageHeader>
       {!wallet ? (
         <ConnectPrompt title="Connect a wallet to see your deals" />
@@ -63,17 +63,27 @@ export function MyDeals() {
                     <>
                       <p className="font-medium">No sales yet</p>
 
-                      <Link href="/app/sell" className="btn-primary mt-5 h-10 px-5 text-sm">
-                        Sell tokens
-                      </Link>
+                      <div className="mt-5 flex flex-wrap justify-center gap-2">
+                        <Link href="/app/sell" className="btn-primary h-10 px-5 text-sm">
+                          Sell tokens
+                        </Link>
+                        <Link href="/app/requests" className="btn-ghost h-10 px-5 text-sm">
+                          Browse buy requests
+                        </Link>
+                      </div>
                     </>
                   ) : (
                     <>
                       <p className="font-medium">Nothing to buy yet</p>
 
-                      <Link href="/app/market" className="btn-ghost mt-5 h-10 px-5 text-sm">
-                        Browse open deals
-                      </Link>
+                      <div className="mt-5 flex flex-wrap justify-center gap-2">
+                        <Link href="/app/buy" className="btn-primary h-10 px-5 text-sm">
+                          Buy tokens
+                        </Link>
+                        <Link href="/app/market" className="btn-ghost h-10 px-5 text-sm">
+                          Browse open deals
+                        </Link>
+                      </div>
                     </>
                   )
                 }

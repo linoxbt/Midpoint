@@ -9,7 +9,6 @@ import { isBase58Pubkey } from "@midpoint/core/base58";
 import type { DeployCluster } from "@midpoint/core/clusters";
 import { UI_DEFAULTS } from "@midpoint/core/config";
 import { createDeal } from "@midpoint/core/instructions";
-import { MAX_DEAL_DURATION_SECS, MAX_DISCOUNT_BPS } from "@midpoint/core/onchain";
 import { associatedTokenAddress, dealPda } from "@midpoint/core/pda";
 import { SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@midpoint/core/solana";
 
@@ -20,56 +19,15 @@ import { TokenCheck } from "@/components/token-check";
 import { usePublicConfig } from "@/components/providers";
 import { SavingsMeter } from "@/components/savings-meter";
 import { SettlementSlip } from "@/components/settlement-slip";
+import { Input } from "@/components/field-input";
 import { WalletButton } from "@/components/wallet-button";
-import { AmountError, formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
+import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
 import { type ApiResult, fetchPreview, type PreviewBody } from "@/lib/api";
 import { blinkUrl } from "@/lib/blink";
 import { expectedPayment, randomDealId, suggestedMinProceeds } from "@/lib/deal-math";
 import { describeFailure } from "@/lib/program-errors";
+import { DEFAULT_HOURS, expiryFromNow, type Field, field, parseDiscount, parseHours, parseWallet } from "@/lib/terms";
 import { logsOf, sendInstructions } from "@/lib/tx";
-
-const DEFAULT_HOURS = UI_DEFAULTS.DEAL_EXPIRY_SECS / 3600;
-const MAX_HOURS = MAX_DEAL_DURATION_SECS / 3600;
-/** Keeps a full-length deal inside the program's limit when the wall clock runs ahead of the chain. */
-const EXPIRY_MARGIN_SECS = 120;
-
-type Field<T> = { ok: true; value: T } | { ok: false; error: string | null };
-
-function field<T>(text: string, parse: (t: string) => T): Field<T> {
-  if (text.trim() === "") return { ok: false, error: null };
-  try {
-    return { ok: true, value: parse(text) };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : "invalid" };
-  }
-}
-
-function parseDiscount(text: string): number {
-  const t = text.trim();
-  if (/^0*(\.0*)?$/.test(t)) return 0;
-  const bps = Number(parseUnits(t, 2));
-  if (bps > MAX_DISCOUNT_BPS) throw new AmountError(`at most ${formatBps(MAX_DISCOUNT_BPS)}`);
-  return bps;
-}
-
-function parseHours(text: string): number {
-  const n = Number(text.trim());
-  if (!Number.isFinite(n) || n <= 0) throw new AmountError("enter a number of hours");
-  if (n > MAX_HOURS) throw new AmountError(`at most ${MAX_HOURS} hours (7 days)`);
-  return n;
-}
-
-function parseBuyer(text: string): string {
-  const t = text.trim();
-  if (!isBase58Pubkey(t)) throw new AmountError("not a Solana address");
-  return t;
-}
-
-/** Unix expiry for a deal open this many hours, kept inside the program's 7-day limit. */
-function expiryFromNow(hours: number): bigint {
-  const secs = Math.min(Math.round(hours * 3600), MAX_DEAL_DURATION_SECS - EXPIRY_MARGIN_SECS);
-  return BigInt(Math.floor(Date.now() / 1000) + secs);
-}
 
 interface Created {
   deal: string;
@@ -132,7 +90,7 @@ function Form({
   const amount = decimals === null ? ({ ok: false, error: null } as Field<bigint>) : field(amountText, (t) => parseUnits(t, decimals));
   const discount = field(discountText, parseDiscount);
   const hours = field(hoursText, parseHours);
-  const buyer = buyerText.trim() === "" ? ({ ok: true, value: null } as Field<string | null>) : field(buyerText, parseBuyer);
+  const buyer = buyerText.trim() === "" ? ({ ok: true, value: null } as Field<string | null>) : field(buyerText, parseWallet);
 
   const payment =
     amount.ok && discount.ok && priceE18 !== null && decimals !== null
@@ -408,55 +366,6 @@ function Form({
             )}
           </div>
         </>
-      ) : null}
-    </div>
-  );
-}
-
-function Input({
-  id,
-  label,
-  value,
-  onChange,
-  error,
-  hint,
-  mono = false,
-  inputMode,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  error: string | null;
-  hint?: string | null;
-  mono?: boolean;
-  inputMode?: "decimal";
-}) {
-  const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
-  return (
-    <div>
-      <label htmlFor={id} className="block text-sm font-medium">
-        {label}
-      </label>
-      <input
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        inputMode={inputMode}
-        spellCheck={false}
-        autoComplete="off"
-        aria-invalid={error ? true : undefined}
-        aria-describedby={describedBy}
-        className={`mt-1.5 w-full rounded-md border bg-surface px-3 py-2 text-sm tabular-nums ${mono ? "font-mono" : ""} ${error ? "border-fail" : "border-rule"}`}
-      />
-      {error ? (
-        <p id={`${id}-error`} className="mt-1 text-xs text-fail">
-          {error[0]!.toUpperCase() + error.slice(1)}.
-        </p>
-      ) : hint ? (
-        <p id={`${id}-hint`} className="mt-1 text-xs leading-relaxed text-slate">
-          {hint}
-        </p>
       ) : null}
     </div>
   );
