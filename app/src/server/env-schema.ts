@@ -35,8 +35,9 @@ export const serverEnvSchema = z
     ATTESTER_MODE: z.enum(["live", "fixture"]),
     /** Whether the deployed program was built with the token2022 feature. */
     TOKEN2022_ENABLED: z.enum(["true", "false"]).default("false"),
-    // Storage and rate limiting: required in production. In development they
-    // may be omitted, and the server falls back to in-memory versions.
+    // Storage and rate limiting. DATABASE_URL is required in production; rate
+    // limits use Upstash when its pair is set, else the same Postgres. In
+    // development both may be omitted, and in-memory versions are used.
     DATABASE_URL: nonEmpty
       .refine((value) => /^postgres(ql)?:\/\//.test(value), { message: "must be a postgres:// connection string" })
       .optional(),
@@ -49,9 +50,7 @@ export const serverEnvSchema = z
       ctx.addIssue({ code: "custom", path: ["COINGECKO_API_KEY"], message: "is required when ATTESTER_MODE=live" });
     }
     if (env.NODE_ENV === "production") {
-      for (const name of ["DATABASE_URL", "UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"] as const) {
-        if (!env[name]) ctx.addIssue({ code: "custom", path: [name], message: "is required in production" });
-      }
+      if (!env.DATABASE_URL) ctx.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "is required in production" });
     }
     if (!env.UPSTASH_REDIS_REST_URL !== !env.UPSTASH_REDIS_REST_TOKEN) {
       ctx.addIssue({
@@ -100,7 +99,9 @@ export class EnvError extends Error {
 }
 
 /** Validates raw environment variables. Throws EnvError listing every problem. */
-export function parseServerEnv(raw: Readonly<Record<string, string | undefined>>): ServerEnv {
+export function parseServerEnv(input: Readonly<Record<string, string | undefined>>): ServerEnv {
+  // An empty value (NAME= in a .env file, or a blank field in a host's settings) means unset.
+  const raw = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v.trim() !== ""));
   const result = serverEnvSchema.safeParse(raw);
   if (result.success) return result.data;
   const issues = result.error.issues.map((issue) => {

@@ -14,7 +14,8 @@ import { getServerContext } from "./context";
  * 3. the cluster's USDC mint exists there, owned by SPL Token, with 6 decimals;
  * 4. NEXT_PUBLIC_PROGRAM_ID is a deployed, executable program there;
  * 5. the program config exists, names this server's attester key and the cluster's USDC;
- * 6. the attestation log is reachable and migrated (when DATABASE_URL is set).
+ * 6. the attestation log is reachable and migrated (when DATABASE_URL is set);
+ * 7. the rate-limit store answers (its tables exist, when it is Postgres).
  * Returns notes for the startup report.
  */
 export async function runStartupChecks(): Promise<string[]> {
@@ -56,6 +57,11 @@ export async function runStartupChecks(): Promise<string[]> {
   }
 
   await ctx.log.ping();
+  try {
+    await ctx.kv.get("startup-probe");
+  } catch (cause) {
+    throw new Error(`rate-limit store (${ctx.backends.limits}) is unreachable or not migrated`, { cause });
+  }
 
   const notes = [
     `cluster ${cluster.cluster}`,

@@ -1,6 +1,6 @@
 /**
- * Rate limits and the short-lived per-deal store, with Upstash Redis in
- * production and in-memory versions for development and tests.
+ * Rate limits and the short-lived per-deal store: Upstash Redis or Postgres
+ * in production, in-memory versions for development and tests.
  */
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
@@ -71,6 +71,114 @@ export function memoryKv(nowMs: () => number = Date.now): KvStore {
     },
     async del(key) {
       data.delete(key);
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Postgres (app/db/migrations/0002_limits_kv.sql)
+// ---------------------------------------------------------------------------
+
+/** Rows from a parameterized query; the same shape as the attestation log's executor. */
+export type QueryExecutor = (text: string, params: readonly unknown[]) => Promise<readonly Record<string, unknown>[]>;
+
+/** About one call in this many also deletes rows that can no longer matter. */
+const SWEEP_ONE_IN = 50;
+
+/**
+ * Sliding-window approximation over two fixed windows, as Upstash's
+ * slidingWindow does: the previous window's hits count in proportion to how
+ * much of it still overlaps the last `windowMs`. One statement increments and
+ * reads, so concurrent instances cannot both pass the last free slot. Refused
+ * requests are counted too, so a client that keeps hammering stays limited.
+ */
+export function postgresRateLimiter(
+  exec: QueryExecutor,
+  prefix: string,
+  max: number,
+  windowMs: number,
+  opts: { nowMs?: () => number; random?: () => number } = {},
+): RateLimiter {
+  const nowMs = opts.nowMs ?? Date.now;
+  const random = opts.random ?? Math.random;
+  return {
+    async limit(key) {
+      const now = nowMs();
+      const windowStart = now - (now % windowMs);
+      const fullKey = `${prefix}:${key}`;
+      const rows = await exec(
+        `with cur as (
+           insert into rate_limit_hits (key, window_start, hits) values ($1, $2, 1)
+           on conflict (key, window_start) do update set hits = rate_limit_hits.hits + 1
+           returning hits
+         )
+         select cur.hits as current,
+                coalesce((select hits from rate_limit_hits where key = $1 and window_start = $3), 0) as previous
+         from cur`,
+        [fullKey, windowStart, windowStart - windowMs],
+      );
+      const current = Number(rows[0]?.current ?? 1);
+      const previous = Number(rows[0]?.previous ?? 0);
+      if (random() * SWEEP_ONE_IN < 1) {
+        await exec("delete from rate_limit_hits where window_start < $1", [windowStart - windowMs]).catch(() => {});
+      }
+
+      const elapsed = now - windowStart;
+      const weight = (windowMs - elapsed) / windowMs;
+      if (previous * weight + current <= max) return { ok: true, retryAfterSecs: 0 };
+
+      // The earliest moment the estimate falls back to max: within this window
+      // once enough of the previous one has slid out, else at the next window.
+      let waitMs = windowMs - elapsed;
+      if (current < max && previous > 0) {
+        const fromPrevious = windowMs * (1 - (max - current) / previous) - elapsed;
+        waitMs = Math.max(0, Math.min(waitMs, fromPrevious));
+      }
+      return { ok: false, retryAfterSecs: Math.max(1, Math.ceil(waitMs / 1000)) };
+    },
+  };
+}
+
+export function postgresKv(
+  exec: QueryExecutor,
+  opts: { nowMs?: () => number; random?: () => number; prefix?: string } = {},
+): KvStore {
+  const nowMs = opts.nowMs ?? Date.now;
+  const random = opts.random ?? Math.random;
+  const prefix = opts.prefix ?? "midpoint:kv:";
+  const sweep = async (now: number) => {
+    if (random() * SWEEP_ONE_IN < 1) await exec("delete from kv_entries where expires_at <= $1", [now]).catch(() => {});
+  };
+  return {
+    async get(key) {
+      const rows = await exec("select value from kv_entries where key = $1 and expires_at > $2", [prefix + key, nowMs()]);
+      const v = rows[0]?.value;
+      return typeof v === "string" ? v : null;
+    },
+    async set(key, value, ttlMs) {
+      const now = nowMs();
+      await exec(
+        `insert into kv_entries (key, value, expires_at) values ($1, $2, $3)
+         on conflict (key) do update set value = excluded.value, expires_at = excluded.expires_at`,
+        [prefix + key, value, now + ttlMs],
+      );
+      await sweep(now);
+    },
+    async setIfAbsent(key, value, ttlMs) {
+      const now = nowMs();
+      // Takes the key when it is absent or its entry has expired; a live entry is left alone.
+      const rows = await exec(
+        `insert into kv_entries (key, value, expires_at) values ($1, $2, $3)
+         on conflict (key) do update set value = excluded.value, expires_at = excluded.expires_at
+         where kv_entries.expires_at <= $4
+         returning key`,
+        [prefix + key, value, now + ttlMs, now],
+      );
+      await sweep(now);
+      return rows.length === 1;
+    },
+    async del(key) {
+      await exec("delete from kv_entries where key = $1", [prefix + key]);
     },
   };
 }

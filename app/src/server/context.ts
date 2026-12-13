@@ -17,8 +17,18 @@ import { JupiterClient } from "@midpoint/core/jupiter";
 import { SolanaRpc } from "@midpoint/core/solana";
 
 import { getServerEnv, type ServerEnv } from "./env";
-import { type KvStore, memoryKv, memoryRateLimiter, type RateLimiter, upstashKv, upstashRateLimiter, upstashRedis } from "./limits";
-import { type AttestationLog, memoryLog, postgresJsExecutor, sqlLog } from "./log";
+import {
+  type KvStore,
+  memoryKv,
+  memoryRateLimiter,
+  postgresKv,
+  postgresRateLimiter,
+  type RateLimiter,
+  upstashKv,
+  upstashRateLimiter,
+  upstashRedis,
+} from "./limits";
+import { type AttestationLog, memoryLog, postgresJsExecutor, type SqlExecutor, sqlLog } from "./log";
 import type { ActionDeps } from "./services/actions";
 import type { AttestDeps } from "./services/attest";
 import { type AttestationReadDeps, type PriceDeps, READ_PER_IP_PER_MINUTE } from "./services/attestation";
@@ -35,7 +45,7 @@ export interface ServerContext {
   kv: KvStore;
   limiters: { attest: RateLimiter; preview: RateLimiter; quote: RateLimiter; read: RateLimiter };
   /** Which backends are in use, for the startup report. Never secrets. */
-  backends: { log: "postgres" | "memory"; limits: "upstash" | "memory" };
+  backends: { log: "postgres" | "memory"; limits: "upstash" | "postgres" | "memory" };
 }
 
 let cached: ServerContext | undefined;
@@ -58,11 +68,13 @@ function buildContext(env: ServerEnv): ServerContext {
   const jupiter = new JupiterClient({ apiKey: env.JUPITER_API_KEY });
 
   let log: AttestationLog;
+  let sqlExec: SqlExecutor | null = null;
   if (env.DATABASE_URL) {
     // Small pool: serverless instances each hold their own. prepare:false suits
     // transaction poolers (Supabase/Neon), which do not support prepared statements.
     const sql = postgres(env.DATABASE_URL, { max: 3, prepare: false, idle_timeout: 20, connect_timeout: 10 });
-    log = sqlLog(postgresJsExecutor(sql));
+    sqlExec = postgresJsExecutor(sql);
+    log = sqlLog(sqlExec);
   } else {
     warnDev("DATABASE_URL is unset: attestations are kept in memory and lost on restart");
     log = memoryLog();
@@ -70,7 +82,9 @@ function buildContext(env: ServerEnv): ServerContext {
 
   let kv: KvStore;
   let limiters: ServerContext["limiters"];
+  let limitsBackend: ServerContext["backends"]["limits"];
   if (env.UPSTASH_REDIS_REST_URL && env.UPSTASH_REDIS_REST_TOKEN) {
+    limitsBackend = "upstash";
     // The rate limiter needs Upstash's default response parsing; the store reads raw strings.
     const redisForLimits = upstashRedis(env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN, true);
     kv = upstashKv(upstashRedis(env.UPSTASH_REDIS_REST_URL, env.UPSTASH_REDIS_REST_TOKEN));
@@ -80,8 +94,20 @@ function buildContext(env: ServerEnv): ServerContext {
       quote: upstashRateLimiter(redisForLimits, "quote", QUOTE_PER_IP_PER_MINUTE, 60),
       read: upstashRateLimiter(redisForLimits, "read", READ_PER_IP_PER_MINUTE, 60),
     };
+  } else if (sqlExec) {
+    // Without Upstash, the attestation log's database also holds the limits.
+    limitsBackend = "postgres";
+    const exec = sqlExec;
+    kv = postgresKv(exec);
+    limiters = {
+      attest: postgresRateLimiter(exec, "attest", RATE_LIMITS.ATTEST_PER_IP_PER_MINUTE, 60_000),
+      preview: postgresRateLimiter(exec, "preview", PREVIEW_PER_IP_PER_MINUTE, 60_000),
+      quote: postgresRateLimiter(exec, "quote", QUOTE_PER_IP_PER_MINUTE, 60_000),
+      read: postgresRateLimiter(exec, "read", READ_PER_IP_PER_MINUTE, 60_000),
+    };
   } else {
-    warnDev("Upstash is unset: rate limits and the per-deal cache are per process");
+    limitsBackend = "memory";
+    warnDev("neither Upstash nor DATABASE_URL is set: rate limits and the per-deal cache are per process");
     kv = memoryKv();
     limiters = {
       attest: memoryRateLimiter(RATE_LIMITS.ATTEST_PER_IP_PER_MINUTE, 60_000),
@@ -100,7 +126,7 @@ function buildContext(env: ServerEnv): ServerContext {
     log,
     kv,
     limiters,
-    backends: { log: env.DATABASE_URL ? "postgres" : "memory", limits: env.UPSTASH_REDIS_REST_URL ? "upstash" : "memory" },
+    backends: { log: env.DATABASE_URL ? "postgres" : "memory", limits: limitsBackend },
   };
 }
 

@@ -343,9 +343,10 @@ Postgres database. Each decision, accepted or rejected, is one row in
 in the same statement. The schema refuses an accepted row without a signature.
 
 **Environment.** See `.env.example`. `COINGECKO_API_KEY` is needed only with
-`ATTESTER_MODE=live`; `JUPITER_API_KEY` is optional. `DATABASE_URL` and the
-Upstash pair are required in production; in development they fall back to
-in-memory versions with a warning. At startup the server checks the cluster's
+`ATTESTER_MODE=live`; `JUPITER_API_KEY` is optional. `DATABASE_URL` is
+required in production and holds the log and, unless the optional Upstash pair
+is set, the rate limits; in development it may be unset, and in-memory versions
+are used with a warning. Empty values count as unset. At startup the server checks the cluster's
 genesis hash, the USDC mint, that the program is deployed, that the config's
 attester is this server's key, and that the log is reachable; production
 refuses to start if any check fails.
@@ -417,8 +418,8 @@ for Production:
 | `TOKEN2022_ENABLED` | Must match the deployed build. |
 | `COINGECKO_API_KEY` | Analyst key. Server only. |
 | `JUPITER_API_KEY` | Optional. Server only. |
-| `DATABASE_URL` | Postgres (Supabase or Neon), with TLS. |
-| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Upstash Redis for rate limits. |
+| `DATABASE_URL` | Postgres (Railway, Supabase or Neon): the attestation log and the rate limits. |
+| `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Optional: Upstash Redis for rate limits instead of Postgres. |
 
 Create the attestation log once, before the first deploy (re-running is safe;
 a changed migration that was already applied is refused):

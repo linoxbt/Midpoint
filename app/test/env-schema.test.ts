@@ -59,14 +59,23 @@ describe("parseServerEnv", () => {
     ]);
   });
 
-  it("requires storage and rate limiting only in production", () => {
+  it("treats empty values as unset", () => {
+    expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_URL: "", UPSTASH_REDIS_REST_TOKEN: " " })).toEqual([]);
+    expect(issuesFor({ ...VALID, ATTESTER_SECRET_KEY: "" })).toEqual(["ATTESTER_SECRET_KEY: is required"]);
+  });
+
+  it("requires Postgres only in production, with Upstash optional", () => {
     const dev = { ...VALID, DATABASE_URL: undefined, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined };
     expect(issuesFor(dev)).toEqual([]);
-    expect(issuesFor({ ...dev, NODE_ENV: "production" })).toEqual([
+    expect(issuesFor({ ...dev, NODE_ENV: "production" })).toEqual(["DATABASE_URL: is required in production"]);
+    // Upstash alone does not hold the attestation log.
+    expect(issuesFor({ ...VALID, DATABASE_URL: undefined, NODE_ENV: "production" })).toEqual([
       "DATABASE_URL: is required in production",
-      "UPSTASH_REDIS_REST_URL: is required in production",
-      "UPSTASH_REDIS_REST_TOKEN: is required in production",
     ]);
+    // Postgres alone also holds the rate limits.
+    expect(
+      issuesFor({ ...VALID, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined, NODE_ENV: "production" }),
+    ).toEqual([]);
     expect(issuesFor({ ...VALID, NODE_ENV: "production" })).toEqual([]);
     expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_TOKEN: undefined })).toEqual([
       "UPSTASH_REDIS_REST_TOKEN: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set together",
