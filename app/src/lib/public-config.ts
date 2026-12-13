@@ -44,7 +44,12 @@ export function publicConfig(): PublicConfig {
     cluster: process.env.NEXT_PUBLIC_SOLANA_CLUSTER,
     rpcUrl: process.env.NEXT_PUBLIC_RPC_URL,
     programId: process.env.NEXT_PUBLIC_PROGRAM_ID,
-    appUrl: process.env.NEXT_PUBLIC_APP_URL,
+    // On Vercel, the project's production domain unless an explicit URL is set.
+    appUrl:
+      process.env.NEXT_PUBLIC_APP_URL ||
+      (process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL
+        ? `https://${process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL}`
+        : undefined),
   });
   return cached;
 }

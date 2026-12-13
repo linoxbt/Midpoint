@@ -59,6 +59,15 @@ describe("parseServerEnv", () => {
     ]);
   });
 
+  it("defaults the app URL to Vercel's production domain, never over an explicit one", () => {
+    const vercel = { ...VALID, NEXT_PUBLIC_APP_URL: undefined, VERCEL_PROJECT_PRODUCTION_URL: "midpoint-x.vercel.app" };
+    expect(parseServerEnv(vercel).NEXT_PUBLIC_APP_URL).toBe("https://midpoint-x.vercel.app");
+    expect(parseServerEnv({ ...vercel, NEXT_PUBLIC_APP_URL: "https://midpoint.example" }).NEXT_PUBLIC_APP_URL).toBe(
+      "https://midpoint.example",
+    );
+    expect(issuesFor({ ...VALID, NEXT_PUBLIC_APP_URL: undefined })).toEqual(["NEXT_PUBLIC_APP_URL: is required"]);
+  });
+
   it("treats empty values as unset", () => {
     expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_URL: "", UPSTASH_REDIS_REST_TOKEN: " " })).toEqual([]);
     expect(issuesFor({ ...VALID, ATTESTER_SECRET_KEY: "" })).toEqual(["ATTESTER_SECRET_KEY: is required"]);

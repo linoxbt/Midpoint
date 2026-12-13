@@ -101,7 +101,13 @@ export class EnvError extends Error {
 /** Validates raw environment variables. Throws EnvError listing every problem. */
 export function parseServerEnv(input: Readonly<Record<string, string | undefined>>): ServerEnv {
   // An empty value (NAME= in a .env file, or a blank field in a host's settings) means unset.
-  const raw = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined && v.trim() !== ""));
+  const raw: Record<string, string> = Object.fromEntries(
+    Object.entries(input).filter((e): e is [string, string] => e[1] !== undefined && e[1].trim() !== ""),
+  );
+  // On Vercel, default the public URL to the project's production domain.
+  if (!raw.NEXT_PUBLIC_APP_URL && raw.VERCEL_PROJECT_PRODUCTION_URL) {
+    raw.NEXT_PUBLIC_APP_URL = `https://${raw.VERCEL_PROJECT_PRODUCTION_URL}`;
+  }
   const result = serverEnvSchema.safeParse(raw);
   if (result.success) return result.data;
   const issues = result.error.issues.map((issue) => {
