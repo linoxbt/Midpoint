@@ -70,7 +70,7 @@ export default async function Home() {
       <section className="relative">
         <div
           aria-hidden
-          className="bg-grid pointer-events-none absolute inset-x-[-50vw] -top-14 bottom-[-4rem] [mask-image:radial-gradient(ellipse_60%_60%_at_70%_40%,black,transparent)] opacity-60"
+          className="bg-grid pointer-events-none absolute -inset-x-5 -top-14 bottom-[-4rem] sm:-inset-x-8 [mask-image:radial-gradient(ellipse_60%_60%_at_70%_40%,black,transparent)] opacity-60"
         />
         <div
           aria-hidden
