@@ -4,7 +4,8 @@
  *
  * Error messages name variables, never their values: several are secrets.
  */
-import { isBase58OfLength, isBase58Pubkey } from "@midpoint/core/base58";
+import { base58Decode, isBase58OfLength, isBase58Pubkey } from "@midpoint/core/base58";
+import { ed25519 } from "@noble/curves/ed25519.js";
 import { z } from "zod";
 
 const DEPLOY_CLUSTERS = ["devnet", "mainnet-beta"] as const;
@@ -29,9 +30,15 @@ export const serverEnvSchema = z
     COINGECKO_API_KEY: nonEmpty.optional(),
     /** Optional: keyless Jupiter requests work at a lower rate limit. */
     JUPITER_API_KEY: nonEmpty.optional(),
-    ATTESTER_SECRET_KEY: nonEmpty.refine((value) => isBase58OfLength(value, 64), {
-      message: "must be a base58 64-byte Ed25519 secret key",
-    }),
+    /** The attester's Ed25519 key: either the base58 64-byte secret key... */
+    ATTESTER_SECRET_KEY: nonEmpty
+      .refine((value) => isBase58OfLength(value, 64), { message: "must be a base58 64-byte Ed25519 secret key" })
+      .optional(),
+    /**
+     * ...or its 32-byte seed in base64, the form a host can generate itself
+     * (Render's generateValue), so the secret never leaves the host.
+     */
+    ATTESTER_SEED: nonEmpty.refine(isBase64Seed, { message: "must be a base64 32-byte Ed25519 seed" }).optional(),
     ATTESTER_MODE: z.enum(["live", "fixture"]),
     /** Whether the deployed program was built with the token2022 feature. */
     TOKEN2022_ENABLED: z.enum(["true", "false"]).default("false"),
@@ -91,6 +98,22 @@ export const serverEnvSchema = z
 
 export type ServerEnv = z.infer<typeof serverEnvSchema>;
 
+/** Standard base64 (with padding) of exactly 32 bytes: 44 characters ending in one "=". */
+function isBase64Seed(value: string): boolean {
+  return /^[A-Za-z0-9+/]{43}=$/.test(value) && Buffer.from(value, "base64").length === 32;
+}
+
+/** The attester's 64-byte secret key (seed then public key), from whichever variable is set. */
+export function attesterSecretKey(env: Pick<ServerEnv, "ATTESTER_SECRET_KEY" | "ATTESTER_SEED">): Uint8Array {
+  if (env.ATTESTER_SECRET_KEY) return base58Decode(env.ATTESTER_SECRET_KEY);
+  if (!env.ATTESTER_SEED) throw new Error("no attester key configured");
+  const seed = new Uint8Array(Buffer.from(env.ATTESTER_SEED, "base64"));
+  const secretKey = new Uint8Array(64);
+  secretKey.set(seed, 0);
+  secretKey.set(ed25519.getPublicKey(seed), 32);
+  return secretKey;
+}
+
 export class EnvError extends Error {
   constructor(readonly issues: readonly string[]) {
     super(`Invalid environment:\n${issues.map((issue) => `  - ${issue}`).join("\n")}`);
@@ -104,17 +127,27 @@ export function parseServerEnv(input: Readonly<Record<string, string | undefined
   const raw: Record<string, string> = Object.fromEntries(
     Object.entries(input).filter((e): e is [string, string] => e[1] !== undefined && e[1].trim() !== ""),
   );
-  // On Vercel, default the public URL to the project's production domain.
-  if (!raw.NEXT_PUBLIC_APP_URL && raw.VERCEL_PROJECT_PRODUCTION_URL) {
+  // Default the public URL to the host's own: Render's service URL, or Vercel's production domain.
+  if (!raw.NEXT_PUBLIC_APP_URL && raw.RENDER_EXTERNAL_URL) {
+    raw.NEXT_PUBLIC_APP_URL = raw.RENDER_EXTERNAL_URL;
+  } else if (!raw.NEXT_PUBLIC_APP_URL && raw.VERCEL_PROJECT_PRODUCTION_URL) {
     raw.NEXT_PUBLIC_APP_URL = `https://${raw.VERCEL_PROJECT_PRODUCTION_URL}`;
   }
+  // Exactly one form of the attester key. Checked here rather than in the
+  // schema so it is reported alongside every other problem.
+  const keyIssues =
+    !raw.ATTESTER_SECRET_KEY === !raw.ATTESTER_SEED
+      ? [
+          `ATTESTER_SECRET_KEY: ${raw.ATTESTER_SEED ? "set ATTESTER_SECRET_KEY or ATTESTER_SEED, not both" : "is required (or ATTESTER_SEED)"}`,
+        ]
+      : [];
   const result = serverEnvSchema.safeParse(raw);
-  if (result.success) return result.data;
-  const issues = result.error.issues.map((issue) => {
+  if (result.success && keyIssues.length === 0) return result.data;
+  const schemaIssues = (result.error?.issues ?? []).map((issue) => {
     const name = issue.path.join(".") || "(env)";
     // Zod words a missing key differently per type (string, enum, url); report it uniformly.
     const missing = issue.code !== "custom" && issue.path.length === 1 && raw[name] === undefined;
     return `${name}: ${missing ? "is required" : issue.message}`;
   });
-  throw new EnvError(issues);
+  throw new EnvError([...keyIssues, ...schemaIssues]);
 }

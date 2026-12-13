@@ -2,12 +2,11 @@ import "server-only";
 
 /**
  * Server wiring: builds the real dependencies from the validated environment,
- * once per server instance. The only module that reads ATTESTER_SECRET_KEY.
+ * once per server instance. The only module that reads the attester key (ATTESTER_SECRET_KEY or ATTESTER_SEED).
  */
 import postgres from "postgres";
 
 import { keypairSigner, type AttestationSigner } from "@midpoint/core/attest";
-import { base58Decode } from "@midpoint/core/base58";
 import { CLUSTER_INFO } from "@midpoint/core/clusters";
 import { CoinGeckoClient } from "@midpoint/core/coingecko";
 import { RATE_LIMITS } from "@midpoint/core/config";
@@ -17,6 +16,7 @@ import { JupiterClient } from "@midpoint/core/jupiter";
 import { SolanaRpc } from "@midpoint/core/solana";
 
 import { getServerEnv, type ServerEnv } from "./env";
+import { attesterSecretKey } from "./env-schema";
 import {
   type KvStore,
   memoryKv,
@@ -58,7 +58,7 @@ export function getServerContext(): ServerContext {
 function buildContext(env: ServerEnv): ServerContext {
   const cluster = CLUSTER_INFO[env.SOLANA_CLUSTER];
   const rpc = new SolanaRpc(env.RPC_URL);
-  const signer = keypairSigner(base58Decode(env.ATTESTER_SECRET_KEY));
+  const signer = keypairSigner(attesterSecretKey(env));
 
   const coingecko = env.ATTESTER_MODE === "fixture" ? fixtureCoinGecko() : new CoinGeckoClient({ apiKey: env.COINGECKO_API_KEY! });
   const evaluator: EvaluateDeps = {

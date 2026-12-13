@@ -50,7 +50,9 @@ export async function runStartupChecks(): Promise<string[]> {
   }
   const config = decodeConfig(configAccount.data);
   if (config.attester !== ctx.signer.publicKey) {
-    throw new Error(`ATTESTER_SECRET_KEY is for ${ctx.signer.publicKey}, but the program config's attester is ${config.attester}`);
+    throw new Error(
+      `this server's attester key is ${ctx.signer.publicKey}, but the program config's attester is ${config.attester} (run set-config --attester)`,
+    );
   }
   if (config.usdcMint !== cluster.usdcMint) {
     throw new Error(`program config USDC mint ${config.usdcMint} is not ${cluster.cluster} USDC`);

@@ -44,7 +44,8 @@ export function publicConfig(): PublicConfig {
     cluster: process.env.NEXT_PUBLIC_SOLANA_CLUSTER,
     rpcUrl: process.env.NEXT_PUBLIC_RPC_URL,
     programId: process.env.NEXT_PUBLIC_PROGRAM_ID,
-    // On Vercel, the project's production domain unless an explicit URL is set.
+    // Unless an explicit URL is set: the host's own URL (next.config.ts copies
+    // Render's into NEXT_PUBLIC_APP_URL at build), or Vercel's production domain.
     appUrl:
       process.env.NEXT_PUBLIC_APP_URL ||
       (process.env.NEXT_PUBLIC_VERCEL_PROJECT_PRODUCTION_URL

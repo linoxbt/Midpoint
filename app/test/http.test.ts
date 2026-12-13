@@ -41,6 +41,13 @@ describe("http helpers", () => {
     expect(clientIp(new Headers())).toBe("unknown");
     expect(retryAfter(0.2)).toEqual({ "retry-after": "1" });
   });
+
+  it("trusts only True-Client-IP on Render, where X-Forwarded-For can be client-supplied", () => {
+    const spoofed = { "x-forwarded-for": "203.0.113.1, 10.0.0.1", "true-client-ip": "198.51.100.9" };
+    expect(clientIp(new Headers(spoofed), true)).toBe("198.51.100.9");
+    expect(clientIp(new Headers({ "x-forwarded-for": "203.0.113.1" }), true)).toBe("unknown");
+    expect(clientIp(new Headers(spoofed), false)).toBe("203.0.113.1");
+  });
 });
 
 describe("memory limits", () => {

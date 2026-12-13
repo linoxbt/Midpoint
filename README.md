@@ -401,10 +401,19 @@ program and re-checks the config.
 
 ## Deploying the app
 
-The app is a standard Next.js project in `app/` inside a pnpm workspace. On
-Vercel: import the repository, set the root directory to `app` (Vercel installs
-the workspace from the repository root), and set these environment variables
-for Production:
+The app is a standard Next.js project in `app/` inside a pnpm workspace.
+
+**Render (the devnet demo):** `render.yaml` is a Blueprint for a web service
+linked to an existing Postgres instance named `midpoint`. No secret is typed
+anywhere: `DATABASE_URL` comes from the database over Render's private network,
+and Render generates `ATTESTER_SEED` itself. On the first deploy the server
+refuses to start and logs "this server's attester key is X"; point the program
+config at it with `set-config --attester X` and redeploy. Migrations run at
+start. The public URL defaults to the service's own (`RENDER_EXTERNAL_URL`).
+
+**Vercel:** import the repository, set the root directory to `app` (Vercel
+installs the workspace from the repository root), and set these environment
+variables for Production:
 
 | Variable | Value |
 | --- | --- |
@@ -413,7 +422,7 @@ for Production:
 | `NEXT_PUBLIC_RPC_URL` | A different, public or domain-restricted RPC for the wallet. |
 | `NEXT_PUBLIC_PROGRAM_ID` | The deployed program ID. |
 | `NEXT_PUBLIC_APP_URL` | The public URL, used in Blinks and share links. |
-| `ATTESTER_SECRET_KEY` | From `attester.env`. Server only. |
+| `ATTESTER_SECRET_KEY` | From `attester.env`. Server only. Or `ATTESTER_SEED`: the key's 32-byte seed in base64. |
 | `ATTESTER_MODE` | `live` (`fixture` is refused on mainnet). |
 | `TOKEN2022_ENABLED` | Must match the deployed build. |
 | `COINGECKO_API_KEY` | Analyst key. Server only. |

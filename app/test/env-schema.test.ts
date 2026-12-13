@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { base58Encode } from "@midpoint/core/base58";
-import { EnvError, parseServerEnv } from "@/server/env-schema";
+import { keypairSigner } from "@midpoint/core/attest";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { attesterSecretKey, EnvError, parseServerEnv } from "@/server/env-schema";
 
 // A syntactically valid 64-byte secret (all 0x01), built at runtime so no
 // secret-shaped literal is committed for the secret scanner to flag.
@@ -44,13 +46,40 @@ describe("parseServerEnv", () => {
     "NEXT_PUBLIC_RPC_URL",
     "NEXT_PUBLIC_PROGRAM_ID",
     "NEXT_PUBLIC_APP_URL",
-    "ATTESTER_SECRET_KEY",
     "ATTESTER_MODE",
   ];
 
   it("lists every missing variable by name", () => {
     const issues = issuesFor({});
     for (const name of ALWAYS_REQUIRED) expect(issues).toContain(`${name}: is required`);
+    expect(issues).toContain("ATTESTER_SECRET_KEY: is required (or ATTESTER_SEED)");
+  });
+
+  it("accepts the attester key as a base64 seed, deriving the same key pair", () => {
+    // Seed of all 0x01: the same key as FAKE_SECRET's first half.
+    const seed = Buffer.from(new Uint8Array(32).fill(1)).toString("base64");
+    const env = parseServerEnv({ ...VALID, ATTESTER_SECRET_KEY: undefined, ATTESTER_SEED: seed });
+    const fromSeed = attesterSecretKey(env);
+    expect(fromSeed.slice(0, 32)).toEqual(new Uint8Array(32).fill(1));
+    expect(fromSeed.slice(32)).toEqual(ed25519.getPublicKey(new Uint8Array(32).fill(1)));
+    // keypairSigner checks the halves agree, so this also proves the derivation.
+    expect(() => keypairSigner(fromSeed)).not.toThrow();
+  });
+
+  it("refuses a malformed seed, and both forms at once", () => {
+    const seed = Buffer.from(new Uint8Array(32).fill(1)).toString("base64");
+    const without = { ...VALID, ATTESTER_SECRET_KEY: undefined };
+    for (const bad of [seed.slice(0, -2), Buffer.from(new Uint8Array(31)).toString("base64"), seed.replace("A", "-")]) {
+      expect(issuesFor({ ...without, ATTESTER_SEED: bad })).toEqual(["ATTESTER_SEED: must be a base64 32-byte Ed25519 seed"]);
+    }
+    expect(issuesFor({ ...VALID, ATTESTER_SEED: seed })).toEqual([
+      "ATTESTER_SECRET_KEY: set ATTESTER_SECRET_KEY or ATTESTER_SEED, not both",
+    ]);
+  });
+
+  it("defaults the app URL to Render's service URL", () => {
+    const render = { ...VALID, NEXT_PUBLIC_APP_URL: undefined, RENDER_EXTERNAL_URL: "https://midpoint-x.onrender.com" };
+    expect(parseServerEnv(render).NEXT_PUBLIC_APP_URL).toBe("https://midpoint-x.onrender.com");
   });
 
   it("keeps the browser on the signer's cluster", () => {
@@ -70,7 +99,7 @@ describe("parseServerEnv", () => {
 
   it("treats empty values as unset", () => {
     expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_URL: "", UPSTASH_REDIS_REST_TOKEN: " " })).toEqual([]);
-    expect(issuesFor({ ...VALID, ATTESTER_SECRET_KEY: "" })).toEqual(["ATTESTER_SECRET_KEY: is required"]);
+    expect(issuesFor({ ...VALID, ATTESTER_SECRET_KEY: "" })).toEqual(["ATTESTER_SECRET_KEY: is required (or ATTESTER_SEED)"]);
   });
 
   it("requires Postgres only in production, with Upstash optional", () => {
@@ -78,13 +107,11 @@ describe("parseServerEnv", () => {
     expect(issuesFor(dev)).toEqual([]);
     expect(issuesFor({ ...dev, NODE_ENV: "production" })).toEqual(["DATABASE_URL: is required in production"]);
     // Upstash alone does not hold the attestation log.
-    expect(issuesFor({ ...VALID, DATABASE_URL: undefined, NODE_ENV: "production" })).toEqual([
-      "DATABASE_URL: is required in production",
-    ]);
+    expect(issuesFor({ ...VALID, DATABASE_URL: undefined, NODE_ENV: "production" })).toEqual(["DATABASE_URL: is required in production"]);
     // Postgres alone also holds the rate limits.
-    expect(
-      issuesFor({ ...VALID, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined, NODE_ENV: "production" }),
-    ).toEqual([]);
+    expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined, NODE_ENV: "production" })).toEqual(
+      [],
+    );
     expect(issuesFor({ ...VALID, NODE_ENV: "production" })).toEqual([]);
     expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_TOKEN: undefined })).toEqual([
       "UPSTASH_REDIS_REST_TOKEN: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set together",
