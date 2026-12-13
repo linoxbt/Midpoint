@@ -1,5 +1,5 @@
-//! Writes packages/core/test/fixtures/accounts.json: real mint, deal and
-//! config accounts created on LiteSVM, each with the field values Rust reads
+//! Writes packages/core/test/fixtures/accounts.json: real mint, deal, bid
+//! and config accounts created on LiteSVM, each with the field values Rust reads
 //! from it. The TypeScript decoders (packages/core/src/solana.ts) must read
 //! the same values from the same bytes.
 //!
@@ -111,6 +111,44 @@ fn deal_entry(env: &Env, name: &str, key: &Pubkey) -> Value {
     })
 }
 
+fn bid_entry(env: &Env, name: &str, key: &Pubkey) -> Value {
+    let acct = env.svm.get_account(key).unwrap();
+    let b = env.bid(key);
+    let status = match b.status {
+        DealStatus::Open => "Open",
+        DealStatus::Settled => "Settled",
+        DealStatus::Cancelled => "Cancelled",
+    };
+    json!({
+        "name": name,
+        "address": key.to_string(),
+        "owner": acct.owner.to_string(),
+        "dataBase64": b64(&acct.data),
+        "expected": {
+            "version": b.version,
+            "buyer": b.buyer.to_string(),
+            "bidId": b.bid_id.to_string(),
+            "allowedSeller": opt(b.allowed_seller),
+            "tokenMint": b.token_mint.to_string(),
+            "tokenProgram": b.token_program.to_string(),
+            "tokenDecimals": b.token_decimals,
+            "tokenAmount": b.token_amount.to_string(),
+            "maxPaymentUsdc": b.max_payment_usdc.to_string(),
+            "discountBps": b.discount_bps,
+            "createdAt": b.created_at.to_string(),
+            "expiresAt": b.expires_at.to_string(),
+            "status": status,
+            "seller": b.seller.to_string(),
+            "paymentUsdc": b.payment_usdc.to_string(),
+            "priceUsdE18": b.price_usd_e18.to_string(),
+            "attestationDigestHex": b.attestation_digest.iter().map(|x| format!("{x:02x}")).collect::<String>(),
+            "settledAt": b.settled_at.to_string(),
+            "bump": b.bump,
+            "vaultBump": b.vault_bump,
+        }
+    })
+}
+
 #[test]
 fn write_core_fixtures() {
     let mut env = Env::new();
@@ -164,6 +202,25 @@ fn write_core_fixtures() {
     let args = env.args(ONE_USD_E18);
     assert_ok(&env.take(&d2, &settled_deal, &b, 1_000 * USDC, &args));
 
+    // An open bid with a named seller, and a filled one.
+    let s1 = env.bidder_with(MintSpec::token2022(9), 5_000 * USDC);
+    env.seal(&s1);
+    let mut bp = BidParams::new(env.now(), 2_000_000_000_000, 1_500 * USDC);
+    bp.bid_id = 3;
+    bp.discount_bps = 400;
+    bp.allowed_seller = Some(Pubkey::new_unique());
+    assert_ok(&env.create_bid(&s1, &bp));
+    let open_bid = bid_pda(&s1.buyer.pubkey(), 3);
+
+    let s2 = env.bidder_with(MintSpec::classic(6), 5_000 * USDC);
+    let f2 = env.filler_for(&s2, 1_000_000_000);
+    env.seal(&s2);
+    let bp2 = BidParams::new(env.now(), 1_000_000_000, 1_100 * USDC);
+    assert_ok(&env.create_bid(&s2, &bp2));
+    let filled_bid = bid_pda(&s2.buyer.pubkey(), 1);
+    let args = env.args(ONE_USD_E18);
+    assert_ok(&env.fill_bid(&s2, &filled_bid, &f2, 1_000 * USDC, &args));
+
     let config = env.svm.get_account(&config_pda()).unwrap();
     let c = env.config();
     let doc = json!({
@@ -174,6 +231,10 @@ fn write_core_fixtures() {
         "deals": [
             deal_entry(&env, "open-named-buyer", &open_deal),
             deal_entry(&env, "settled", &settled_deal),
+        ],
+        "bids": [
+            bid_entry(&env, "open-named-seller", &open_bid),
+            bid_entry(&env, "filled", &filled_bid),
         ],
         "config": {
             "address": config_pda().to_string(),

@@ -63,6 +63,44 @@ pub struct Deal {
     pub vault_bump: u8,
 }
 
+/// A buy order: the buyer escrows USDC for `token_amount` of a token at a
+/// discount to the attested price, and any seller (or the named one) fills
+/// it. PDA seeds: [b"bid", buyer, bid_id.to_le_bytes()]. Mirrors `Deal` with
+/// the sides swapped, and like a deal it is never closed.
+#[account]
+#[derive(InitSpace)]
+pub struct Bid {
+    /// Layout version, `BID_VERSION`.
+    pub version: u8,
+    pub buyer: Pubkey,
+    pub bid_id: u64,
+    /// None = any seller may fill.
+    pub allowed_seller: Option<Pubkey>,
+    pub token_mint: Pubkey,
+    /// SPL Token or Token-2022 program that owns `token_mint`.
+    pub token_program: Pubkey,
+    pub token_decimals: u8,
+    /// Token base units wanted; a fill delivers exactly this many.
+    pub token_amount: u64,
+    /// USDC base units escrowed: the most the buyer will pay.
+    pub max_payment_usdc: u64,
+    /// Discount to the reference price the buyer asks for, in basis points.
+    pub discount_bps: u16,
+    /// Clock::unix_timestamp at creation. Bound into every attestation.
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub status: DealStatus,
+    // Settlement record: zero until Settled.
+    pub seller: Pubkey,
+    pub payment_usdc: u64,
+    pub price_usd_e18: u128,
+    /// sha256 of the 232-byte attestation message.
+    pub attestation_digest: [u8; 32],
+    pub settled_at: i64,
+    pub bump: u8,
+    pub vault_bump: u8,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +138,12 @@ mod tests {
             + 1; // vault_bump
         assert_eq!(Deal::INIT_SPACE, expected);
         assert_eq!(Deal::INIT_SPACE, 272);
+    }
+
+    #[test]
+    fn bid_layout_matches_deal_size() {
+        // Same fields as Deal with the sides swapped: one decoder shape.
+        assert_eq!(Bid::INIT_SPACE, 272);
     }
 
     #[test]

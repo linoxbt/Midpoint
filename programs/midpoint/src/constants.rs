@@ -36,6 +36,9 @@ pub const BPS_DENOMINATOR: u32 = 10_000;
 /// Deal account layout version.
 pub const DEAL_VERSION: u8 = 1;
 
+/// Bid account layout version.
+pub const BID_VERSION: u8 = 1;
+
 /// Domain tag at offset 0 of every attestation message.
 pub const DOMAIN_TAG: [u8; 16] = *b"MIDPOINT_ATTEST\0";
 
@@ -46,6 +49,8 @@ pub const DOMAIN_TAG: [u8; 16] = *b"MIDPOINT_ATTEST\0";
 pub const CONFIG_SEED: &[u8] = b"config";
 pub const DEAL_SEED: &[u8] = b"deal";
 pub const VAULT_SEED: &[u8] = b"vault";
+pub const BID_SEED: &[u8] = b"bid";
+pub const BID_VAULT_SEED: &[u8] = b"bid_vault";
 
 // ---------------------------------------------------------------------------
 // Cluster constants: exactly one of the mainnet, devnet and localnet features

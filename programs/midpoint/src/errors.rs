@@ -66,4 +66,6 @@ pub enum MidpointError {
     // Appended after the spec's list; codes above never move.
     #[msg("Address must not be the default (all-zero) public key")]
     ZeroAddress,
+    #[msg("Signer is not the seller this bid allows")]
+    SellerNotAllowed,
 }

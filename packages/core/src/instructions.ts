@@ -11,7 +11,16 @@ import { sha256 } from "@noble/hashes/sha2.js";
 
 import { base58Decode } from "./base58";
 import type { AttestationArgs } from "./message";
-import { ASSOCIATED_TOKEN_PROGRAM_ID, associatedTokenAddress, configPda, dealPda, findProgramAddress, vaultPda } from "./pda";
+import {
+  ASSOCIATED_TOKEN_PROGRAM_ID,
+  associatedTokenAddress,
+  bidPda,
+  bidVaultPda,
+  configPda,
+  dealPda,
+  findProgramAddress,
+  vaultPda,
+} from "./pda";
 import { SPL_TOKEN_PROGRAM_ID } from "./solana";
 
 export interface AccountMeta {
@@ -253,6 +262,100 @@ export function cancel(p: { programId: string; seller: string; deal: string; tok
 }
 
 // ---------------------------------------------------------------------------
+// Bids: the buyer escrows USDC, a seller fills at the attested price
+// ---------------------------------------------------------------------------
+
+export interface CreateBidParams {
+  programId: string;
+  buyer: string;
+  bidId: bigint;
+  tokenMint: string;
+  usdcMint: string;
+  tokenAmount: bigint;
+  maxPaymentUsdc: bigint;
+  discountBps: number;
+  expiresAt: bigint;
+  allowedSeller: string | null;
+}
+
+export function createBid(p: CreateBidParams): Instruction {
+  const [bid] = bidPda(p.programId, p.buyer, p.bidId);
+  const d = ix("create_bid")
+    .u64(p.bidId)
+    .u64(p.tokenAmount)
+    .u64(p.maxPaymentUsdc)
+    .u16(p.discountBps)
+    .i64(p.expiresAt);
+  d.option(p.allowedSeller, (v) => d.pubkey(v));
+  return {
+    programId: p.programId,
+    keys: [
+      signer(p.buyer),
+      r(configPda(p.programId)[0]),
+      w(bid),
+      r(p.tokenMint),
+      r(p.usdcMint),
+      w(bidVaultPda(p.programId, bid)[0]),
+      w(associatedTokenAddress(p.buyer, p.usdcMint, SPL_TOKEN_PROGRAM_ID)),
+      r(SPL_TOKEN_PROGRAM_ID),
+      r(SYSTEM_PROGRAM_ID),
+    ],
+    data: d.done(),
+  };
+}
+
+export interface FillBidParams {
+  programId: string;
+  seller: string;
+  bid: string;
+  buyer: string;
+  tokenMint: string;
+  tokenProgram: string;
+  usdcMint: string;
+  minProceedsUsdc: bigint;
+  args: AttestationArgs;
+}
+
+export function fillBid(p: FillBidParams): Instruction {
+  return {
+    programId: p.programId,
+    keys: [
+      signer(p.seller),
+      r(configPda(p.programId)[0]),
+      w(p.bid),
+      w(p.buyer),
+      r(p.tokenMint),
+      w(bidVaultPda(p.programId, p.bid)[0]),
+      w(associatedTokenAddress(p.seller, p.tokenMint, p.tokenProgram)),
+      w(associatedTokenAddress(p.buyer, p.tokenMint, p.tokenProgram)),
+      r(p.usdcMint),
+      w(associatedTokenAddress(p.seller, p.usdcMint, SPL_TOKEN_PROGRAM_ID)),
+      w(associatedTokenAddress(p.buyer, p.usdcMint, SPL_TOKEN_PROGRAM_ID)),
+      r(p.tokenProgram),
+      r(SPL_TOKEN_PROGRAM_ID),
+      r(INSTRUCTIONS_SYSVAR_ID),
+    ],
+    data: ix("fill_bid").u64(p.minProceedsUsdc).bytes(encodeAttestationArgs(p.args)).done(),
+  };
+}
+
+export function cancelBid(p: { programId: string; buyer: string; bid: string; usdcMint: string }): Instruction {
+  return {
+    programId: p.programId,
+    keys: [
+      signer(p.buyer),
+      r(configPda(p.programId)[0]),
+      w(p.bid),
+      w(bidVaultPda(p.programId, p.bid)[0]),
+      r(p.usdcMint),
+      w(associatedTokenAddress(p.buyer, p.usdcMint, SPL_TOKEN_PROGRAM_ID)),
+      r(SPL_TOKEN_PROGRAM_ID),
+    ],
+    data: ix("cancel_bid").done(),
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Ed25519, associated token accounts, compute budget
 // ---------------------------------------------------------------------------
 
@@ -329,5 +432,22 @@ export function takeTransactionInstructions(
     createAssociatedTokenAccountIdempotent({ payer: p.buyer, owner: p.seller, mint: p.usdcMint, tokenProgram: SPL_TOKEN_PROGRAM_ID }),
     ed25519Verify(p.attesterPubkey, p.signature, p.message),
     take(p),
+  ];
+}
+
+/**
+ * The full `fill_bid` transaction body: compute budget, idempotent ATA
+ * creation (buyer's token account, seller's USDC account, both paid by the
+ * seller), Ed25519 verify, fill_bid. The verify must sit immediately before.
+ */
+export function fillBidTransactionInstructions(
+  p: FillBidParams & { attesterPubkey: Uint8Array; signature: Uint8Array; message: Uint8Array; computeUnits?: number },
+): Instruction[] {
+  return [
+    setComputeUnitLimit(p.computeUnits ?? 120_000),
+    createAssociatedTokenAccountIdempotent({ payer: p.seller, owner: p.buyer, mint: p.tokenMint, tokenProgram: p.tokenProgram }),
+    createAssociatedTokenAccountIdempotent({ payer: p.seller, owner: p.seller, mint: p.usdcMint, tokenProgram: SPL_TOKEN_PROGRAM_ID }),
+    ed25519Verify(p.attesterPubkey, p.signature, p.message),
+    fillBid(p),
   ];
 }

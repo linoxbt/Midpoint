@@ -25,13 +25,13 @@ use anchor_spl::token_2022::spl_token_2022::extension::ExtensionType;
 use anchor_spl::token_2022::spl_token_2022::instruction::AuthorityType;
 use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 use litesvm::LiteSVM;
-use midpoint::attestation::{build_message, encode_message, AttestationArgs};
+use midpoint::attestation::{build_bid_message, build_message, encode_message, AttestationArgs};
 use midpoint::constants::{
-    CONFIG_SEED, DEAL_SEED, METHOD_CANDLE_ESTIMATE, USDC_DECIMALS, USDC_MINT, VAULT_SEED,
-    WINDOW_SECS,
+    BID_SEED, BID_VAULT_SEED, CONFIG_SEED, DEAL_SEED, METHOD_CANDLE_ESTIMATE, USDC_DECIMALS,
+    USDC_MINT, VAULT_SEED, WINDOW_SECS,
 };
 use midpoint::errors::MidpointError;
-use midpoint::state::{Config, Deal};
+use midpoint::state::{Bid, Config, Deal};
 use solana_account::Account;
 pub use solana_instruction_error::InstructionError;
 use solana_keypair::Keypair;
@@ -692,6 +692,168 @@ impl Env {
         }
     }
 
+    // -----------------------------------------------------------------------
+    // Bids
+    // -----------------------------------------------------------------------
+
+    pub fn bid(&self, key: &Pubkey) -> Bid {
+        let a = self.svm.get_account(key).expect("bid exists");
+        Bid::try_deserialize(&mut &a.data[..]).unwrap()
+    }
+
+    pub fn create_bid_ix(&self, s: &BidSetup, p: &BidParams) -> Instruction {
+        let bid = bid_pda(&s.buyer.pubkey(), p.bid_id);
+        Instruction {
+            program_id: midpoint::ID,
+            accounts: midpoint::accounts::CreateBid {
+                buyer: s.buyer.pubkey(),
+                config: config_pda(),
+                bid,
+                token_mint: s.mint.key,
+                usdc_mint: USDC_MINT,
+                vault: bid_vault_pda(&bid),
+                buyer_usdc: s.buyer_usdc,
+                usdc_token_program: spl_token::ID,
+                system_program: anchor_lang::system_program::ID,
+            }
+            .to_account_metas(None),
+            data: midpoint::instruction::CreateBid {
+                bid_id: p.bid_id,
+                token_amount: p.token_amount,
+                max_payment_usdc: p.max_payment_usdc,
+                discount_bps: p.discount_bps,
+                expires_at: p.expires_at,
+                allowed_seller: p.allowed_seller,
+            }
+            .data(),
+        }
+    }
+
+    pub fn create_bid(&mut self, s: &BidSetup, p: &BidParams) -> TxResult {
+        let ix = self.create_bid_ix(s, p);
+        let buyer = s.buyer.insecure_clone();
+        self.send(&[ix], &[&buyer])
+    }
+
+    pub fn cancel_bid_ix(&self, s: &BidSetup, bid: &Pubkey, signer: &Pubkey) -> Instruction {
+        Instruction {
+            program_id: midpoint::ID,
+            accounts: midpoint::accounts::CancelBid {
+                buyer: *signer,
+                config: config_pda(),
+                bid: *bid,
+                vault: bid_vault_pda(bid),
+                usdc_mint: USDC_MINT,
+                buyer_usdc: s.buyer_usdc,
+                usdc_token_program: spl_token::ID,
+            }
+            .to_account_metas(None),
+            data: midpoint::instruction::CancelBid {}.data(),
+        }
+    }
+
+    pub fn cancel_bid(&mut self, s: &BidSetup, bid: &Pubkey) -> TxResult {
+        let ix = self.cancel_bid_ix(s, bid, &s.buyer.pubkey());
+        let buyer = s.buyer.insecure_clone();
+        self.send(&[ix], &[&buyer])
+    }
+
+    pub fn fill_bid_ix(
+        &self,
+        s: &BidSetup,
+        bid: &Pubkey,
+        f: &FillerSetup,
+        min_proceeds_usdc: u64,
+        args: &AttestationArgs,
+    ) -> Instruction {
+        Instruction {
+            program_id: midpoint::ID,
+            accounts: midpoint::accounts::FillBid {
+                seller: f.seller.pubkey(),
+                config: config_pda(),
+                bid: *bid,
+                buyer: s.buyer.pubkey(),
+                token_mint: s.mint.key,
+                vault: bid_vault_pda(bid),
+                seller_token_account: f.tokens,
+                buyer_token_account: s.buyer_tokens,
+                usdc_mint: USDC_MINT,
+                seller_usdc: f.usdc,
+                buyer_usdc: s.buyer_usdc,
+                token_program: s.mint.program,
+                usdc_token_program: spl_token::ID,
+                instructions: INSTRUCTIONS_SYSVAR,
+            }
+            .to_account_metas(None),
+            data: midpoint::instruction::FillBid {
+                min_proceeds_usdc,
+                args: args.clone(),
+            }
+            .data(),
+        }
+    }
+
+    /// The message `fill_bid` will rebuild for `bid`, from on-chain state.
+    pub fn bid_message_for(&self, bid: &Pubkey, args: &AttestationArgs) -> [u8; 232] {
+        build_bid_message(bid, &self.bid(bid), args)
+    }
+
+    /// Attester-signed verify instruction, then `fill_bid`.
+    pub fn fill_bid(
+        &mut self,
+        s: &BidSetup,
+        bid: &Pubkey,
+        f: &FillerSetup,
+        min_proceeds_usdc: u64,
+        args: &AttestationArgs,
+    ) -> TxResult {
+        let msg = self.bid_message_for(bid, args);
+        let verify = ed25519_ix(&self.attester, &msg);
+        let fill = self.fill_bid_ix(s, bid, f, min_proceeds_usdc, args);
+        let seller = f.seller.insecure_clone();
+        self.send(&[verify, fill], &[&seller])
+    }
+
+    /// A buyer with `usdc` USDC and an empty token account for a fresh mint.
+    /// The mint authority stays live so `filler_for` can mint sellers their
+    /// tokens; `seal` revokes it, as the spec asks, before the bid is created.
+    pub fn bidder_with(&mut self, spec: MintSpec, usdc: u64) -> BidSetup {
+        let mut no_revoke = spec;
+        no_revoke.revoke_mint_authority = false;
+        let mint = self.create_mint(no_revoke);
+        let buyer = self.funded();
+        let buyer_tokens = self.create_token_account(&mint, &buyer.pubkey());
+        let buyer_usdc = self.usdc_account_with(&buyer.pubkey(), usdc);
+        BidSetup {
+            buyer,
+            mint,
+            buyer_tokens,
+            buyer_usdc,
+            revoke: spec.revoke_mint_authority,
+        }
+    }
+
+    /// A seller holding `tokens` of the bid's mint and an empty USDC account.
+    /// Call before `seal` (which revokes the mint authority).
+    pub fn filler_for(&mut self, s: &BidSetup, tokens: u64) -> FillerSetup {
+        let seller = self.funded();
+        let tokens = self.token_account_with(&s.mint, &seller.pubkey(), tokens);
+        let usdc = self.usdc_account_with(&seller.pubkey(), 0);
+        FillerSetup {
+            seller,
+            tokens,
+            usdc,
+        }
+    }
+
+    /// Revokes the bid mint's authority, if the spec asked for it, once every
+    /// seller has been minted their tokens.
+    pub fn seal(&mut self, s: &BidSetup) {
+        if s.revoke {
+            self.revoke_mint_authority(&s.mint);
+        }
+    }
+
     /// An attestation valid right now for any deal.
     pub fn args(&self, price_usd_e18: u128) -> AttestationArgs {
         let now = self.now();
@@ -807,6 +969,44 @@ impl DealParams {
     }
 }
 
+pub struct BidSetup {
+    pub buyer: Keypair,
+    pub mint: TestMint,
+    pub buyer_tokens: Pubkey,
+    pub buyer_usdc: Pubkey,
+    pub revoke: bool,
+}
+
+pub struct FillerSetup {
+    pub seller: Keypair,
+    pub tokens: Pubkey,
+    pub usdc: Pubkey,
+}
+
+#[derive(Debug, Clone)]
+pub struct BidParams {
+    pub bid_id: u64,
+    pub token_amount: u64,
+    pub max_payment_usdc: u64,
+    pub discount_bps: u16,
+    pub expires_at: i64,
+    pub allowed_seller: Option<Pubkey>,
+}
+
+impl BidParams {
+    /// One day from `now`, no discount, open to any seller.
+    pub fn new(now: i64, token_amount: u64, max_payment_usdc: u64) -> Self {
+        Self {
+            bid_id: 1,
+            token_amount,
+            max_payment_usdc,
+            discount_bps: 0,
+            expires_at: now + 86_400,
+            allowed_seller: None,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Addresses
 // ---------------------------------------------------------------------------
@@ -825,6 +1025,18 @@ pub fn deal_pda(seller: &Pubkey, deal_id: u64) -> Pubkey {
 
 pub fn vault_pda(deal: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[VAULT_SEED, deal.as_ref()], &midpoint::ID).0
+}
+
+pub fn bid_pda(buyer: &Pubkey, bid_id: u64) -> Pubkey {
+    Pubkey::find_program_address(
+        &[BID_SEED, buyer.as_ref(), &bid_id.to_le_bytes()],
+        &midpoint::ID,
+    )
+    .0
+}
+
+pub fn bid_vault_pda(bid: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(&[BID_VAULT_SEED, bid.as_ref()], &midpoint::ID).0
 }
 
 pub fn program_data_address() -> Pubkey {

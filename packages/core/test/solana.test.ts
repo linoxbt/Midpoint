@@ -8,6 +8,7 @@ import {
   accountDiscriminator,
   base64ToBytes,
   checkMintRules,
+  decodeBid,
   decodeConfig,
   decodeDeal,
   parseMint,
@@ -37,6 +38,7 @@ const fixtures = JSON.parse(
     extensions: number[];
   }>[];
   deals: Fixture<Record<string, unknown>>[];
+  bids: Fixture<Record<string, unknown>>[];
   config: Fixture<Record<string, unknown>>;
 };
 
@@ -170,6 +172,47 @@ describe("decodeDeal and decodeConfig match the program", () => {
     expect(() => decodeDeal(base64ToBytes(fixtures.config.dataBase64))).toThrow(/not a Deal/);
     expect(() => decodeDeal(deal.subarray(0, 60))).toThrow(/truncated/);
     expect(Buffer.from(accountDiscriminator("Deal")).toString("hex")).toBe(Buffer.from(deal.subarray(0, 8)).toString("hex"));
+  });
+});
+
+describe("decodeBid matches the program", () => {
+  it.each(fixtures.bids.map((b) => [b.name, b] as const))("%s", (_name, f) => {
+    const b = decodeBid(base64ToBytes(f.dataBase64));
+    const e = f.expected;
+    expect(b.version).toBe(e.version);
+    expect(b.buyer).toBe(e.buyer);
+    expect(b.bidId.toString()).toBe(e.bidId);
+    expect(b.allowedSeller).toBe(e.allowedSeller);
+    expect(b.tokenMint).toBe(e.tokenMint);
+    expect(b.tokenProgram).toBe(e.tokenProgram);
+    expect(b.tokenDecimals).toBe(e.tokenDecimals);
+    expect(b.tokenAmount.toString()).toBe(e.tokenAmount);
+    expect(b.maxPaymentUsdc.toString()).toBe(e.maxPaymentUsdc);
+    expect(b.discountBps).toBe(e.discountBps);
+    expect(b.createdAt.toString()).toBe(e.createdAt);
+    expect(b.expiresAt.toString()).toBe(e.expiresAt);
+    expect(b.status).toBe(e.status);
+    expect(b.seller).toBe(e.seller);
+    expect(b.paymentUsdc.toString()).toBe(e.paymentUsdc);
+    expect(b.priceUsdE18.toString()).toBe(e.priceUsdE18);
+    expect(Buffer.from(b.attestationDigest).toString("hex")).toBe(e.attestationDigestHex);
+    expect(b.settledAt.toString()).toBe(e.settledAt);
+    expect(b.bump).toBe(e.bump);
+    expect(b.vaultBump).toBe(e.vaultBump);
+  });
+
+  it("covers an open bid with a named seller and a filled one", () => {
+    expect(fixtures.bids.map((b) => b.expected.status).sort()).toEqual(["Open", "Settled"]);
+    expect(fixtures.bids.map((b) => b.expected.allowedSeller === null).sort()).toEqual([false, true]);
+  });
+
+  it("does not confuse bids and deals", () => {
+    const bid = base64ToBytes(fixtures.bids[0]!.dataBase64);
+    const deal = base64ToBytes(fixtures.deals[0]!.dataBase64);
+    expect(bid.length).toBe(deal.length);
+    expect(() => decodeDeal(bid)).toThrow(/not a Deal/);
+    expect(() => decodeBid(deal)).toThrow(/not a Bid/);
+    expect(() => decodeBid(bid.subarray(0, 60))).toThrow(/truncated/);
   });
 });
 

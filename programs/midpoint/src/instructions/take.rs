@@ -18,11 +18,8 @@ use anchor_spl::token_interface::{
 };
 
 use super::vault::vault_balance;
-use crate::attestation::{build_message, message_digest, AttestationArgs};
-use crate::constants::{
-    CONFIG_SEED, DEAL_SEED, MAX_ATTESTATION_TTL_SECS, MAX_FUTURE_SKEW_SECS, METHOD_CANDLE_ESTIMATE,
-    VAULT_SEED, WINDOW_SECS,
-};
+use crate::attestation::{build_message, check_terms, message_digest, AttestationArgs};
+use crate::constants::{CONFIG_SEED, DEAL_SEED, VAULT_SEED};
 use crate::ed25519::verify_attestation_ix;
 use crate::errors::MidpointError;
 use crate::events::DealSettled;
@@ -123,28 +120,7 @@ pub fn handle_take(ctx: Context<Take>, max_payment_usdc: u64, args: AttestationA
     )?;
 
     // 4.
-    let latest_issue = now
-        .checked_add(MAX_FUTURE_SKEW_SECS)
-        .ok_or(MidpointError::AttestationFromFuture)?;
-    require!(
-        args.issued_at <= latest_issue,
-        MidpointError::AttestationFromFuture
-    );
-    require!(now < args.expires_at, MidpointError::AttestationExpired);
-    let ttl = args
-        .expires_at
-        .checked_sub(args.issued_at)
-        .ok_or(MidpointError::AttestationTtlTooLong)?;
-    require!(
-        ttl <= MAX_ATTESTATION_TTL_SECS,
-        MidpointError::AttestationTtlTooLong
-    );
-    require!(
-        args.method == METHOD_CANDLE_ESTIMATE
-            && args.window_secs == WINDOW_SECS
-            && args.pool_count >= 1,
-        MidpointError::UnsupportedMethod
-    );
+    check_terms(now, &args)?;
 
     // 5.
     let payment = payment_usdc(
@@ -185,7 +161,12 @@ pub fn handle_take(ctx: Context<Take>, max_payment_usdc: u64, args: AttestationA
     let signer = &[seeds];
     // The whole balance, not just token_amount: tokens anyone sent to the
     // vault would otherwise block the close below and lock the deal.
-    let delivered = vault_balance(&ctx.accounts.vault, deal, &ctx.accounts.deal.key())?;
+    let delivered = vault_balance(
+        &ctx.accounts.vault,
+        &deal.token_program,
+        &deal.token_mint,
+        &ctx.accounts.deal.key(),
+    )?;
     token_interface::transfer_checked(
         CpiContext::new_with_signer(
             ctx.accounts.token_program.key(),

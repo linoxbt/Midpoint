@@ -404,6 +404,7 @@ export function accountDiscriminator(name: string): Uint8Array {
 }
 
 export const DEAL_DISCRIMINATOR = accountDiscriminator("Deal");
+export const BID_DISCRIMINATOR = accountDiscriminator("Bid");
 const CONFIG_DISCRIMINATOR = accountDiscriminator("Config");
 
 function checkDiscriminator(data: Uint8Array, expected: Uint8Array, name: string): void {
@@ -473,6 +474,77 @@ export function decodeDeal(data: Uint8Array): DealAccount {
     expiresAt,
     status,
     buyer: r.pubkey(),
+    paymentUsdc: r.u64(),
+    priceUsdE18: r.u128(),
+    attestationDigest: r.bytes(32).slice(),
+    settledAt: r.i64(),
+    bump: r.u8(),
+    vaultBump: r.u8(),
+  };
+}
+
+/**
+ * A buy order: the buyer escrowed `maxPaymentUsdc` for `tokenAmount` at
+ * `discountBps` off the attested price. Same layout as Deal with the sides
+ * swapped (see programs/midpoint/src/state.rs).
+ */
+export interface BidAccount {
+  version: number;
+  buyer: string;
+  bidId: bigint;
+  allowedSeller: string | null;
+  tokenMint: string;
+  tokenProgram: string;
+  tokenDecimals: number;
+  tokenAmount: bigint;
+  maxPaymentUsdc: bigint;
+  discountBps: number;
+  createdAt: bigint;
+  expiresAt: bigint;
+  status: DealStatus;
+  seller: string;
+  paymentUsdc: bigint;
+  priceUsdE18: bigint;
+  attestationDigest: Uint8Array;
+  settledAt: bigint;
+  bump: number;
+  vaultBump: number;
+}
+
+export function decodeBid(data: Uint8Array): BidAccount {
+  checkDiscriminator(data, BID_DISCRIMINATOR, "Bid");
+  const r = new Reader(data.subarray(8));
+  const version = r.u8();
+  if (version !== 1) throw new DecodeError(`unsupported Bid version ${version}`);
+  const buyer = r.pubkey();
+  const bidId = r.u64();
+  const allowedSeller = r.optionPubkey();
+  const tokenMint = r.pubkey();
+  const tokenProgram = r.pubkey();
+  const tokenDecimals = r.u8();
+  const tokenAmount = r.u64();
+  const maxPaymentUsdc = r.u64();
+  const discountBps = r.u16();
+  const createdAt = r.i64();
+  const expiresAt = r.i64();
+  const statusByte = r.u8();
+  const status = DEAL_STATUSES[statusByte];
+  if (status === undefined) throw new DecodeError(`invalid bid status ${statusByte}`);
+  return {
+    version,
+    buyer,
+    bidId,
+    allowedSeller,
+    tokenMint,
+    tokenProgram,
+    tokenDecimals,
+    tokenAmount,
+    maxPaymentUsdc,
+    discountBps,
+    createdAt,
+    expiresAt,
+    status,
+    seller: r.pubkey(),
     paymentUsdc: r.u64(),
     priceUsdE18: r.u128(),
     attestationDigest: r.bytes(32).slice(),

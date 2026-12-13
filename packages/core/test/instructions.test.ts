@@ -12,6 +12,10 @@ import { describe, expect, it } from "vitest";
 import { base58Decode, base58Encode } from "../src/base58";
 import {
   cancel,
+  cancelBid,
+  createBid,
+  fillBid,
+  fillBidTransactionInstructions,
   createAssociatedTokenAccountIdempotent,
   createDeal,
   discriminator,
@@ -25,8 +29,8 @@ import {
   takeTransactionInstructions,
 } from "../src/instructions";
 import type { AttestationArgs } from "../src/message";
-import { associatedTokenAddress, configPda, createProgramAddress, dealPda, isOnCurve, vaultPda } from "../src/pda";
-import { decodeDeal, SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "../src/solana";
+import { associatedTokenAddress, bidPda, bidVaultPda, configPda, createProgramAddress, dealPda, isOnCurve, vaultPda } from "../src/pda";
+import { decodeBid, decodeDeal, SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "../src/solana";
 
 interface IdlAccount {
   name: string;
@@ -46,6 +50,7 @@ const fixtures = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/accou
   programId: string;
   config: { address: string };
   deals: { name: string; address: string; dataBase64: string }[];
+  bids: { name: string; address: string; dataBase64: string }[];
 };
 
 const PROGRAM = idl.address;
@@ -128,6 +133,13 @@ describe("PDAs", () => {
       expect(address).toBe(f.address);
       expect(bump).toBe(deal.bump);
       expect(vaultPda(PROGRAM, address)[1]).toBe(deal.vaultBump);
+    }
+    for (const f of fixtures.bids) {
+      const bid = decodeBid(Uint8Array.from(Buffer.from(f.dataBase64, "base64")));
+      const [address, bump] = bidPda(PROGRAM, bid.buyer, bid.bidId);
+      expect(address).toBe(f.address);
+      expect(bump).toBe(bid.bump);
+      expect(bidVaultPda(PROGRAM, address)[1]).toBe(bid.vaultBump);
     }
   });
 
@@ -219,8 +231,100 @@ describe("Midpoint instructions match the IDL", () => {
     expectMatchesIdl("cancel", built, {});
   });
 
+  it("create_bid, with and without a named seller", () => {
+    for (const allowedSeller of [null, ADDR(9)]) {
+      const p = {
+        programId: PROGRAM,
+        buyer: ADDR(1),
+        bidId: 0x0123456789abcdefn,
+        tokenMint: ADDR(2),
+        usdcMint: ADDR(5),
+        tokenAmount: 987_654_321n,
+        maxPaymentUsdc: 7_000_000n,
+        discountBps: 450,
+        expiresAt: 1_797_091_140n,
+        allowedSeller,
+      };
+      const built = createBid(p);
+      expectMatchesIdl("create_bid", built, {
+        bid_id: p.bidId,
+        token_amount: p.tokenAmount,
+        max_payment_usdc: p.maxPaymentUsdc,
+        discount_bps: p.discountBps,
+        expires_at: p.expiresAt,
+        allowed_seller: allowedSeller,
+      });
+      const [bid] = bidPda(PROGRAM, p.buyer, p.bidId);
+      expect(built.keys[2]!.pubkey).toBe(bid);
+      expect(built.keys[5]!.pubkey).toBe(bidVaultPda(PROGRAM, bid)[0]);
+      expect(built.keys[6]!.pubkey).toBe(associatedTokenAddress(p.buyer, p.usdcMint, SPL_TOKEN_PROGRAM_ID));
+    }
+  });
+
+  it("fill_bid", () => {
+    const built = fillBid({
+      programId: PROGRAM,
+      seller: ADDR(1),
+      bid: ADDR(2),
+      buyer: ADDR(3),
+      tokenMint: ADDR(4),
+      tokenProgram: TOKEN_2022_PROGRAM_ID,
+      usdcMint: ADDR(5),
+      minProceedsUsdc: 42_000_000n,
+      args: attestation,
+    });
+    expectMatchesIdl("fill_bid", built, { min_proceeds_usdc: 42_000_000n, args: attestationIdl });
+    expect(built.keys[5]!.pubkey).toBe(bidVaultPda(PROGRAM, ADDR(2))[0]);
+    expect(built.keys[6]!.pubkey).toBe(associatedTokenAddress(ADDR(1), ADDR(4), TOKEN_2022_PROGRAM_ID));
+    expect(built.keys[7]!.pubkey).toBe(associatedTokenAddress(ADDR(3), ADDR(4), TOKEN_2022_PROGRAM_ID));
+    expect(built.keys[9]!.pubkey).toBe(associatedTokenAddress(ADDR(1), ADDR(5), SPL_TOKEN_PROGRAM_ID));
+    expect(built.keys[10]!.pubkey).toBe(associatedTokenAddress(ADDR(3), ADDR(5), SPL_TOKEN_PROGRAM_ID));
+  });
+
+  it("cancel_bid", () => {
+    const built = cancelBid({ programId: PROGRAM, buyer: ADDR(1), bid: ADDR(2), usdcMint: ADDR(5) });
+    expectMatchesIdl("cancel_bid", built, {});
+    expect(built.keys[3]!.pubkey).toBe(bidVaultPda(PROGRAM, ADDR(2))[0]);
+  });
+
+  it("orders the fill_bid transaction: compute budget, two ATAs paid by the seller, verify, fill", () => {
+    const list = fillBidTransactionInstructions({
+      programId: PROGRAM,
+      seller: ADDR(1),
+      bid: ADDR(2),
+      buyer: ADDR(3),
+      tokenMint: ADDR(4),
+      tokenProgram: SPL_TOKEN_PROGRAM_ID,
+      usdcMint: ADDR(5),
+      minProceedsUsdc: 1n,
+      args: attestation,
+      attesterPubkey: new Uint8Array(32).fill(1),
+      signature: new Uint8Array(64),
+      message: new Uint8Array(232),
+    });
+    expect(list.map((i) => i.programId)).toEqual([
+      "ComputeBudget111111111111111111111111111111",
+      "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+      "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+      "Ed25519SigVerify111111111111111111111111111",
+      PROGRAM,
+    ]);
+    expect(list[1]!.keys[0]!.pubkey).toBe(ADDR(1));
+    expect(list[1]!.keys[1]!.pubkey).toBe(associatedTokenAddress(ADDR(3), ADDR(4), SPL_TOKEN_PROGRAM_ID));
+    expect(list[2]!.keys[1]!.pubkey).toBe(associatedTokenAddress(ADDR(1), ADDR(5), SPL_TOKEN_PROGRAM_ID));
+  });
+
   it("covers every instruction in the IDL", () => {
-    expect(idl.instructions.map((i) => i.name).sort()).toEqual(["cancel", "create_deal", "initialize_config", "set_config", "take"]);
+    expect(idl.instructions.map((i) => i.name).sort()).toEqual([
+      "cancel",
+      "cancel_bid",
+      "create_bid",
+      "create_deal",
+      "fill_bid",
+      "initialize_config",
+      "set_config",
+      "take",
+    ]);
   });
 });
 

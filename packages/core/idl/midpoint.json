@@ -101,6 +101,265 @@
       "args": []
     },
     {
+      "name": "cancel_bid",
+      "docs": [
+        "The buyer recovers the escrowed USDC. Allowed while paused and after expiry."
+      ],
+      "discriminator": [
+        40,
+        243,
+        190,
+        217,
+        208,
+        253,
+        86,
+        206
+      ],
+      "accounts": [
+        {
+          "name": "buyer",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "bid"
+          ]
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "bid",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "bid.buyer",
+                "account": "Bid"
+              },
+              {
+                "kind": "account",
+                "path": "bid.bid_id",
+                "account": "Bid"
+              }
+            ]
+          }
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "`vault_balance`, after the status check."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  100,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "bid"
+              }
+            ]
+          }
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "buyer_usdc",
+          "writable": true
+        },
+        {
+          "name": "usdc_token_program",
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "create_bid",
+      "docs": [
+        "The buyer escrows `max_payment_usdc` to buy `token_amount` at a discount."
+      ],
+      "discriminator": [
+        234,
+        10,
+        213,
+        160,
+        52,
+        26,
+        91,
+        142
+      ],
+      "accounts": [
+        {
+          "name": "buyer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "bid",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "buyer"
+              },
+              {
+                "kind": "arg",
+                "path": "bid_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "token_mint",
+          "docs": [
+            "never holds this token; the rules keep sellers from filling with a",
+            "token someone else can freeze, mint or tax."
+          ]
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "USDC escrow, owned by the bid PDA. Anchor's `init` also handles an",
+            "address someone pre-funded with lamports."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  100,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "bid"
+              }
+            ]
+          }
+        },
+        {
+          "name": "buyer_usdc",
+          "writable": true
+        },
+        {
+          "name": "usdc_token_program",
+          "docs": [
+            "USDC lives under classic SPL Token on every cluster."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "bid_id",
+          "type": "u64"
+        },
+        {
+          "name": "token_amount",
+          "type": "u64"
+        },
+        {
+          "name": "max_payment_usdc",
+          "type": "u64"
+        },
+        {
+          "name": "discount_bps",
+          "type": "u16"
+        },
+        {
+          "name": "expires_at",
+          "type": "i64"
+        },
+        {
+          "name": "allowed_seller",
+          "type": {
+            "option": "pubkey"
+          }
+        }
+      ]
+    },
+    {
       "name": "create_deal",
       "docs": [
         "The seller escrows `token_amount` and sets a minimum USDC price."
@@ -229,6 +488,163 @@
           "name": "allowed_buyer",
           "type": {
             "option": "pubkey"
+          }
+        }
+      ]
+    },
+    {
+      "name": "fill_bid",
+      "docs": [
+        "A seller fills the bid at the attested price, receiving at least `min_proceeds_usdc`."
+      ],
+      "discriminator": [
+        246,
+        88,
+        106,
+        75,
+        0,
+        9,
+        167,
+        159
+      ],
+      "accounts": [
+        {
+          "name": "seller",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "bid",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "bid.buyer",
+                "account": "Bid"
+              },
+              {
+                "kind": "account",
+                "path": "bid.bid_id",
+                "account": "Bid"
+              }
+            ]
+          }
+        },
+        {
+          "name": "buyer",
+          "writable": true,
+          "relations": [
+            "bid"
+          ]
+        },
+        {
+          "name": "token_mint",
+          "relations": [
+            "bid"
+          ]
+        },
+        {
+          "name": "vault",
+          "docs": [
+            "`vault_balance`, after the status check: a filled or cancelled bid's",
+            "vault is closed, and replays must fail with `DealNotOpen`."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  98,
+                  105,
+                  100,
+                  95,
+                  118,
+                  97,
+                  117,
+                  108,
+                  116
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "bid"
+              }
+            ]
+          }
+        },
+        {
+          "name": "seller_token_account",
+          "writable": true
+        },
+        {
+          "name": "buyer_token_account",
+          "writable": true
+        },
+        {
+          "name": "usdc_mint"
+        },
+        {
+          "name": "seller_usdc",
+          "writable": true
+        },
+        {
+          "name": "buyer_usdc",
+          "writable": true
+        },
+        {
+          "name": "token_program"
+        },
+        {
+          "name": "usdc_token_program",
+          "docs": [
+            "USDC lives under classic SPL Token on every cluster."
+          ],
+          "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+        },
+        {
+          "name": "instructions",
+          "address": "Sysvar1nstructions1111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "min_proceeds_usdc",
+          "type": "u64"
+        },
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "AttestationArgs"
+            }
           }
         }
       ]
@@ -516,6 +932,19 @@
   ],
   "accounts": [
     {
+      "name": "Bid",
+      "discriminator": [
+        143,
+        246,
+        48,
+        245,
+        42,
+        145,
+        180,
+        88
+      ]
+    },
+    {
       "name": "Config",
       "discriminator": [
         155,
@@ -543,6 +972,45 @@
     }
   ],
   "events": [
+    {
+      "name": "BidCancelled",
+      "discriminator": [
+        175,
+        52,
+        76,
+        11,
+        201,
+        1,
+        205,
+        65
+      ]
+    },
+    {
+      "name": "BidCreated",
+      "discriminator": [
+        197,
+        135,
+        149,
+        136,
+        71,
+        130,
+        31,
+        39
+      ]
+    },
+    {
+      "name": "BidFilled",
+      "discriminator": [
+        23,
+        209,
+        42,
+        132,
+        169,
+        239,
+        136,
+        46
+      ]
+    },
     {
       "name": "ConfigUpdated",
       "discriminator": [
@@ -746,6 +1214,11 @@
       "code": 6029,
       "name": "ZeroAddress",
       "msg": "Address must not be the default (all-zero) public key"
+    },
+    {
+      "code": 6030,
+      "name": "SellerNotAllowed",
+      "msg": "Signer is not the seller this bid allows"
     }
   ],
   "types": [
@@ -813,6 +1286,234 @@
           {
             "name": "expires_at",
             "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Bid",
+      "docs": [
+        "A buy order: the buyer escrows USDC for `token_amount` of a token at a",
+        "discount to the attested price, and any seller (or the named one) fills",
+        "it. PDA seeds: [b\"bid\", buyer, bid_id.to_le_bytes()]. Mirrors `Deal` with",
+        "the sides swapped, and like a deal it is never closed."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "version",
+            "docs": [
+              "Layout version, `BID_VERSION`."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "buyer",
+            "type": "pubkey"
+          },
+          {
+            "name": "bid_id",
+            "type": "u64"
+          },
+          {
+            "name": "allowed_seller",
+            "docs": [
+              "None = any seller may fill."
+            ],
+            "type": {
+              "option": "pubkey"
+            }
+          },
+          {
+            "name": "token_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "token_program",
+            "docs": [
+              "SPL Token or Token-2022 program that owns `token_mint`."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "token_decimals",
+            "type": "u8"
+          },
+          {
+            "name": "token_amount",
+            "docs": [
+              "Token base units wanted; a fill delivers exactly this many."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "max_payment_usdc",
+            "docs": [
+              "USDC base units escrowed: the most the buyer will pay."
+            ],
+            "type": "u64"
+          },
+          {
+            "name": "discount_bps",
+            "docs": [
+              "Discount to the reference price the buyer asks for, in basis points."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "created_at",
+            "docs": [
+              "Clock::unix_timestamp at creation. Bound into every attestation."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          },
+          {
+            "name": "status",
+            "type": {
+              "defined": {
+                "name": "DealStatus"
+              }
+            }
+          },
+          {
+            "name": "seller",
+            "type": "pubkey"
+          },
+          {
+            "name": "payment_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "price_usd_e18",
+            "type": "u128"
+          },
+          {
+            "name": "attestation_digest",
+            "docs": [
+              "sha256 of the 232-byte attestation message."
+            ],
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "settled_at",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          },
+          {
+            "name": "vault_bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BidCancelled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bid",
+            "type": "pubkey"
+          },
+          {
+            "name": "buyer",
+            "type": "pubkey"
+          },
+          {
+            "name": "refund_usdc",
+            "docs": [
+              "USDC base units returned: the vault's whole balance."
+            ],
+            "type": "u64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BidCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bid",
+            "type": "pubkey"
+          },
+          {
+            "name": "buyer",
+            "type": "pubkey"
+          },
+          {
+            "name": "mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "token_amount",
+            "type": "u64"
+          },
+          {
+            "name": "max_payment_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "discount_bps",
+            "type": "u16"
+          },
+          {
+            "name": "expires_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "BidFilled",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "bid",
+            "type": "pubkey"
+          },
+          {
+            "name": "seller",
+            "type": "pubkey"
+          },
+          {
+            "name": "payment_usdc",
+            "type": "u64"
+          },
+          {
+            "name": "price_usd_e18",
+            "type": "u128"
+          },
+          {
+            "name": "attestation_digest",
+            "type": {
+              "array": [
+                "u8",
+                32
+              ]
+            }
+          },
+          {
+            "name": "refund_usdc",
+            "docs": [
+              "USDC base units returned to the buyer: the vault's balance minus the payment."
+            ],
+            "type": "u64"
           }
         ]
       }

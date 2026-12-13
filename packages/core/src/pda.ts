@@ -1,6 +1,6 @@
 /**
  * Program-derived addresses: Solana's find_program_address, and Midpoint's
- * three PDAs (config, deal, vault). Seeds mirror programs/midpoint/src/constants.rs
+ * PDAs (config, deal and its vault, bid and its USDC vault). Seeds mirror programs/midpoint/src/constants.rs
  * and the IDL; test/instructions.test.ts checks both.
  */
 import { ed25519 } from "@noble/curves/ed25519.js";
@@ -15,6 +15,8 @@ const MAX_SEEDS = 16;
 export const CONFIG_SEED = new TextEncoder().encode("config");
 export const DEAL_SEED = new TextEncoder().encode("deal");
 export const VAULT_SEED = new TextEncoder().encode("vault");
+export const BID_SEED = new TextEncoder().encode("bid");
+export const BID_VAULT_SEED = new TextEncoder().encode("bid_vault");
 
 function key(name: string, value: string): Uint8Array {
   const bytes = base58Decode(value);
@@ -71,6 +73,14 @@ export function dealPda(programId: string, seller: string, dealId: bigint): [str
 
 export function vaultPda(programId: string, deal: string): [string, number] {
   return findProgramAddress([VAULT_SEED, key("deal", deal)], programId);
+}
+
+export function bidPda(programId: string, buyer: string, bidId: bigint): [string, number] {
+  return findProgramAddress([BID_SEED, key("buyer", buyer), u64Le(bidId)], programId);
+}
+
+export function bidVaultPda(programId: string, bid: string): [string, number] {
+  return findProgramAddress([BID_VAULT_SEED, key("bid", bid)], programId);
 }
 
 /** The associated token account of `owner` for `mint` under `tokenProgram`. */

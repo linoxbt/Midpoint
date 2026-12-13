@@ -30,8 +30,12 @@
 
 use anchor_lang::prelude::*;
 
-use crate::constants::{DOMAIN_TAG, GENESIS_HASH, MESSAGE_LEN, MESSAGE_VERSION};
-use crate::state::Deal;
+use crate::constants::{
+    DOMAIN_TAG, GENESIS_HASH, MAX_ATTESTATION_TTL_SECS, MAX_FUTURE_SKEW_SECS, MESSAGE_LEN,
+    MESSAGE_VERSION, METHOD_CANDLE_ESTIMATE, WINDOW_SECS,
+};
+use crate::errors::MidpointError;
+use crate::state::{Bid, Deal};
 
 /// What the attester vouches for. Passed to `take` alongside the Ed25519
 /// verify instruction that signs the message built from it.
@@ -145,6 +149,48 @@ pub fn build_message(deal_key: &Pubkey, deal: &Deal, args: &AttestationArgs) -> 
 }
 
 /// SHA-256 of a message, recorded on the deal as `attestation_digest`.
+/// The message for a bid: the same layout, with the bid PDA in the "deal"
+/// field. Bid and deal PDAs come from different seeds, so a signature for one
+/// can never verify for the other.
+pub fn build_bid_message(bid_key: &Pubkey, bid: &Bid, args: &AttestationArgs) -> [u8; MESSAGE_LEN] {
+    encode_message(
+        &GENESIS_HASH,
+        &crate::ID,
+        bid_key,
+        &bid.token_mint,
+        bid.created_at,
+        args,
+    )
+}
+
+/// Timing, method, window and pool-count rules every settlement applies to
+/// a verified attestation (`take` step 4, `fill_bid` step 4).
+pub fn check_terms(now: i64, args: &AttestationArgs) -> Result<()> {
+    let latest_issue = now
+        .checked_add(MAX_FUTURE_SKEW_SECS)
+        .ok_or(MidpointError::AttestationFromFuture)?;
+    require!(
+        args.issued_at <= latest_issue,
+        MidpointError::AttestationFromFuture
+    );
+    require!(now < args.expires_at, MidpointError::AttestationExpired);
+    let ttl = args
+        .expires_at
+        .checked_sub(args.issued_at)
+        .ok_or(MidpointError::AttestationTtlTooLong)?;
+    require!(
+        ttl <= MAX_ATTESTATION_TTL_SECS,
+        MidpointError::AttestationTtlTooLong
+    );
+    require!(
+        args.method == METHOD_CANDLE_ESTIMATE
+            && args.window_secs == WINDOW_SECS
+            && args.pool_count >= 1,
+        MidpointError::UnsupportedMethod
+    );
+    Ok(())
+}
+
 pub fn message_digest(message: &[u8; MESSAGE_LEN]) -> [u8; 32] {
     solana_sha256_hasher::hash(message).to_bytes()
 }

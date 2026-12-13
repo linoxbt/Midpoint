@@ -57,7 +57,12 @@ pub fn handle_cancel(ctx: Context<Cancel>) -> Result<()> {
     let seeds: &[&[u8]] = &[DEAL_SEED, seller.as_ref(), &deal_id, &[deal.bump]];
     let signer = &[seeds];
     // The whole balance, so tokens sent to the vault cannot block the close.
-    let returned = vault_balance(&ctx.accounts.vault, deal, &ctx.accounts.deal.key())?;
+    let returned = vault_balance(
+        &ctx.accounts.vault,
+        &deal.token_program,
+        &deal.token_mint,
+        &ctx.accounts.deal.key(),
+    )?;
 
     token_interface::transfer_checked(
         CpiContext::new_with_signer(

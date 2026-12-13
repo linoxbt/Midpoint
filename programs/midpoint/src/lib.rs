@@ -6,6 +6,10 @@
 //! signs a reference price built from CoinGecko pool data; `take` verifies
 //! that Ed25519 signature and swaps atomically only if both limits hold.
 //!
+//! The reverse direction is a bid: the buyer escrows USDC for an amount of a
+//! token at a discount, and a seller fills it at an attested price with
+//! `fill_bid`, under the same signature and timing rules as `take`.
+//!
 //! Build features: exactly one of `mainnet`, `devnet`, `localnet` (default),
 //! plus optional `token2022`.
 
@@ -101,5 +105,41 @@ pub mod midpoint {
     /// The seller recovers the escrowed tokens. Allowed while paused and after expiry.
     pub fn cancel(ctx: Context<Cancel>) -> Result<()> {
         instructions::handle_cancel(ctx)
+    }
+
+    /// The buyer escrows `max_payment_usdc` to buy `token_amount` at a discount.
+    #[allow(clippy::too_many_arguments)]
+    pub fn create_bid(
+        ctx: Context<CreateBid>,
+        bid_id: u64,
+        token_amount: u64,
+        max_payment_usdc: u64,
+        discount_bps: u16,
+        expires_at: i64,
+        allowed_seller: Option<Pubkey>,
+    ) -> Result<()> {
+        instructions::handle_create_bid(
+            ctx,
+            bid_id,
+            token_amount,
+            max_payment_usdc,
+            discount_bps,
+            expires_at,
+            allowed_seller,
+        )
+    }
+
+    /// A seller fills the bid at the attested price, receiving at least `min_proceeds_usdc`.
+    pub fn fill_bid(
+        ctx: Context<FillBid>,
+        min_proceeds_usdc: u64,
+        args: AttestationArgs,
+    ) -> Result<()> {
+        instructions::handle_fill_bid(ctx, min_proceeds_usdc, args)
+    }
+
+    /// The buyer recovers the escrowed USDC. Allowed while paused and after expiry.
+    pub fn cancel_bid(ctx: Context<CancelBid>) -> Result<()> {
+        instructions::handle_cancel_bid(ctx)
     }
 }
