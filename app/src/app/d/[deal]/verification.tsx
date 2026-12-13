@@ -98,11 +98,11 @@ export function Verification({ address, deal, cfg }: { address: string; deal: De
                       <span aria-label={mark.label} className={`font-semibold ${mark.className}`}>
                         {mark.glyph}
                       </span>
-                      <div>
+                      <div className="min-w-0">
                         <p className={step.status === "fail" ? "text-fail" : ""}>
                           {i + 1}. {step.label}
                         </p>
-                        <p className="text-sm break-words text-slate">{step.detail}</p>
+                        <p className="text-sm text-slate [overflow-wrap:anywhere]">{step.detail}</p>
                       </div>
                     </li>
                   );

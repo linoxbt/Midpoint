@@ -15,7 +15,7 @@ import { provenanceOf } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { usePublicConfig } from "@/components/providers";
 import { SavingsMeter } from "@/components/savings-meter";
-import { SettlementSlip } from "@/components/settlement-slip";
+import { SettlementSlip, Stamp, type StampTone } from "@/components/settlement-slip";
 import { WalletButton } from "@/components/wallet-button";
 import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
 import { type AttestRejectedBody, fetchPreview, isRejected, type PreviewBody, requestAttestation } from "@/lib/api";
@@ -246,16 +246,18 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
   }
 
   const statusLabel = deal.status !== "Open" ? deal.status : expired ? "Expired" : "Open";
-  const statusClass = statusLabel === "Open" ? "text-pass" : statusLabel === "Settled" ? "text-ink" : "text-slate";
+  const statusTone: StampTone =
+    statusLabel === "Open" ? "pass" : statusLabel === "Settled" ? "pass" : statusLabel === "Expired" ? "warn" : "slate";
+  const ticketId = `${address.slice(0, 4)}…${address.slice(-4)}`;
 
   return (
     <div className="space-y-8">
       <header className="space-y-2">
-        <div className="flex flex-wrap items-baseline gap-x-3">
-          <h1 className="text-3xl font-semibold tracking-tight">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <h1 className="font-mono text-3xl font-medium tracking-tight">
             {formatUnits(deal.tokenAmount, deal.tokenDecimals)} {symbol}
           </h1>
-          <span className={`font-medium ${statusClass}`}>{statusLabel}</span>
+          <Stamp label={statusLabel} tone={statusTone} />
         </div>
         <p className="text-sm text-slate">
           Deal <Address value={address} /> by seller <Address value={deal.seller} />
@@ -264,7 +266,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
 
       {deal.status === "Settled" ? (
         <>
-          <SettledSummary deal={deal} />
+          <SettledSummary deal={deal} ticketId={ticketId} />
           <Verification address={address} deal={deal} cfg={cfg} />
         </>
       ) : deal.status === "Cancelled" ? (
@@ -279,6 +281,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
       ) : (
         <>
           <SettlementSlip
+            ticketId={ticketId}
             seller={{
               heading: "Seller gives",
               primary: `${formatUnits(deal.tokenAmount, deal.tokenDecimals)} ${symbol}`,
@@ -400,7 +403,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
                   type="button"
                   onClick={() => void take()}
                   disabled={busy !== null || maxPayment === null || priceE18 === null}
-                  className="rounded-md bg-ink px-5 py-2.5 text-sm font-medium text-paper hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="btn-primary px-5 py-2.5 text-sm"
                 >
                   {busy === "take" ? "Signing price and settling…" : "Take deal"}
                 </button>
@@ -427,10 +430,12 @@ function Term({ label, value }: { label: string; value: ReactNode }) {
   );
 }
 
-function SettledSummary({ deal }: { deal: DealAccount }) {
+function SettledSummary({ deal, ticketId }: { deal: DealAccount; ticketId: string }) {
   return (
     <div className="space-y-4">
       <SettlementSlip
+        ticketId={ticketId}
+        stamp={{ label: "Settled", tone: "pass" }}
         seller={{
           heading: "Seller gave",
           primary: `${formatUnits(deal.tokenAmount, deal.tokenDecimals)} tokens`,

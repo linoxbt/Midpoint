@@ -249,11 +249,7 @@ function Form({ programId, appUrl, cluster }: { programId: string; appUrl: strin
             placeholder="e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
             className="min-w-0 flex-1 rounded-md border border-rule bg-surface px-3 py-2 font-mono text-sm"
           />
-          <button
-            type="submit"
-            disabled={checking}
-            className="rounded-md bg-ink px-4 py-2 text-sm font-medium whitespace-nowrap text-paper hover:opacity-90 disabled:opacity-60"
-          >
+          <button type="submit" disabled={checking} className="btn-primary px-4 py-2 text-sm whitespace-nowrap">
             {checking ? "Checking…" : "Check token"}
           </button>
         </div>
@@ -376,12 +372,7 @@ function Form({ programId, appUrl, cluster }: { programId: string; appUrl: strin
             ) : null}
             {sendError ? <p className="text-sm text-fail">{sendError}</p> : null}
             {publicKey ? (
-              <button
-                type="button"
-                onClick={() => void create()}
-                disabled={!ready || sending}
-                className="rounded-md bg-ink px-5 py-2.5 text-sm font-medium text-paper hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-              >
+              <button type="button" onClick={() => void create()} disabled={!ready || sending} className="btn-primary px-5 py-2.5 text-sm">
                 {sending ? "Waiting for your wallet…" : "Escrow tokens and create deal"}
               </button>
             ) : (
@@ -522,10 +513,7 @@ function SharePanel({ created, appUrl, cluster }: { created: Created; appUrl: st
           </dd>
         </div>
       </dl>
-      <Link
-        href={`/d/${created.deal}`}
-        className="inline-block rounded-md bg-ink px-5 py-2.5 text-sm font-medium text-paper hover:opacity-90"
-      >
+      <Link href={`/d/${created.deal}`} className="btn-primary px-5 py-2.5 text-sm">
         Open the deal page
       </Link>
     </section>

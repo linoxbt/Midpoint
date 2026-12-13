@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
 
 import { toDecimalString } from "@midpoint/core/decimal";
-import type { PoolReport } from "@midpoint/core/guards";
 import { PUMP_REPLAY } from "@midpoint/core/pump-replay";
 
 import { CoinGeckoAttribution } from "@/components/coingecko-attribution";
 import { DataBadge } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { formatPrice } from "@/lib/amounts";
-import { chartCandles, type ReplayBody, runReplay } from "@/server/services/replay";
+import { chartCandles, type ReplayBody } from "@/server/services/replay";
+
+import { direction as directionOf, pct, replayRuns, spikeRow } from "./runs";
 
 import { type ChartCandle, SpikeChart } from "./spike-chart";
 
@@ -25,21 +26,6 @@ function when(t: number): string {
   return `${day}, ${d.toISOString().slice(11, 16)} UTC`;
 }
 
-function pct(value: string | null): string {
-  return value === null ? "—" : `${(Number(value) * 100).toFixed(1)}%`;
-}
-
-function spikeRow(body: ReplayBody): PoolReport | undefined {
-  return body.guardReport.pools.find((p) => p.address === PUMP_REPLAY.event.pool);
-}
-
-/** Both runs. The recording never changes, so the result is computed once and cached. */
-async function replayRuns(): Promise<[ReplayBody, ReplayBody]> {
-  "use cache";
-  const { event } = PUMP_REPLAY;
-  return Promise.all([runReplay(PUMP_REPLAY, event.calmAt), runReplay(PUMP_REPLAY, event.spikeAt)]);
-}
-
 export default async function ReplayPage() {
   const { event } = PUMP_REPLAY;
   const [calm, spike] = await replayRuns();
@@ -53,7 +39,7 @@ export default async function ReplayPage() {
     return { t: c.timestamp, close, closeN: Number(close), volumeUsd: Number(toDecimalString(c.volume, 2)) };
   });
   const spikeClose = row?.liveUsd ?? null;
-  const direction = row?.liveUsd && row.estimateUsd && Number(row.liveUsd) < Number(row.estimateUsd) ? "below" : "above";
+  const direction = directionOf(row);
 
   return (
     <div className="space-y-12">
@@ -127,7 +113,7 @@ export default async function ReplayPage() {
         <h2 id="runs-h" className="text-2xl font-semibold tracking-tight">
           Two runs of the price signer&apos;s checks
         </h2>
-        <div className="grid gap-6 xl:grid-cols-2">
+        <div className="grid gap-10">
           <RunColumn
             heading={`Run 1: ${when(event.calmAt)}`}
             verdict={`Would sign at ${formatPrice(calm.guardReport.priceUsd)}`}

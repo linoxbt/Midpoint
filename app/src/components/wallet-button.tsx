@@ -56,7 +56,7 @@ function WalletMenu() {
           <div className="absolute right-0 z-20 mt-2 w-56 rounded-md border border-rule bg-surface p-1 shadow-lg">
             <button
               type="button"
-              className="w-full rounded px-3 py-2 text-left text-sm hover:bg-paper"
+              className="w-full rounded px-3 py-2 text-left text-sm hover:bg-raised"
               onClick={() => {
                 void navigator.clipboard.writeText(publicKey.toBase58());
                 setOpen(false);
@@ -66,7 +66,7 @@ function WalletMenu() {
             </button>
             <button
               type="button"
-              className="w-full rounded px-3 py-2 text-left text-sm hover:bg-paper"
+              className="w-full rounded px-3 py-2 text-left text-sm hover:bg-raised"
               onClick={() => {
                 setOpen(false);
                 void disconnect();
@@ -87,7 +87,7 @@ function WalletMenu() {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         disabled={connecting}
-        className="rounded-md bg-ink whitespace-nowrap px-3 py-1.5 text-sm font-medium text-paper hover:opacity-90 disabled:opacity-60"
+        className="btn-primary whitespace-nowrap px-3 py-1.5 text-sm"
       >
         {connecting ? "Connecting…" : "Connect wallet"}
       </button>
@@ -114,7 +114,7 @@ function WalletMenu() {
               <button
                 key={w.adapter.name}
                 type="button"
-                className="flex w-full items-center gap-3 rounded px-3 py-2 text-left text-sm hover:bg-paper"
+                className="flex w-full items-center gap-3 rounded px-3 py-2 text-left text-sm hover:bg-raised"
                 onClick={() => {
                   setOpen(false);
                   select(w.adapter.name);

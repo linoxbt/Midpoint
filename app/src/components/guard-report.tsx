@@ -4,6 +4,7 @@ import { formatPrice } from "@/lib/amounts";
 
 import { CoinGeckoAttribution } from "./coingecko-attribution";
 import { type DataProvenance, DataBadge } from "./data-badge";
+import { Stamp } from "./settlement-slip";
 
 const GUARD_ROWS: { key: keyof GuardReport["guards"]; title: string }[] = [
   { key: "guard1Liquidity", title: "Enough liquidity" },
@@ -26,10 +27,10 @@ const POOL_REASONS: Record<PoolReason, string> = {
   deviation: "Live price strayed over 8%",
 };
 
-const STATUS_STYLE: Record<GuardResult["status"], { label: string; className: string }> = {
-  pass: { label: "Pass", className: "text-pass" },
-  fail: { label: "Fail", className: "text-fail" },
-  skipped: { label: "Not run", className: "text-slate" },
+const STATUS_STYLE: Record<GuardResult["status"], { label: string; className: string; mark: string }> = {
+  pass: { label: "Pass", className: "border-pass/40 bg-pass/10 text-pass", mark: "✓" },
+  fail: { label: "Fail", className: "border-fail/40 bg-fail/10 text-fail", mark: "✕" },
+  skipped: { label: "Not run", className: "border-rule-strong text-slate", mark: "–" },
 };
 
 function usd(value: string | null, digits = 0): string {
@@ -71,10 +72,10 @@ export function GuardReportView({
 }) {
   const accepted = report.decision === "accepted";
   return (
-    <section aria-label={title} className="rounded-lg border border-rule bg-surface">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-rule px-5 py-4">
+    <section aria-label={title} className="overflow-hidden rounded-xl border border-rule-strong bg-surface">
+      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-rule bg-raised/50 px-5 py-3.5">
         <h3 className="font-semibold">{title}</h3>
-        <span className={`text-sm font-medium ${accepted ? "text-pass" : "text-fail"}`}>{accepted ? "Passed" : "Refused"}</span>
+        <Stamp label={accepted ? "Passed" : "Refused"} tone={accepted ? "pass" : "fail"} />
         <span className="ml-auto">
           <DataBadge provenance={provenance} />
         </span>
@@ -87,18 +88,18 @@ export function GuardReportView({
           <dl className="grid gap-4 sm:grid-cols-3">
             <div>
               <dt className="text-xs text-slate">Midpoint reference price</dt>
-              <dd className="mt-0.5 text-xl font-semibold tabular-nums">{formatPrice(report.priceUsd)}</dd>
+              <dd className="mt-1 font-mono text-xl font-medium tracking-tight tabular-nums">{formatPrice(report.priceUsd)}</dd>
               <dd className="text-xs text-slate">Our calculation from CoinGecko data</dd>
             </div>
             <div>
               <dt className="text-xs text-slate">Liquidity counted</dt>
-              <dd className="mt-0.5 text-xl font-semibold tabular-nums">
+              <dd className="mt-1 font-mono text-xl font-medium tracking-tight tabular-nums">
                 {report.liquidityUsdCents === null ? "—" : usd((Number(report.liquidityUsdCents) / 100).toString())}
               </dd>
             </div>
             <div>
               <dt className="text-xs text-slate">Pools used</dt>
-              <dd className="mt-0.5 text-xl font-semibold tabular-nums">{report.poolCount}</dd>
+              <dd className="mt-1 font-mono text-xl font-medium tracking-tight tabular-nums">{report.poolCount}</dd>
             </div>
           </dl>
         ) : (
@@ -116,14 +117,19 @@ export function GuardReportView({
           </ul>
         ) : null}
 
-        <ul className="divide-y divide-rule border-y border-rule">
+        <ul className="divide-y divide-rule overflow-hidden rounded-lg border border-rule">
           {GUARD_ROWS.map(({ key, title: name }) => {
             const g = report.guards[key];
             const s = STATUS_STYLE[g.status];
             return (
-              <li key={key} className="grid gap-1 py-2.5 text-sm sm:grid-cols-[12rem_4rem_1fr] sm:gap-4">
+              <li key={key} className="grid items-start gap-1.5 px-4 py-3 text-sm sm:grid-cols-[11rem_5.5rem_1fr] sm:gap-4">
                 <span className="font-medium">{name}</span>
-                <span className={`font-medium ${s.className}`}>{s.label}</span>
+                <span
+                  className={`inline-flex w-fit items-center gap-1 rounded-sm border px-1.5 py-px font-mono text-[11px] ${s.className}`}
+                >
+                  <span aria-hidden>{s.mark}</span>
+                  {s.label}
+                </span>
                 <span className="text-slate">{g.detail}</span>
               </li>
             );
@@ -159,11 +165,11 @@ function PoolTable({ pools }: { pools: PoolReport[] }) {
             <th className="py-1.5 font-normal">Status</th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-rule tabular-nums">
+        <tbody className="divide-y divide-rule font-mono text-[13px] tabular-nums">
           {pools.map((p) => (
             <tr key={p.address}>
               <td className="py-2 pr-3">
-                <span className="block">{p.name ?? "Unnamed pool"}</span>
+                <span className="block font-sans text-sm">{p.name ?? "Unnamed pool"}</span>
                 <span className="block font-mono text-[11px] text-slate" title={p.address}>
                   {p.dex ? `${p.dex} ` : ""}
                   {p.address.slice(0, 4)}…{p.address.slice(-4)}
@@ -173,7 +179,7 @@ function PoolTable({ pools }: { pools: PoolReport[] }) {
               <td className="py-2 pr-3 text-right">{formatPrice(p.estimateUsd)}</td>
               <td className="py-2 pr-3 text-right">{formatPrice(p.liveUsd)}</td>
               <td className="py-2 pr-3 text-right">{percent(p.deviation)}</td>
-              <td className="py-2">
+              <td className="py-2 font-sans text-sm">
                 {p.status === "used" ? (
                   <span className="text-pass">Used</span>
                 ) : (
