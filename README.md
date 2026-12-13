@@ -81,7 +81,7 @@ All arithmetic is exact (decimal strings, never binary floats). Responses are
 cached for 15 seconds; each attestation costs at most six CoinGecko calls.
 
 **The Pump Test** (`/replay`) runs a real spike through the same code: Punch on
-PumpSwap, 11 Dec 2026. At 08:03 UTC the guards would sign at $0.0006234; at
+PumpSwap, 11 Dec 2026. At 08:03 UTC the guards would sign at $0.0006233; at
 08:13 UTC the pool closed 210.6% above its estimate and they refuse. The page is
 labelled HISTORICAL REPLAY and cannot sign.
 
@@ -164,9 +164,9 @@ allowed on mainnet.
   on the verification page but does not gate signing.
 - **Not audited.** No independent audit or fuzzing yet. Deployed with small
   amounts only.
-- **Replay data** in `/replay` comes from GeckoTerminal's public API, which
-  serves the same data as CoinGecko's onchain API; pool reserves and the mint
-  account there are current, not historical.
+- **Replay data** in `/replay` was recorded from CoinGecko's Pro API. Pool
+  reserves and the mint account there are the values at recording time, not
+  historical.
 
 ## Screenshots
 

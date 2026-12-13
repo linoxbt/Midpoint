@@ -35,9 +35,10 @@ of the program's token2022 build apply (`token2022Build: true`).
   token rules (guard 4).
 - `token2022Build`: which program build's token rules apply.
 
-Source: GeckoTerminal's public API, which is CoinGecko's on-chain data served
-in the same JSON:API format as CoinGecko's `/onchain` endpoints. Re-record
-from CoinGecko itself once an API key is available.
+Source: CoinGecko's Pro API (`/onchain` endpoints), recorded with
+`pnpm --filter @midpoint/scripts record-replay --source coingecko`. The file
+holds responses only; the API key is sent in a request header and is never
+stored.
 
 Pool reserves, pool age and the mint account are the values at recording
 time: CoinGecko has no history for them. Candles and prices are historical.

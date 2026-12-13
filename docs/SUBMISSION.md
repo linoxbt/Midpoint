@@ -13,6 +13,7 @@ for 20:00 UTC.
 - [x] "Powered by Coingecko API" on every screen with its data
 - [x] gitleaks: no leaks in the full history
 - [x] Mainnet deploy script, admin script, database migration runner
+- [x] Pump Test data recorded from CoinGecko's Pro API
 
 ## Left
 
@@ -23,7 +24,6 @@ for 20:00 UTC.
 | Postgres, Upstash, Vercel project | You approve, Claude sets up | See README, "Deploying the app". |
 | Mainnet deploy | You fund and approve, Claude runs | About 1.9 SOL to the mainnet deployer; choose `TOKEN2022`. |
 | One live mainnet settlement | You | $5–20 of a real long-tail token and the matching USDC. |
-| Re-record the Pump Test data through CoinGecko | Claude, once the key is set | `pnpm --filter @midpoint/scripts record-replay` |
 | Demo video, 3:00 or less | You | Follow `docs/demo-script.md`. |
 | Make the repository public | You | Run `pnpm secrets:scan` once more first. |
 | Back up keys | You | `~/midpoint-keys`, `~/midpoint-keys-mainnet`, `target/deploy/midpoint-keypair.json`: outside the repo, somewhere safe. |

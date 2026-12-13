@@ -3,12 +3,13 @@
  * minute candles each replay time needs, and the mint account, then runs the
  * replay on the recording and prints each outcome.
  *
- *   pnpm record-replay --mint <mint> --pool <pool> --spike <unix> --out <file> [--token2022]
- *   pnpm record-replay --mint <mint> --explore <from>,<to> [--token2022]
+ *   pnpm record-replay --mint <mint> --pool <pool> --spike <unix> --out <file> [--token2022] [--source coingecko]
+ *   pnpm record-replay --mint <mint> --explore <from>,<to> [--token2022] [--source coingecko]
  *
- * Responses come from GeckoTerminal's public API, which serves the same data
- * and JSON:API format as CoinGecko's /onchain endpoints. They are stored under
- * the CoinGecko URL the app would request, so the replay route serves them
+ * --source coingecko (default geckoterminal) fetches from CoinGecko's Pro API
+ * with COINGECKO_API_KEY. GeckoTerminal's public API serves the same data and
+ * JSON:API format without a key. Either way responses are stored under the
+ * CoinGecko URL the app would request, so the replay route serves them
  * through the unchanged CoinGecko client. The mint account comes from mainnet
  * public RPC. With --explore, every minute in the range is evaluated (live
  * calls, nothing written) to find the moment a guard refuses.
@@ -16,7 +17,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
-import { CoinGeckoClient, COINGECKO_PRO_BASE } from "@midpoint/core/coingecko";
+import { CoinGeckoClient, COINGECKO_KEY_HEADER, COINGECKO_PRO_BASE } from "@midpoint/core/coingecko";
 import { evaluateReplay } from "@midpoint/core/evaluate";
 import type { FetchLike } from "@midpoint/core/http";
 import { CANDLE_LIMIT, parseTokenSnapshot } from "@midpoint/core/coingecko";
@@ -33,8 +34,9 @@ import { parseArgs } from "./lib";
 
 const GECKOTERMINAL = "https://api.geckoterminal.com/api/v2/";
 const MAINNET_RPC = "https://api.mainnet-beta.solana.com";
-/** GeckoTerminal's public limit is 30 calls a minute. */
-const SPACING_MS = 3_000;
+type Source = "geckoterminal" | "coingecko";
+/** GeckoTerminal's public limit is 30 calls a minute; the Analyst plan's is 500. */
+const SPACING_MS: Record<Source, number> = { geckoterminal: 3_000, coingecko: 200 };
 
 interface Captured {
   url: string;
@@ -43,21 +45,27 @@ interface Captured {
   text: string;
 }
 
-function recordingFetch(captured: Map<string, Captured>): FetchLike {
+function recordingFetch(captured: Map<string, Captured>, source: Source): FetchLike {
   let last = 0;
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (source === "coingecko") {
+    const key = process.env.COINGECKO_API_KEY;
+    if (!key) throw new Error("--source coingecko needs COINGECKO_API_KEY");
+    headers[COINGECKO_KEY_HEADER] = key;
+  }
   return async (url) => {
     const prefix = `${COINGECKO_PRO_BASE}/onchain/`;
     if (!url.startsWith(prefix)) throw new Error(`unexpected URL ${url}`);
-    const fetchedUrl = GECKOTERMINAL + url.slice(prefix.length);
-    const wait = last + SPACING_MS - Date.now();
+    // No API key goes to GeckoTerminal: it is a public API.
+    const fetchedUrl = source === "coingecko" ? url : GECKOTERMINAL + url.slice(prefix.length);
+    const wait = last + SPACING_MS[source] - Date.now();
     if (wait > 0) await new Promise((r) => setTimeout(r, wait));
     last = Date.now();
-    // No API key goes to GeckoTerminal: it is a public API. Its rate limit is
-    // shared, so a 429 waits and retries.
-    let res = await fetch(fetchedUrl, { headers: { accept: "application/json" } });
+    // Rate limits are per minute: a 429 waits and retries.
+    let res = await fetch(fetchedUrl, { headers });
     for (let attempt = 0; res.status === 429 && attempt < 8; attempt++) {
       await new Promise((r) => setTimeout(r, 20_000));
-      res = await fetch(fetchedUrl, { headers: { accept: "application/json" } });
+      res = await fetch(fetchedUrl, { headers });
     }
     last = Date.now();
     const text = await res.text();
@@ -89,6 +97,8 @@ async function main(): Promise<void> {
   const args = parseArgs();
   const mint = args.get("mint");
   if (!mint) throw new Error("--mint is required");
+  const source = (args.get("source") ?? "geckoterminal") as Source;
+  if (source !== "geckoterminal" && source !== "coingecko") throw new Error("--source is geckoterminal or coingecko");
 
   const account = await mintAccount(mint);
   // --token2022: apply the token2022 build's rules (Token-2022 mints with metadata only).
@@ -96,7 +106,7 @@ async function main(): Promise<void> {
   const checkMint = async () => recordedMintCheck({ mint, mintAccount: account, token2022Build });
 
   const captured = new Map<string, Captured>();
-  const coingecko = new CoinGeckoClient({ apiKey: "recording", fetch: recordingFetch(captured) });
+  const coingecko = new CoinGeckoClient({ apiKey: "recording", fetch: recordingFetch(captured, source) });
   const deps = { coingecko, checkMint };
 
   const explore = args.get("explore");
@@ -140,14 +150,16 @@ async function main(): Promise<void> {
     .candlesUrl(pool, mint, spikeAt + CHART_AFTER_SECS)
     .replace(`limit=${CANDLE_LIMIT}`, `limit=${(CHART_BEFORE_SECS + CHART_AFTER_SECS) / 60}`);
   const chartCaptured = new Map<string, Captured>();
-  const res = await recordingFetch(chartCaptured)(chartUrl, { headers: {}, signal: AbortSignal.timeout(30_000) });
+  const res = await recordingFetch(chartCaptured, source)(chartUrl, { headers: {}, signal: AbortSignal.timeout(30_000) });
   if (res.status !== 200) throw new Error(`chart candles: HTTP ${res.status}`);
   const chart = chartCaptured.get(chartUrl)!;
 
   const recording: ReplayRecording = {
     version: REPLAY_RECORDING_VERSION,
     source:
-      "GeckoTerminal public API (CoinGecko's onchain data, same JSON:API format as CoinGecko /onchain); mint account from mainnet public RPC",
+      source === "coingecko"
+        ? "CoinGecko Pro API (/onchain endpoints); mint account from mainnet public RPC"
+        : "GeckoTerminal public API (CoinGecko's onchain data, same JSON:API format as CoinGecko /onchain); mint account from mainnet public RPC",
     mint,
     token2022Build,
     event: {
