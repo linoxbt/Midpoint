@@ -51,9 +51,11 @@ export interface AttestDeps {
   logError?: (e: unknown) => void;
 }
 
-export interface AttestRequest {
+interface AttestRequest {
   body: unknown;
   ip: string;
+  /** The per-IP limiter key; Blink POSTs budget per IP and deal instead. */
+  limitKey?: string;
 }
 
 const DEAL_WINDOW_MS = RATE_LIMITS.ATTEST_PER_DEAL_WINDOW_SECS * 1000;
@@ -63,12 +65,18 @@ const IN_PROGRESS_RETRY_SECS = 2;
 const cacheKey = (deal: string) => `attest:result:${deal}`;
 const lockKey = (deal: string) => `attest:lock:${deal}`;
 
-/** `{"deal": "<address>"}` or `{"bid": "<address>"}`; which one it is, the chain decides. */
+/**
+ * `{"deal": "<address>"}` or `{"bid": "<address>"}`; which one it is, the chain
+ * decides. Exactly one of the two, and nothing else.
+ */
 export function parseAttestBody(body: unknown): string {
-  if (!body || typeof body !== "object" || Array.isArray(body)) {
-    throw new ApiError(400, "InvalidRequest", 'body must be a JSON object: {"deal": "<deal address>"} or {"bid": "<bid address>"}');
-  }
+  const shape = 'body must be a JSON object: {"deal": "<deal address>"} or {"bid": "<bid address>"}';
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new ApiError(400, "InvalidRequest", shape);
   const rec = body as Record<string, unknown>;
+  const keys = Object.keys(rec);
+  const unknown = keys.find((k) => k !== "deal" && k !== "bid");
+  if (unknown !== undefined) throw new ApiError(400, "InvalidRequest", `unknown field ${JSON.stringify(unknown)}; ${shape}`);
+  if (keys.length !== 1) throw new ApiError(400, "InvalidRequest", shape);
   const address = rec.deal ?? rec.bid;
   if (typeof address !== "string" || !isBase58Pubkey(address)) {
     throw new ApiError(400, "InvalidRequest", "deal (or bid) must be a base58 account address");
@@ -84,7 +92,7 @@ export async function attest(deps: AttestDeps, req: AttestRequest): Promise<Serv
     return errorResult(e, deps.logError);
   }
 
-  const ip = await deps.ipLimiter.limit(`attest:${req.ip}`);
+  const ip = await deps.ipLimiter.limit(req.limitKey ?? req.ip);
   if (!ip.ok) {
     return {
       status: 429,
@@ -226,7 +234,7 @@ async function readConfig(deps: AttestDeps): Promise<ConfigAccount> {
 }
 
 /** What signing needs from either side of the market. */
-export interface SignableOrder {
+interface SignableOrder {
   kind: "deal" | "bid";
   tokenMint: string;
   createdAt: bigint;

@@ -80,7 +80,7 @@ function deps(recordings: ReplayRecording[], over: Partial<ReplayDeps> = {}): Re
 describe("POST /api/replay", () => {
   it("replays the guards at asOf on the recording and labels the result", async () => {
     const rec = bonkRecording();
-    const res = await replay(deps([rec]), { mint: rec.mint, pool: POOL, asOf: ASOF, ip: IP });
+    const res = await replay(deps([rec]), { body: { mint: rec.mint, pool: POOL, asOf: ASOF }, ip: IP });
     expect(res.status).toBe(200);
     const body = bodyOf(res);
     expect(body.guardReport).toMatchObject({ mode: "replay", evaluatedAt: ASOF, windowEnd: ASOF, decision: "accepted" });
@@ -93,7 +93,7 @@ describe("POST /api/replay", () => {
 
   it("refuses when the spike pool's close at asOf is far above its estimate (guard 2)", async () => {
     const rec = bonkRecording({ pool: POOL, factor: 1.5 });
-    const body = bodyOf(await replay(deps([rec]), { mint: rec.mint, pool: POOL, asOf: ASOF, ip: IP }));
+    const body = bodyOf(await replay(deps([rec]), { body: { mint: rec.mint, pool: POOL, asOf: ASOF }, ip: IP }));
     expect(body.guardReport.decision).toBe("rejected");
     expect(body.guardReport.reason).toBe("guard2_excluded_share");
     const row = body.guardReport.pools.find((p: { address: string }) => p.address === POOL);
@@ -105,9 +105,9 @@ describe("POST /api/replay", () => {
     const rec = bonkRecording();
     const d = deps([rec]);
     const other = fixtureMint("classic-freeze-authority").address;
-    expect((await replay(d, { mint: other, pool: POOL, asOf: ASOF, ip: IP })).status).toBe(404);
-    expect((await replay(d, { mint: rec.mint, pool: other, asOf: ASOF, ip: IP })).status).toBe(404);
-    const late = await replay(d, { mint: rec.mint, pool: POOL, asOf: ASOF + 3600, ip: IP });
+    expect((await replay(d, { body: { mint: other, pool: POOL, asOf: ASOF }, ip: IP })).status).toBe(404);
+    expect((await replay(d, { body: { mint: rec.mint, pool: other, asOf: ASOF }, ip: IP })).status).toBe(404);
+    const late = await replay(d, { body: { mint: rec.mint, pool: POOL, asOf: ASOF + 3600 }, ip: IP });
     expect(late.status).toBe(404);
     expect(bodyOf(late).error.message).toContain(`${ASOF - 600} and ${ASOF}`);
   });
@@ -120,11 +120,14 @@ describe("POST /api/replay", () => {
       { mint: rec.mint, pool: 7, asOf: ASOF },
       { mint: rec.mint, pool: POOL, asOf: "1797090960" },
       { mint: rec.mint, pool: POOL, asOf: 1.5 },
+      { mint: rec.mint, pool: POOL, asOf: ASOF, extra: 1 },
+      [rec.mint, POOL, ASOF],
+      null,
     ]) {
-      expect((await replay(d, { ...bad, ip: IP })).status).toBe(400);
+      expect((await replay(d, { body: bad, ip: IP })).status).toBe(400);
     }
-    expect((await replay(d, { mint: rec.mint, pool: POOL, asOf: ASOF, ip: IP })).status).toBe(200);
-    expect((await replay(d, { mint: rec.mint, pool: POOL, asOf: ASOF, ip: IP })).status).toBe(429);
+    expect((await replay(d, { body: { mint: rec.mint, pool: POOL, asOf: ASOF }, ip: IP })).status).toBe(200);
+    expect((await replay(d, { body: { mint: rec.mint, pool: POOL, asOf: ASOF }, ip: IP })).status).toBe(429);
   });
 });
 
@@ -133,10 +136,10 @@ describe("the Pump Test recording", () => {
     const d = deps([PUMP_REPLAY]);
     const { mint, event } = PUMP_REPLAY;
     expect(event.calmAt).toBe(event.spikeAt - 600);
-    const calm = bodyOf(await replay(d, { mint, pool: event.pool, asOf: event.calmAt, ip: IP }));
+    const calm = bodyOf(await replay(d, { body: { mint, pool: event.pool, asOf: event.calmAt }, ip: IP }));
     expect(calm.guardReport.decision).toBe("accepted");
     expect(calm.guardReport.priceUsd).not.toBeNull();
-    const spike = bodyOf(await replay(d, { mint, pool: event.pool, asOf: event.spikeAt, ip: IP }));
+    const spike = bodyOf(await replay(d, { body: { mint, pool: event.pool, asOf: event.spikeAt }, ip: IP }));
     expect(spike.guardReport.decision).toBe("rejected");
     expect(spike.guardReport.reason).toBe("guard2_excluded_share");
     const row = spike.guardReport.pools.find((p: { address: string }) => p.address === event.pool);

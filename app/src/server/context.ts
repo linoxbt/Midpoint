@@ -29,7 +29,7 @@ import {
   upstashRedis,
 } from "./limits";
 import { type AttestationLog, memoryLog, postgresJsExecutor, type SqlExecutor, sqlLog } from "./log";
-import type { ActionDeps } from "./services/actions";
+import { type ActionDeps, BLINK_PER_IP_PER_MINUTE } from "./services/actions";
 import type { AttestDeps } from "./services/attest";
 import type { BidsDeps } from "./services/bids";
 import type { DealsDeps } from "./services/deals";
@@ -45,7 +45,7 @@ export interface ServerContext {
   jupiter: JupiterClient;
   log: AttestationLog;
   kv: KvStore;
-  limiters: { attest: RateLimiter; preview: RateLimiter; quote: RateLimiter; read: RateLimiter };
+  limiters: { attest: RateLimiter; preview: RateLimiter; quote: RateLimiter; read: RateLimiter; blink: RateLimiter };
   /** Which backends are in use, for the startup report. Never secrets. */
   backends: { log: "postgres" | "memory"; limits: "upstash" | "postgres" | "memory" };
 }
@@ -95,6 +95,7 @@ function buildContext(env: ServerEnv): ServerContext {
       preview: upstashRateLimiter(redisForLimits, "preview", PREVIEW_PER_IP_PER_MINUTE, 60),
       quote: upstashRateLimiter(redisForLimits, "quote", QUOTE_PER_IP_PER_MINUTE, 60),
       read: upstashRateLimiter(redisForLimits, "read", READ_PER_IP_PER_MINUTE, 60),
+      blink: upstashRateLimiter(redisForLimits, "blink", BLINK_PER_IP_PER_MINUTE, 60),
     };
   } else if (sqlExec) {
     // Without Upstash, the attestation log's database also holds the limits.
@@ -106,6 +107,7 @@ function buildContext(env: ServerEnv): ServerContext {
       preview: postgresRateLimiter(exec, "preview", PREVIEW_PER_IP_PER_MINUTE, 60_000),
       quote: postgresRateLimiter(exec, "quote", QUOTE_PER_IP_PER_MINUTE, 60_000),
       read: postgresRateLimiter(exec, "read", READ_PER_IP_PER_MINUTE, 60_000),
+      blink: postgresRateLimiter(exec, "blink", BLINK_PER_IP_PER_MINUTE, 60_000),
     };
   } else {
     limitsBackend = "memory";
@@ -116,6 +118,7 @@ function buildContext(env: ServerEnv): ServerContext {
       preview: memoryRateLimiter(PREVIEW_PER_IP_PER_MINUTE, 60_000),
       quote: memoryRateLimiter(QUOTE_PER_IP_PER_MINUTE, 60_000),
       read: memoryRateLimiter(READ_PER_IP_PER_MINUTE, 60_000),
+      blink: memoryRateLimiter(BLINK_PER_IP_PER_MINUTE, 60_000),
     };
   }
 
@@ -176,6 +179,7 @@ export function actionDeps(ctx: ServerContext): ActionDeps {
     appUrl: ctx.env.NEXT_PUBLIC_APP_URL.replace(/\/+$/, ""),
     attest: attestDeps(ctx),
     rpc: ctx.rpc,
+    limiter: ctx.limiters.blink,
     nowSecs,
   };
 }

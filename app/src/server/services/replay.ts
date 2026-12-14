@@ -38,11 +38,7 @@ function utc(t: number): string {
   return `${new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
 
-export interface ReplayRequest {
-  mint: unknown;
-  pool: unknown;
-  asOf: unknown;
-}
+const REPLAY_FIELDS = new Set(["mint", "pool", "asOf"]);
 
 /** The replay itself, shared by the route and the /replay page. */
 export async function runReplay(rec: ReplayRecording, asOf: number) {
@@ -75,13 +71,20 @@ export function chartCandles(rec: ReplayRecording) {
   return parseCandles(rec.chart.text);
 }
 
-export async function replay(deps: ReplayDeps, req: ReplayRequest & { ip: string }): Promise<ServiceResult> {
+/** `body` is the parsed JSON request: { mint, pool, asOf } and nothing else. */
+export async function replay(deps: ReplayDeps, req: { body: unknown; ip: string }): Promise<ServiceResult> {
   try {
-    const mint = typeof req.mint === "string" ? req.mint.trim() : "";
-    const pool = typeof req.pool === "string" ? req.pool.trim() : "";
+    if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+      throw new ApiError(400, "InvalidRequest", "the body must be a JSON object: { mint, pool, asOf }");
+    }
+    const b = req.body as Record<string, unknown>;
+    const unknown = Object.keys(b).find((k) => !REPLAY_FIELDS.has(k));
+    if (unknown !== undefined) throw new ApiError(400, "InvalidRequest", `unknown field ${JSON.stringify(unknown)}`);
+    const mint = typeof b.mint === "string" ? b.mint.trim() : "";
+    const pool = typeof b.pool === "string" ? b.pool.trim() : "";
     if (!isBase58Pubkey(mint)) throw new ApiError(400, "InvalidRequest", "mint must be a base58 account address");
     if (!isBase58Pubkey(pool)) throw new ApiError(400, "InvalidRequest", "pool must be a base58 account address");
-    const asOf = req.asOf;
+    const asOf = b.asOf;
     if (typeof asOf !== "number" || !Number.isSafeInteger(asOf) || asOf <= 0) {
       throw new ApiError(400, "InvalidRequest", "asOf must be unix seconds");
     }

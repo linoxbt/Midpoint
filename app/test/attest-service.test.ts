@@ -245,7 +245,20 @@ describe("POST /api/attest", () => {
   });
 
   it("validates the body before anything else", async () => {
-    for (const body of [null, [], "x", {}, { deal: 5 }, { deal: "not-base58!" }, { deal: "1".repeat(50) }]) {
+    for (const body of [
+      null,
+      [],
+      "x",
+      {},
+      { deal: 5 },
+      { deal: "not-base58!" },
+      { deal: "1".repeat(50) },
+      { deal: "2".repeat(1 << 20) },
+      // Exactly one of deal or bid, and nothing else.
+      { deal: OPEN_ADDRESS, bid: OPEN_ADDRESS },
+      { deal: OPEN_ADDRESS, extra: true },
+      { bid: OPEN_ADDRESS, maxPayment: "1" },
+    ]) {
       const res = await attest(h.deps, { body, ip: IP });
       expect(res.status).toBe(400);
     }

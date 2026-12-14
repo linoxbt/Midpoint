@@ -1,23 +1,17 @@
 import type { NextRequest } from "next/server";
 
+import { readJsonBody } from "@/server/body";
 import { attestDeps, getServerContext } from "@/server/context";
-import { clientIp, errorBody, jsonResponse } from "@/server/http";
+import { clientIp } from "@/server/http";
+import { handleRoute } from "@/server/route";
 import { attest } from "@/server/services/attest";
 
-/** Requests are a single deal address; anything larger is refused unread. */
+/** Requests are a single deal address; anything larger is refused unread (413). */
 const MAX_BODY_BYTES = 1024;
 
 export async function POST(request: NextRequest): Promise<Response> {
-  const text = await request.text();
-  if (text.length > MAX_BODY_BYTES) {
-    return jsonResponse({ status: 413, body: errorBody("InvalidRequest", "request body is too large") });
-  }
-  let body: unknown;
-  try {
-    body = JSON.parse(text);
-  } catch {
-    return jsonResponse({ status: 400, body: errorBody("InvalidRequest", "body must be JSON") });
-  }
-  const result = await attest(attestDeps(getServerContext()), { body, ip: clientIp(request.headers) });
-  return jsonResponse(result);
+  return handleRoute(async () => {
+    const body = await readJsonBody(request, MAX_BODY_BYTES);
+    return attest(attestDeps(getServerContext()), { body, ip: clientIp(request.headers) });
+  });
 }

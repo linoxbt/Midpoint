@@ -14,7 +14,7 @@ import type { DealAccount } from "@midpoint/core/solana";
 import { blinkUrl } from "@/lib/blink";
 import { memoryKv, memoryRateLimiter } from "@/server/limits";
 import { memoryLog } from "@/server/log";
-import { type ActionDeps, actionGet, actionOptions, actionPost } from "@/server/services/actions";
+import { type ActionDeps, actionGet, actionHeaders, actionOptions, actionPost, resetActionCache } from "@/server/services/actions";
 import { ACTIONS_JSON } from "@/app/actions.json/route";
 
 import { bodyOf } from "./support/json";
@@ -29,7 +29,8 @@ const STRANGER = base58Encode(new Uint8Array(32).fill(77));
 const BLOCKHASH = base58Encode(new Uint8Array(32).fill(5));
 const APP = "https://midpoint.example";
 
-function harness() {
+function harness(opts: { blinkPerMinute?: number; attestPerMinute?: number } = {}) {
+  resetActionCache();
   const chain = new FakeChain();
   const seed = new Uint8Array(32).fill(9);
   const signer = keypairSigner(Uint8Array.from([...seed, ...ed25519.getPublicKey(seed)]));
@@ -57,12 +58,13 @@ function harness() {
       evaluator,
       signer,
       log,
-      ipLimiter: memoryRateLimiter(100, 60_000),
+      ipLimiter: memoryRateLimiter(opts.attestPerMinute ?? 100, 60_000),
       kv: memoryKv(() => NOW * 1000),
       nowSecs: () => NOW,
       logError: () => {},
     },
     rpc: { getLatestBlockhash: async () => ({ blockhash: BLOCKHASH, lastValidBlockHeight: 100 }) },
+    limiter: memoryRateLimiter(opts.blinkPerMinute ?? 100, 60_000),
     nowSecs: () => NOW,
     logError: () => {},
   };
@@ -72,7 +74,7 @@ function harness() {
     chain.set(address, PROGRAM_ID, encodeDeal({ ...OPEN, dealId, bump, allowedBuyer: null, minProceedsUsdc: 1n, ...patch }));
     return address;
   };
-  return { deps, log, addDeal };
+  return { deps, log, addDeal, chain };
 }
 
 const CORS = (headers: Record<string, string> | undefined) => {
@@ -84,7 +86,7 @@ const CORS = (headers: Record<string, string> | undefined) => {
 describe("GET /api/actions/deal/{deal}", () => {
   it("describes an open deal with a take action that asks for the buyer's maximum", async () => {
     const { deps } = harness();
-    const res = await actionGet(deps, { deal: NAMED });
+    const res = await actionGet(deps, { deal: NAMED, ip: "1" });
     expect(res.status).toBe(200);
     CORS(res.headers);
     const body = bodyOf(res);
@@ -106,7 +108,7 @@ describe("GET /api/actions/deal/{deal}", () => {
       [{ status: "Cancelled" }, /cancelled/],
       [{ expiresAt: BigInt(NOW) }, /expired/],
     ] as const) {
-      const body = bodyOf(await actionGet(deps, { deal: addDeal(BigInt(Math.floor(Math.random() * 1e9)), patch) }));
+      const body = bodyOf(await actionGet(deps, { deal: addDeal(BigInt(Math.floor(Math.random() * 1e9)), patch), ip: "1" }));
       expect(body.disabled).toBe(true);
       expect(body.error.message).toMatch(reason);
     }
@@ -114,11 +116,11 @@ describe("GET /api/actions/deal/{deal}", () => {
 
   it("answers errors as an ActionError with the CORS headers", async () => {
     const { deps } = harness();
-    const bad = await actionGet(deps, { deal: "not-an-address" });
+    const bad = await actionGet(deps, { deal: "not-an-address", ip: "1" });
     expect(bad.status).toBe(400);
     expect(Object.keys(bodyOf(bad))).toEqual(["message"]);
     CORS(bad.headers);
-    expect((await actionGet(deps, { deal: STRANGER })).status).toBe(404);
+    expect((await actionGet(deps, { deal: STRANGER, ip: "1" })).status).toBe(404);
   });
 });
 
@@ -194,9 +196,61 @@ describe("POST /api/actions/deal/{deal}", () => {
   });
 });
 
+describe("S7: Blink rate limits before RPC", () => {
+  it("GET reads each deal from RPC at most once per cache window, and limits misses per IP", async () => {
+    const { deps, chain, addDeal } = harness({ blinkPerMinute: 2 });
+    for (let i = 0; i < 5; i++) expect((await actionGet(deps, { deal: NAMED, ip: "9" })).status).toBe(200);
+    expect(chain.reads).toBe(1);
+    // A second deal is the IP's second miss; the third is refused before any read.
+    expect((await actionGet(deps, { deal: addDeal(1007n), ip: "9" })).status).toBe(200);
+    const reads = chain.reads;
+    const limited = await actionGet(deps, { deal: addDeal(1008n), ip: "9" });
+    expect(limited.status).toBe(429);
+    expect(limited.headers?.["retry-after"]).toBeDefined();
+    CORS(limited.headers);
+    expect(Object.keys(bodyOf(limited))).toEqual(["message"]);
+    expect(chain.reads).toBe(reads);
+    // Another IP is unaffected, and cached deals still answer.
+    expect((await actionGet(deps, { deal: addDeal(1008n), ip: "10" })).status).toBe(200);
+    expect((await actionGet(deps, { deal: NAMED, ip: "9" })).status).toBe(200);
+  });
+
+  it("concurrent GETs for one deal share one RPC read", async () => {
+    const { deps, chain } = harness();
+    await Promise.all(Array.from({ length: 10 }, (_, i) => actionGet(deps, { deal: NAMED, ip: String(i) })));
+    expect(chain.reads).toBe(1);
+  });
+
+  it("POST is limited per IP before the deal is read", async () => {
+    const { deps, chain, addDeal } = harness({ blinkPerMinute: 1 });
+    const deal = addDeal(51n);
+    expect((await actionPost(deps, { deal, body: { account: STRANGER }, maxPayment: "1", ip: "5" })).status).toBe(200);
+    const reads = chain.reads;
+    const res = await actionPost(deps, { deal, body: { account: STRANGER }, maxPayment: "1", ip: "5" });
+    expect(res.status).toBe(429);
+    CORS(res.headers);
+    expect(chain.reads).toBe(reads);
+  });
+
+  it("budgets attestations per IP and deal, so one busy deal behind a proxy does not block others", async () => {
+    const { deps, addDeal } = harness({ attestPerMinute: 1 });
+    const a = addDeal(61n);
+    const b = addDeal(62n);
+    expect((await actionPost(deps, { deal: a, body: { account: STRANGER }, maxPayment: "1", ip: "proxy" })).status).toBe(200);
+    expect((await actionPost(deps, { deal: b, body: { account: STRANGER }, maxPayment: "1", ip: "proxy" })).status).toBe(200);
+  });
+
+  it("refuses unknown body fields", async () => {
+    const { deps, addDeal } = harness();
+    const res = await actionPost(deps, { deal: addDeal(71n), body: { account: STRANGER, admin: true }, maxPayment: "1", ip: "1" });
+    expect(res.status).toBe(400);
+    expect(bodyOf(res).message).toMatch(/unknown field "admin"/);
+  });
+});
+
 describe("OPTIONS, actions.json and links", () => {
   it("answers the preflight with the Actions CORS headers", () => {
-    const res = actionOptions("devnet");
+    const res = actionOptions(actionHeaders("devnet"));
     expect(res.status).toBe(204);
     CORS(res.headers);
   });

@@ -1,18 +1,19 @@
 import { connection, type NextRequest } from "next/server";
 
-import { clientIp, errorBody, jsonResponse } from "@/server/http";
+import { readJsonBody } from "@/server/body";
+import { clientIp } from "@/server/http";
 import { replayDeps } from "@/server/replay-context";
+import { handleRoute } from "@/server/route";
 import { replay } from "@/server/services/replay";
+
+/** { mint, pool, asOf } is under 200 bytes; anything over this is refused unread (413). */
+const MAX_BODY_BYTES = 1024;
 
 /** The guard engine at a past moment on a recorded market. Never signs (spec S13). */
 export async function POST(request: NextRequest): Promise<Response> {
   await connection();
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return jsonResponse({ status: 400, body: errorBody("InvalidRequest", "the body must be JSON: { mint, pool, asOf }") });
-  }
-  const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
-  return jsonResponse(await replay(replayDeps(), { mint: b.mint, pool: b.pool, asOf: b.asOf, ip: clientIp(request.headers) }));
+  return handleRoute(async () => {
+    const body = await readJsonBody(request, MAX_BODY_BYTES);
+    return replay(replayDeps(), { body, ip: clientIp(request.headers) });
+  });
 }
