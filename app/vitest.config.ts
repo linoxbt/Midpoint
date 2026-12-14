@@ -12,5 +12,8 @@ export default defineConfig({
   test: {
     include: ["test/**/*.test.ts"],
     environment: "node",
+    // PGlite boots a whole Postgres in WebAssembly per suite; on a loaded machine that alone can take over 10 s.
+    hookTimeout: 60_000,
+    testTimeout: 30_000,
   },
 });
