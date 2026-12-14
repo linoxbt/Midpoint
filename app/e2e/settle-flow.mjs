@@ -226,13 +226,8 @@ await verdict.waitFor({ timeout: 60_000 });
 const verdictText = (await verdict.textContent())?.trim() ?? "";
 await shot(buyerPage, "3-buyer-settled-verified");
 console.log(`verification: ${verdictText}`);
-const verifyProblem = verdictText === "All six checks passed." ? null : `verification page says: ${verdictText}`;
-await buyerPage.getByRole("button", { name: "Check the hashes here" }).click();
-const hashes = buyerPage.getByText(/responses hash to the values logged|match\. Mismatched/);
-await hashes.waitFor({ timeout: 30_000 });
-const hashText = (await hashes.textContent())?.trim() ?? "";
-console.log(`source hashes: ${hashText}`);
-const hashProblem = /^All \d+ responses hash/.test(hashText) ? null : `source hash check says: ${hashText}`;
+// Check 7 re-hashes the logged CoinGecko responses and re-runs the guards on them.
+const verifyProblem = verdictText === "All seven checks passed." ? null : `verification page says: ${verdictText}`;
 
 // 3. A second deal, cancelled by the seller.
 const link2 = await createDeal(sellerPage, { allowBuyer: false });
@@ -267,7 +262,6 @@ const dealInfo = await connection.getAccountInfo(new PublicKey(dealAddress), "co
 if (!dealInfo) problems.push("deal account missing after settlement");
 if (verifyProblem) problems.push(verifyProblem);
 problems.push(...blinkProblems);
-if (hashProblem) problems.push(hashProblem);
 if (errors.length) problems.push(...errors);
 
 await browser.close();
