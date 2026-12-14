@@ -2,13 +2,10 @@
 
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 
+import { shorten } from "./address";
 import { usePublicConfig } from "./providers";
-
-export function shortAddress(address: string): string {
-  return `${address.slice(0, 4)}…${address.slice(-4)}`;
-}
 
 export function WalletButton() {
   const config = usePublicConfig();
@@ -21,19 +18,38 @@ function WalletMenu() {
   const { wallets, wallet, select, disconnect, publicKey, connecting, connected } = useWallet();
   const [open, setOpen] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const menuId = useId();
 
+  // Opening moves focus into the menu; Escape closes it and returns focus to the button.
   useEffect(() => {
     if (!open) return;
-    const close = (e: MouseEvent | KeyboardEvent) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !menu.current?.contains(e.target as Node)) setOpen(false);
+    list.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
+    const onDown = (e: MouseEvent) => {
+      if (!menu.current?.contains(e.target as Node)) setOpen(false);
     };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", close);
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false);
+      trigger.current?.focus();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
     return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", close);
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
     };
   }, [open]);
+
+  // Up and down arrows move between the menu's items.
+  function onMenuKey(e: KeyboardEvent) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const items = [...(list.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+  }
 
   const available = wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
 
@@ -41,32 +57,46 @@ function WalletMenu() {
     return (
       <div ref={menu} className="relative">
         <button
+          ref={trigger}
           type="button"
           onClick={() => setOpen((v) => !v)}
+          aria-haspopup="menu"
           aria-expanded={open}
+          aria-controls={open ? menuId : undefined}
+          aria-label={`Wallet ${publicKey.toBase58()}`}
           className="flex items-center gap-2 rounded-full border border-rule bg-surface px-3 py-1.5 text-sm transition-colors duration-200 hover:border-rule-strong"
         >
           {wallet?.adapter.icon ? (
             // eslint-disable-next-line @next/next/no-img-element -- wallet icons are data: URIs supplied by the wallet
             <img src={wallet.adapter.icon} alt="" className="size-4" />
           ) : null}
-          <span className="font-mono text-[13px]">{shortAddress(publicKey.toBase58())}</span>
+          <span className="font-mono text-[13px]">{shorten(publicKey.toBase58())}</span>
         </button>
         {open ? (
-          <div className="absolute right-0 z-20 mt-2 w-56 rounded-2xl border border-rule bg-surface p-1.5 shadow-[var(--shadow-soft)]">
+          <div
+            ref={list}
+            id={menuId}
+            role="menu"
+            aria-label="Wallet"
+            onKeyDown={onMenuKey}
+            className="absolute right-0 z-20 mt-2 w-56 rounded-2xl border border-rule bg-surface p-1.5 shadow-[var(--shadow-soft)]"
+          >
             <button
               type="button"
-              className="w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-raised"
+              role="menuitem"
+              className="w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-raised focus:bg-raised"
               onClick={() => {
                 void navigator.clipboard.writeText(publicKey.toBase58());
                 setOpen(false);
+                trigger.current?.focus();
               }}
             >
               Copy address
             </button>
             <button
               type="button"
-              className="w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-raised"
+              role="menuitem"
+              className="w-full rounded-xl px-3 py-2 text-left text-sm hover:bg-raised focus:bg-raised"
               onClick={() => {
                 setOpen(false);
                 void disconnect();
@@ -83,28 +113,38 @@ function WalletMenu() {
   return (
     <div ref={menu} className="relative">
       <button
+        ref={trigger}
         type="button"
         onClick={() => setOpen((v) => !v)}
+        aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         disabled={connecting}
         className="btn-primary px-4 py-1.5 text-sm whitespace-nowrap"
       >
         {connecting ? "Connecting…" : "Connect wallet"}
       </button>
       {open ? (
-        <div className="absolute right-0 z-20 mt-2 w-64 rounded-2xl border border-rule bg-surface p-1.5 shadow-[var(--shadow-soft)]">
+        <div
+          ref={list}
+          id={menuId}
+          role="menu"
+          aria-label="Choose a wallet"
+          onKeyDown={onMenuKey}
+          className="absolute right-0 z-20 mt-2 w-64 rounded-2xl border border-rule bg-surface p-1.5 shadow-[var(--shadow-soft)]"
+        >
           {available.length === 0 ? (
-            <p className="px-3 py-2 text-sm text-slate">
+            <p role="none" className="px-3 py-2 text-sm text-slate">
               No Solana wallet found in this browser. Install{" "}
-              <a className="underline" href="https://phantom.com" target="_blank" rel="noopener noreferrer">
+              <a role="menuitem" className="underline" href="https://phantom.com" target="_blank" rel="noopener noreferrer">
                 Phantom
               </a>
               ,{" "}
-              <a className="underline" href="https://solflare.com" target="_blank" rel="noopener noreferrer">
+              <a role="menuitem" className="underline" href="https://solflare.com" target="_blank" rel="noopener noreferrer">
                 Solflare
               </a>{" "}
               or{" "}
-              <a className="underline" href="https://backpack.app" target="_blank" rel="noopener noreferrer">
+              <a role="menuitem" className="underline" href="https://backpack.app" target="_blank" rel="noopener noreferrer">
                 Backpack
               </a>
               , then reload.
@@ -114,7 +154,8 @@ function WalletMenu() {
               <button
                 key={w.adapter.name}
                 type="button"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-raised"
+                role="menuitem"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm hover:bg-raised focus:bg-raised"
                 onClick={() => {
                   setOpen(false);
                   select(w.adapter.name);

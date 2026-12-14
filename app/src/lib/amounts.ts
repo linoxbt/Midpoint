@@ -32,13 +32,29 @@ export function formatUnits(value: bigint, decimals: number, maxFraction = decim
   return `${neg ? "-" : ""}${grouped}${frac ? `.${frac}` : ""}`;
 }
 
-/** USDC base units as dollars with cents: 1840123n -> "$1.84". */
+/**
+ * USDC base units as dollars: cents from $1 up (1840123n -> "$1.84", rounded
+ * down), and up to all six decimals below $1 so small amounts are not shown as
+ * $0.00 (9201n -> "$0.009201", 460000n -> "$0.46").
+ */
 export function formatUsdc(value: bigint): string {
   const neg = value < 0n;
   const abs = neg ? -value : value;
-  const cents = abs / 10n ** BigInt(USDC_DECIMALS - 2);
-  const whole = (cents / 100n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${neg ? "−" : ""}$${whole}.${(cents % 100n).toString().padStart(2, "0")}`;
+  const base = 10n ** BigInt(USDC_DECIMALS);
+  const whole = (abs / base).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  let frac = (abs % base).toString().padStart(USDC_DECIMALS, "0");
+  frac = abs >= base ? frac.slice(0, 2) : frac.replace(/0+$/, "").padEnd(2, "0");
+  return `${neg ? "−" : ""}$${whole}.${frac}`;
+}
+
+/** Every digit of a USDC amount, for a tooltip where the shown value is rounded: "$1.840123". */
+export function formatUsdcExact(value: bigint): string {
+  const neg = value < 0n;
+  const abs = neg ? -value : value;
+  const base = 10n ** BigInt(USDC_DECIMALS);
+  const whole = (abs / base).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const frac = (abs % base).toString().padStart(USDC_DECIMALS, "0").replace(/0+$/, "").padEnd(2, "0");
+  return `${neg ? "−" : ""}$${whole}.${frac}`;
 }
 
 /** A decimal price string like "0.000001897047900778" shown with 4 significant digits: "$0.000001897". */

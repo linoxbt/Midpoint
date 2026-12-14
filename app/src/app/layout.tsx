@@ -1,8 +1,6 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Mona_Sans } from "next/font/google";
 
-import { Providers } from "@/components/providers";
-
 import "./globals.css";
 
 const mona = Mona_Sans({
@@ -27,9 +25,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en" className={`${mona.variable} ${mono.variable} h-full antialiased`}>
-      <body className="flex min-h-full flex-col overflow-x-clip">
-        <Providers>{children}</Providers>
-      </body>
+      <body className="flex min-h-full flex-col overflow-x-clip">{children}</body>
     </html>
   );
 }

@@ -15,6 +15,7 @@ export function OpenBids() {
       </PageHeader>
       <DealListState
         state={state}
+        noun="buy requests"
         render={(deals) => (
           <DealList
             deals={deals}

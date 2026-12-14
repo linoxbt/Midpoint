@@ -126,35 +126,46 @@ function url(kind: OrderKind, q: OrdersQuery): string {
   return `/api/${kind === "deal" ? "deals" : "bids"}?${p}`;
 }
 
-async function fetchList(kind: OrderKind, q: OrdersQuery): Promise<ApiResult<OrderRow[]>> {
+/** One list as the lists show it; `truncated` when the server returned only part of it. */
+export interface OrderList {
+  rows: OrderRow[];
+  truncated: boolean;
+}
+
+async function fetchList(kind: OrderKind, q: OrdersQuery): Promise<ApiResult<OrderList>> {
   try {
     const res = await fetch(url(kind, q), { cache: "no-store" });
     const body = (await res.json().catch(() => null)) as {
       deals?: DealRow[];
       bids?: BidRow[];
+      truncated?: boolean;
       error?: { code: string; message: string };
     } | null;
     if (!body) return { ok: false, status: res.status, error: { code: "InvalidResponse", message: `server answered ${res.status}` } };
     if (body.error) return { ok: false, status: res.status, error: body.error };
     const rows = kind === "deal" ? (body.deals ?? []).map(dealToOrder) : (body.bids ?? []).map(bidToOrder);
-    return { ok: true, status: res.status, body: rows };
+    return { ok: true, status: res.status, body: { rows, truncated: body.truncated === true } };
   } catch {
     return { ok: false, status: 0, error: { code: "Network", message: "could not reach the Midpoint server" } };
   }
 }
 
 /** Loads each kind's list and merges them; the first failure is the answer. */
-export async function fetchOrders(kinds: readonly OrderKind[], q: OrdersQuery): Promise<ApiResult<OrderRow[]>> {
+async function fetchOrders(kinds: readonly OrderKind[], q: OrdersQuery): Promise<ApiResult<OrderList>> {
   const results = await Promise.all(kinds.map((k) => fetchList(k, q)));
   const failed = results.find((r) => !r.ok);
   if (failed) return failed;
-  const rows = results.flatMap((r) => (r.ok ? r.body : []));
-  return { ok: true, status: 200, body: sortOrders(rows) };
+  const lists = results.flatMap((r) => (r.ok ? [r.body] : []));
+  return {
+    ok: true,
+    status: 200,
+    body: { rows: sortOrders(lists.flatMap((l) => l.rows)), truncated: lists.some((l) => l.truncated) },
+  };
 }
 
 export interface OrdersState {
   /** Null while the first answer for this query is on its way. */
-  result: ApiResult<OrderRow[]> | null;
+  result: ApiResult<OrderList> | null;
   refreshing: boolean;
   refresh: () => void;
 }
@@ -162,7 +173,7 @@ export interface OrdersState {
 /** Loads deals, buy requests or both, and reloads on demand. Pass null to load nothing (e.g. no wallet yet). */
 export function useOrders(query: OrdersQuery | null, kinds: readonly OrderKind[]): OrdersState {
   const key = query ? kinds.map((k) => url(k, query)).join(" ") : null;
-  const [state, setState] = useState<{ key: string; result: ApiResult<OrderRow[]> } | null>(null);
+  const [state, setState] = useState<{ key: string; result: ApiResult<OrderList> } | null>(null);
   const [tick, setTick] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
 

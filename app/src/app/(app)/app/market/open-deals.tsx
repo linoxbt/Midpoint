@@ -15,6 +15,7 @@ export function OpenDeals() {
       </PageHeader>
       <DealListState
         state={state}
+        noun="deals"
         render={(deals) => (
           <DealList
             deals={deals}

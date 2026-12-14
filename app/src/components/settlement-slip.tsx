@@ -17,7 +17,6 @@ export function SettlementSlip({
   seller,
   buyer,
   midpoint,
-  footer,
   caption,
   ticketId,
   stamp,
@@ -26,7 +25,6 @@ export function SettlementSlip({
   seller: SlipSide;
   buyer: SlipSide;
   midpoint: { label: string; value: ReactNode; detail?: ReactNode };
-  footer?: ReactNode;
   caption?: ReactNode;
   /** Printed in the ticket's header strip, e.g. a shortened deal address. */
   ticketId?: ReactNode;
@@ -48,19 +46,13 @@ export function SettlementSlip({
         </div>
         <div className="grid md:grid-cols-[1fr_auto_1fr]">
           <Side side={seller} />
-          <div className="relative flex flex-col items-center justify-center border-y border-dashed border-rule-strong px-7 py-6 text-center md:border-x md:border-y-0">
-            {/* A ticket notch where the perforation meets the bottom edge. */}
-            <span
-              aria-hidden
-              className="absolute -bottom-px left-1/2 hidden size-4 -translate-x-1/2 translate-y-1/2 rounded-full border border-rule-strong bg-paper md:block"
-            />
+          <div className="flex flex-col items-center justify-center border-y border-dashed border-rule-strong px-7 py-6 text-center md:border-x md:border-y-0">
             <span className="text-xs text-slate">{midpoint.label}</span>
             <span className="mt-1.5 font-mono text-2xl font-medium tracking-tight">{midpoint.value}</span>
             {midpoint.detail ? <span className="mt-1.5 max-w-48 text-xs text-slate">{midpoint.detail}</span> : null}
           </div>
           <Side side={buyer} align="end" />
         </div>
-        {footer ? <div className="border-t border-rule px-5 py-3 text-sm">{footer}</div> : null}
       </div>
       {caption ? <figcaption className="mt-2.5 text-xs text-dim">{caption}</figcaption> : null}
     </figure>
@@ -68,6 +60,8 @@ export function SettlementSlip({
 }
 
 const STAMP_TONES = {
+  /** Neutral: open is a state, not a result. */
+  open: "border-ink/30 text-ink",
   pass: "border-pass/40 bg-pass/10 text-pass",
   fail: "border-fail/40 bg-fail/10 text-fail",
   warn: "border-warn/40 bg-warn/10 text-warn",

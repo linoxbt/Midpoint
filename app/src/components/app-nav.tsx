@@ -19,7 +19,7 @@ interface NavItem {
 const ICON = "size-[18px] shrink-0";
 const stroke = { fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
 
-export const APP_PAGES: NavItem[] = [
+const APP_PAGES: NavItem[] = [
   {
     href: "/app",
     label: "Overview",
@@ -106,11 +106,14 @@ function NavList({
   onNavigate,
   stagger = false,
   open = true,
+  prefetch,
 }: {
   pathname: string;
   onNavigate?: () => void;
   stagger?: boolean;
   open?: boolean;
+  /** False for the drawer's copies of the sidebar links, so a page load does not prefetch every route twice. */
+  prefetch?: false;
 }) {
   return (
     <ul className="space-y-1">
@@ -128,6 +131,7 @@ function NavList({
           >
             <Link
               href={p.href}
+              prefetch={prefetch}
               onClick={onNavigate}
               aria-current={current ? "page" : undefined}
               className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-[15px] font-medium tracking-tight transition-[background-color,color,box-shadow] duration-200 ${
@@ -206,6 +210,23 @@ export function AppMenu() {
   const close = useCallback(() => {
     setOpen(false);
     button.current?.focus();
+  }, []);
+
+  // Back, forward or any other navigation closes the drawer.
+  const [shownPath, setShownPath] = useState(pathname);
+  if (pathname !== shownPath) {
+    setShownPath(pathname);
+    setOpen(false);
+  }
+
+  // Widening past the breakpoint hides the drawer (lg:hidden); close it so the page scrolls again.
+  useEffect(() => {
+    const wide = window.matchMedia("(min-width: 1024px)");
+    const onChange = () => {
+      if (wide.matches) setOpen(false);
+    };
+    wide.addEventListener("change", onChange);
+    return () => wide.removeEventListener("change", onChange);
   }, []);
 
   useEffect(() => {
@@ -291,7 +312,7 @@ export function AppMenu() {
                   </button>
                 </div>
                 <nav aria-label="App" className="flex-1 overflow-y-auto px-3 pt-2">
-                  <NavList pathname={pathname} onNavigate={() => setOpen(false)} stagger open={open} />
+                  <NavList pathname={pathname} onNavigate={() => setOpen(false)} stagger open={open} prefetch={false} />
                 </nav>
                 <div className="px-5 py-5">
                   <ClusterTag />

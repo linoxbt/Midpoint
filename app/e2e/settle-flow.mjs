@@ -77,7 +77,7 @@ async function connectWallet(page, address) {
   )
     return;
   await page.locator("header").getByRole("button", { name: "Connect wallet" }).click();
-  await page.getByRole("button", { name: "Midpoint Test Wallet" }).click();
+  await page.getByRole("menuitem", { name: "Midpoint Test Wallet" }).click();
   await page.locator("header").getByText(address.slice(0, 4), { exact: false }).waitFor({ timeout: 20_000 });
 }
 

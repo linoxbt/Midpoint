@@ -9,7 +9,7 @@ import { ConnectPrompt } from "@/components/connect-prompt";
 import { DealList, DealListState } from "@/components/deal-list";
 import { PageHeader } from "@/components/page-header";
 import { formatUsdc } from "@/lib/amounts";
-import { dealAddressFrom } from "@/lib/deal-link";
+import { orderLinkFrom } from "@/lib/deal-link";
 import { BOTH_KINDS, type OrderRow, useOrders } from "@/lib/deals";
 
 export function Overview() {
@@ -55,6 +55,7 @@ export function Overview() {
         ) : (
           <DealListState
             state={state}
+            noun="deals and buy requests"
             render={(deals) => (
               <>
                 <Totals deals={deals} />
@@ -83,18 +84,18 @@ function OpenDealBox() {
 
   function open(e: FormEvent) {
     e.preventDefault();
-    const deal = dealAddressFrom(text);
-    if (!deal) {
+    const link = orderLinkFrom(text);
+    if (!link) {
       setError("Paste a deal or buy request link, or its address.");
       return;
     }
-    router.push(`/d/${deal}`);
+    router.push(link.href);
   }
 
   return (
     <form onSubmit={open} className="card p-6">
       <label htmlFor="deal-link" className="font-semibold tracking-tight">
-        Open a deal
+        Open a deal or buy request
       </label>
       <p className="mt-1 text-sm text-slate">Paste a deal or buy request link.</p>
       <div className="mt-4 flex gap-2">
@@ -125,7 +126,7 @@ function OpenDealBox() {
   );
 }
 
-/** Three plain counts above the list: what this wallet has open, what waits on it, what it received. */
+/** Three plain counts above the list: deals and buy requests this wallet made, those waiting on it, what it received. */
 function Totals({ deals }: { deals: OrderRow[] }) {
   const made = (d: OrderRow) => (d.kind === "deal" ? d.role === "seller" : d.role === "buyer");
   const open = deals.filter((d) => d.status === "Open");
@@ -135,7 +136,7 @@ function Totals({ deals }: { deals: OrderRow[] }) {
     .filter((d) => d.role === "seller" && d.status === "Settled" && d.usdcLabel === "Paid")
     .reduce((sum, d) => sum + d.usdc, 0n);
   const items: [string, string][] = [
-    ["Your open orders", String(yours)],
+    ["Your open deals and requests", String(yours)],
     ["Waiting on you", String(waiting)],
     ["Received from sales", formatUsdc(received)],
   ];

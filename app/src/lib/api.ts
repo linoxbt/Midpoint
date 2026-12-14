@@ -157,7 +157,7 @@ export interface SecondPriceBody {
   label: string;
 }
 
-export function attestationUrl(digestHex: string): string {
+function attestationUrl(digestHex: string): string {
   return `/api/attestations/${digestHex}`;
 }
 

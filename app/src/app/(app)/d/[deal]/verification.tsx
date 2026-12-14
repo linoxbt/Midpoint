@@ -11,6 +11,7 @@ import { GuardReportView } from "@/components/guard-report";
 import { formatBps, formatPrice, formatUnits, formatUsdc } from "@/lib/amounts";
 import { fetchSecondPrice, type SecondPriceBody, sourcesUrl } from "@/lib/api";
 import type { PublicConfig } from "@/lib/public-config";
+import { decimalE18 } from "@/lib/order-format";
 import { METHODOLOGY, runVerification, type VerificationOutcome } from "@/lib/verify";
 
 type Run = { key: string; outcome: VerificationOutcome } | { key: string; error: string };
@@ -23,11 +24,6 @@ const MARK: Record<StepStatus, { glyph: string; className: string; label: string
 
 function utc(secs: bigint | number | string): string {
   return new Date(Number(secs) * 1000).toISOString().replace("T", " ").slice(0, 19) + " UTC";
-}
-
-function decimalE18(v: bigint): string {
-  const s = v.toString().padStart(19, "0");
-  return `${s.slice(0, -18)}.${s.slice(-18)}`;
 }
 
 const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven"];

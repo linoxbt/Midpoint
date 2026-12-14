@@ -9,12 +9,12 @@ export const COINGECKO_ATTRIBUTION_URL = "https://www.coingecko.com/en/api/?utm_
 
 export function CoinGeckoAttribution({ className = "" }: { className?: string }) {
   return (
-    <p className={`text-xs text-muted ${className}`}>
+    <p className={`text-xs text-slate ${className}`}>
       <a
         href={COINGECKO_ATTRIBUTION_URL}
         target="_blank"
         rel="noopener noreferrer"
-        className="underline decoration-dotted underline-offset-2 hover:text-foreground"
+        className="underline decoration-dotted underline-offset-2 hover:text-ink"
       >
         Powered by Coingecko API
       </a>

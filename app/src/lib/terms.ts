@@ -9,7 +9,9 @@ import { MAX_DEAL_DURATION_SECS, MAX_DISCOUNT_BPS } from "@midpoint/core/onchain
 import { AmountError, formatBps, parseUnits } from "./amounts";
 
 export const DEFAULT_HOURS = UI_DEFAULTS.DEAL_EXPIRY_SECS / 3600;
-export const MAX_HOURS = MAX_DEAL_DURATION_SECS / 3600;
+const MAX_HOURS = MAX_DEAL_DURATION_SECS / 3600;
+/** Shortest order the forms accept: a buyer needs time to open the link and take it. */
+const MIN_MINUTES = 10;
 /** Keeps a full-length order inside the program's limit when the wall clock runs ahead of the chain. */
 const EXPIRY_MARGIN_SECS = 120;
 
@@ -32,9 +34,12 @@ export function parseDiscount(text: string): number {
   return bps;
 }
 
+/** Hours as a plain decimal ("24", "1.5", ".5"): no hex, exponents or signs. At least 10 minutes, at most 7 days. */
 export function parseHours(text: string): number {
-  const n = Number(text.trim());
-  if (!Number.isFinite(n) || n <= 0) throw new AmountError("enter a number of hours");
+  const t = text.trim();
+  if (!/^(\d+(\.\d*)?|\.\d+)$/.test(t)) throw new AmountError("enter a number of hours");
+  const n = Number(t);
+  if (n * 60 < MIN_MINUTES) throw new AmountError(`at least ${MIN_MINUTES} minutes (0.17 hours)`);
   if (n > MAX_HOURS) throw new AmountError(`at most ${MAX_HOURS} hours (7 days)`);
   return n;
 }

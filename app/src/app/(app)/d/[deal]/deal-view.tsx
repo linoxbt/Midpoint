@@ -3,28 +3,34 @@
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
-import { type ReactNode, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
-import { cancel } from "@midpoint/core/instructions";
-import { associatedTokenAddress } from "@midpoint/core/pda";
+import { cancelTransactionInstructions } from "@midpoint/core/instructions";
 import { BID_DISCRIMINATOR, type BidAccount, type DealAccount, decodeBid, decodeDeal, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
-import { Address } from "@/components/address";
+import { Address, shorten } from "@/components/address";
+import { UnknownBalance } from "@/components/balance-note";
+import { Countdown } from "@/components/countdown";
 import { provenanceOf } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { usePublicConfig } from "@/components/providers";
 import { SavingsMeter } from "@/components/savings-meter";
 import { SettlementSlip, Stamp, type StampTone } from "@/components/settlement-slip";
+import { Term } from "@/components/term";
 import { WalletButton } from "@/components/wallet-button";
 import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
-import { type AttestRejectedBody, fetchPreview, isRejected, type PreviewBody, requestAttestation } from "@/lib/api";
+import { type AttestRejectedBody, isRejected, requestAttestation } from "@/lib/api";
 import { defaultMaxPayment, expectedPayment } from "@/lib/deal-math";
+import { decimalE18, unixNow, utc } from "@/lib/order-format";
 import { describeFailure } from "@/lib/program-errors";
 import type { PublicConfig } from "@/lib/public-config";
+import { impostorWarning } from "@/lib/symbol-check";
 import { planTake, TakeCheckError } from "@/lib/take";
 import { logsOf, sendInstructions } from "@/lib/tx";
-import { useNow } from "@/lib/use-now";
+import { useTokenBalance } from "@/lib/use-balance";
+import { usePassed } from "@/lib/use-now";
+import { useLivePreview } from "@/lib/use-preview";
 
 import { BidView } from "./bid-view";
 import { Verification } from "./verification";
@@ -35,30 +41,33 @@ type Loaded =
   | { key: string; state: "ok"; deal: DealAccount }
   | { key: string; state: "bid"; bid: BidAccount };
 
-export function DealView({ address }: { address: string }) {
+/** Which link was followed: /d/ (a deal) or /b/ (a buy request). The account itself decides what is shown. */
+export type LinkKind = "deal" | "bid";
+
+export function DealView({ address, kind = "deal" }: { address: string; kind?: LinkKind }) {
   const cfg = usePublicConfig();
   if (!cfg) {
     return <p className="text-sm text-fail">This deployment is missing its public configuration, so deals cannot be shown.</p>;
   }
   if (!isBase58Pubkey(address)) {
-    return <NotFound text="That link does not contain a deal address." />;
+    return <NotFound kind={kind} text={`That link does not contain a ${kind === "bid" ? "buy request" : "deal"} address.`} />;
   }
-  return <DealLoader address={address} cfg={cfg} />;
+  return <DealLoader address={address} cfg={cfg} kind={kind} />;
 }
 
-function NotFound({ text }: { text: string }) {
+function NotFound({ text, kind }: { text: string; kind: LinkKind }) {
   return (
     <div className="max-w-xl space-y-3">
-      <h1 className="text-2xl font-semibold tracking-tight">Deal not found</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">{kind === "bid" ? "Buy request not found" : "Deal not found"}</h1>
       <p className="text-slate">{text}</p>
-      <Link href="/app/market" className="text-sm underline underline-offset-4">
-        Browse open deals
+      <Link href={kind === "bid" ? "/app/requests" : "/app/market"} className="text-sm underline underline-offset-4">
+        {kind === "bid" ? "Browse buy requests" : "Browse open deals"}
       </Link>
     </div>
   );
 }
 
-function DealLoader({ address, cfg }: { address: string; cfg: PublicConfig }) {
+function DealLoader({ address, cfg, kind }: { address: string; cfg: PublicConfig; kind: LinkKind }) {
   const { connection } = useConnection();
   const [version, setVersion] = useState(0);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -95,81 +104,53 @@ function DealLoader({ address, cfg }: { address: string; cfg: PublicConfig }) {
 
   // Keep showing the previous state while a reload is in flight.
   const current = loaded?.key.startsWith(`${address}:`) ? loaded : null;
-  if (!current) return <p className="text-slate">Loading the deal…</p>;
-  if (current.state === "missing") return <NotFound text={`No Midpoint deal or buy request exists at ${address} on ${cfg.cluster}.`} />;
-  if (current.state === "error") return <p className="text-sm text-fail">Could not read the deal from the network: {current.message}</p>;
+  const noun = kind === "bid" ? "buy request" : "deal";
+  if (!current) return <p className="text-slate">Loading the {noun}…</p>;
+  if (current.state === "missing")
+    return <NotFound kind={kind} text={`No Midpoint deal or buy request exists at ${address} on ${cfg.cluster}.`} />;
+  if (current.state === "error")
+    return (
+      <p role="alert" className="text-sm text-fail">
+        Could not read the {noun} from the network: {current.message}
+      </p>
+    );
   if (current.state === "bid") return <BidView address={address} bid={current.bid} cfg={cfg} reload={() => setVersion((v) => v + 1)} />;
   return <Deal address={address} deal={current.deal} cfg={cfg} reload={() => setVersion((v) => v + 1)} />;
 }
 
-function utc(secs: bigint | number): string {
-  return new Date(Number(secs) * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC";
-}
-
-function remaining(secs: number): string {
-  if (secs <= 0) return "expired";
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h left` : h > 0 ? `${h}h ${m}m left` : `${m}m ${secs % 60}s left`;
+/** Per-wallet page state: switching wallets starts from a clean slate. */
+interface WalletScoped<T> {
+  wallet: string | null;
+  value: T;
 }
 
 function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccount; cfg: PublicConfig; reload: () => void }) {
-  const now = useNow();
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
 
-  const [preview, setPreview] = useState<{
-    mint: string;
-    body: PreviewBody | null;
-    error: string | null;
-  } | null>(null);
-  const [usdc, setUsdc] = useState<{ owner: string; value: bigint } | null>(null);
-  const [maxText, setMaxText] = useState<string | null>(null);
+  const [typedMax, setTypedMax] = useState<WalletScoped<string> | null>(null);
   const [busy, setBusy] = useState<"take" | "cancel" | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<AttestRejectedBody | null>(null);
+  const inFlight = useRef(false);
+  const [failed, setFailed] = useState<WalletScoped<string> | null>(null);
+  const [refused, setRefused] = useState<WalletScoped<AttestRejectedBody> | null>(null);
   const [lastTx, setLastTx] = useState<string | null>(null);
 
   const open = deal.status === "Open";
-  const expired = now > 0 && BigInt(now) >= deal.expiresAt;
+  const expired = usePassed(deal.expiresAt) === true;
   const isSeller = wallet === deal.seller;
   const allowed = deal.allowedBuyer === null || wallet === deal.allowedBuyer;
+  const maxText = typedMax?.wallet === wallet ? typedMax.value : null;
+  const failure = failed?.wallet === wallet ? failed.value : null;
+  const refusal = refused?.wallet === wallet ? refused.value : null;
 
-  useEffect(() => {
-    if (!open) return;
-    let live = true;
-    void fetchPreview(deal.tokenMint).then((r) => {
-      if (live)
-        setPreview({
-          mint: deal.tokenMint,
-          body: r.ok ? r.body : null,
-          error: r.ok ? null : r.error.message,
-        });
-    });
-    return () => {
-      live = false;
-    };
-  }, [open, deal.tokenMint]);
+  // Re-run every 30 s while the page is visible, so the expected payment follows the market.
+  const preview = useLivePreview(deal.tokenMint, open);
+  const usdcBalance = useTokenBalance(open ? wallet : null, cfg.info.usdcMint, SPL_TOKEN_PROGRAM_ID, lastTx);
 
-  useEffect(() => {
-    if (!wallet || !open) return;
-    let live = true;
-    const ata = new PublicKey(associatedTokenAddress(wallet, cfg.info.usdcMint, SPL_TOKEN_PROGRAM_ID));
-    const done = (value: bigint) => {
-      if (live) setUsdc({ owner: wallet, value });
-    };
-    connection
-      .getTokenAccountBalance(ata, "confirmed")
-      .then((r) => done(BigInt(r.value.amount)))
-      .catch(() => done(0n));
-    return () => {
-      live = false;
-    };
-  }, [connection, wallet, open, cfg.info.usdcMint, lastTx]);
-
-  const body = preview?.mint === deal.tokenMint ? preview.body : null;
+  const body = preview.body;
   const symbol = body?.token.symbol ?? "tokens";
+  const impostor = impostorWarning(body?.token.symbol ?? null, deal.tokenMint, cfg.info.usdcMint);
   const priceE18 = body?.guardReport.decision === "accepted" && body.guardReport.priceUsdE18 ? BigInt(body.guardReport.priceUsdE18) : null;
   const payment =
     priceE18 === null
@@ -191,28 +172,32 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
       maxError = e instanceof Error ? e.message : "invalid";
     }
   }
-  const balance = usdc && usdc.owner === wallet ? usdc.value : null;
+  const balance = usdcBalance?.state === "known" ? usdcBalance.value : null;
 
   async function take() {
-    if (!publicKey || maxPayment === null) return;
+    if (!publicKey || maxPayment === null || inFlight.current) return;
+    inFlight.current = true;
+    const me = publicKey.toBase58();
     setBusy("take");
-    setFailure(null);
-    setRefusal(null);
+    setFailed(null);
+    setRefused(null);
+    // The preview catches up with the price about to be signed.
+    preview.refresh();
     try {
       const res = await requestAttestation(address);
       if (!res.ok) {
-        setFailure(`Midpoint could not sign a price: ${res.error.message}.`);
+        setFailed({ wallet: me, value: `Midpoint could not sign a price: ${res.error.message}.` });
         return;
       }
       if (isRejected(res.body)) {
-        setRefusal(res.body);
+        setRefused({ wallet: me, value: res.body });
         return;
       }
       const plan = planTake({
         attestation: res.body,
         deal,
         dealAddress: address,
-        buyer: publicKey.toBase58(),
+        buyer: me,
         programId: cfg.programId,
         cluster: cfg.info,
         maxPaymentUsdc: maxPayment,
@@ -222,37 +207,42 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
       setLastTx(signature);
       reload();
     } catch (e) {
-      setFailure(e instanceof TakeCheckError ? e.message : describeFailure(e, logsOf(e)));
+      setFailed({ wallet: me, value: e instanceof TakeCheckError ? e.message : describeFailure(e, logsOf(e)) });
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
 
   async function cancelDeal() {
-    if (!publicKey) return;
+    if (!publicKey || inFlight.current) return;
+    inFlight.current = true;
+    const me = publicKey.toBase58();
     setBusy("cancel");
-    setFailure(null);
+    setFailed(null);
     try {
-      const ix = cancel({
+      // Recreates the seller's token account first if they closed it after escrowing everything.
+      const instructions = cancelTransactionInstructions({
         programId: cfg.programId,
         seller: publicKey.toBase58(),
         deal: address,
         tokenMint: deal.tokenMint,
         tokenProgram: deal.tokenProgram,
       });
-      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, [ix]);
+      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, instructions);
       setLastTx(signature);
       reload();
     } catch (e) {
-      setFailure(describeFailure(e, logsOf(e)));
+      setFailed({ wallet: me, value: describeFailure(e, logsOf(e)) });
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
 
   const statusLabel = deal.status !== "Open" ? deal.status : expired ? "Expired" : "Open";
   const statusTone: StampTone =
-    statusLabel === "Open" ? "pass" : statusLabel === "Settled" ? "pass" : statusLabel === "Expired" ? "warn" : "slate";
+    statusLabel === "Open" ? "open" : statusLabel === "Settled" ? "pass" : statusLabel === "Expired" ? "warn" : "slate";
   const ticketId = `${address.slice(0, 4)}…${address.slice(-4)}`;
 
   return (
@@ -262,16 +252,24 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
           <h1 className="font-mono text-3xl font-medium tracking-tight">
             {formatUnits(deal.tokenAmount, deal.tokenDecimals)} {symbol}
           </h1>
+          <span className="font-mono text-sm text-slate" title={deal.tokenMint}>
+            mint {shorten(deal.tokenMint)}
+          </span>
           <Stamp label={statusLabel} tone={statusTone} />
         </div>
         <p className="text-sm text-slate">
           Deal <Address value={address} /> by seller <Address value={deal.seller} />
         </p>
+        {impostor ? (
+          <p role="alert" className="max-w-2xl text-sm text-fail">
+            {impostor}
+          </p>
+        ) : null}
       </header>
 
       {deal.status === "Settled" ? (
         <>
-          <SettledSummary deal={deal} ticketId={ticketId} />
+          <SettledSummary deal={deal} ticketId={ticketId} symbol={symbol} />
           <Verification address={address} deal={deal} cfg={cfg} knownSignature={lastTx} />
         </>
       ) : deal.status === "Cancelled" ? (
@@ -313,7 +311,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
                 },
                 {
                   label: "Closes",
-                  value: now === 0 ? utc(deal.expiresAt) : remaining(Number(deal.expiresAt) - now),
+                  value: <Countdown to={deal.expiresAt} />,
                 },
               ],
             }}
@@ -338,8 +336,10 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
             />
           ) : body ? (
             <GuardReportView report={body.guardReport} provenance={provenanceOf(body)} notice={body.notice} title="Price check now" />
-          ) : preview?.error ? (
-            <p className="text-sm text-fail">The price check could not run: {preview.error}.</p>
+          ) : preview.error ? (
+            <p role="alert" className="text-sm text-fail">
+              The price check could not run: {preview.error}.
+            </p>
           ) : (
             <p className="text-sm text-slate">Running the price check…</p>
           )}
@@ -387,18 +387,29 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
                   <input
                     id="max"
                     value={maxInput}
-                    onChange={(e) => setMaxText(e.target.value)}
+                    onChange={(e) => setTypedMax({ wallet, value: e.target.value })}
                     inputMode="decimal"
                     autoComplete="off"
                     aria-invalid={maxError ? true : undefined}
+                    aria-describedby="max-hint"
                     className={`mt-1.5 w-full rounded-md border bg-surface px-3 py-2 text-sm tabular-nums ${maxError ? "border-fail" : "border-rule"}`}
                   />
-                  <p className={`mt-1 text-xs ${maxError ? "text-fail" : "text-slate"}`}>
-                    {maxError
-                      ? `${maxError[0]!.toUpperCase()}${maxError.slice(1)}.`
-                      : `Defaults to 1% over today's payment. If the signed price would cost more, the trade does not happen.${
-                          balance !== null ? ` You hold ${formatUsdc(balance)}.` : ""
-                        }`}
+                  <p id="max-hint" className={`mt-1 text-xs ${maxError ? "text-fail" : "text-slate"}`}>
+                    {maxError ? (
+                      `${maxError[0]!.toUpperCase()}${maxError.slice(1)}.`
+                    ) : (
+                      <>
+                        Defaults to 1% over today&apos;s payment, following the price until you type. If the signed price would cost more,
+                        the trade does not happen.
+                        {balance !== null ? ` You hold ${formatUsdc(balance)}.` : null}
+                        {usdcBalance?.state === "unknown" ? (
+                          <>
+                            {" "}
+                            <UnknownBalance retry={usdcBalance.retry} />
+                          </>
+                        ) : null}
+                      </>
+                    )}
                   </p>
                 </div>
                 {balance !== null && maxPayment !== null && payment !== null && balance < payment ? (
@@ -418,7 +429,14 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
                 </p>
               </div>
             )}
-            {failure ? <p className="text-sm text-fail">{failure}</p> : null}
+            <div aria-live="polite" className="sr-only">
+              {busy === "take" ? "Signing price and settling." : busy === "cancel" ? "Waiting for your wallet." : ""}
+            </div>
+            {failure ? (
+              <p role="alert" className="text-sm text-fail">
+                {failure}
+              </p>
+            ) : null}
           </section>
         </>
       )}
@@ -426,16 +444,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
   );
 }
 
-function Term({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex justify-between gap-4 border-b border-rule py-1.5">
-      <dt className="text-slate">{label}</dt>
-      <dd className="text-right">{value}</dd>
-    </div>
-  );
-}
-
-function SettledSummary({ deal, ticketId }: { deal: DealAccount; ticketId: string }) {
+function SettledSummary({ deal, ticketId, symbol }: { deal: DealAccount; ticketId: string; symbol: string }) {
   return (
     <div className="space-y-4">
       <SettlementSlip
@@ -443,7 +452,7 @@ function SettledSummary({ deal, ticketId }: { deal: DealAccount; ticketId: strin
         stamp={{ label: "Settled", tone: "pass" }}
         seller={{
           heading: "Seller gave",
-          primary: `${formatUnits(deal.tokenAmount, deal.tokenDecimals)} tokens`,
+          primary: `${formatUnits(deal.tokenAmount, deal.tokenDecimals)} ${symbol}`,
           rows: [
             { label: "Discount", value: formatBps(deal.discountBps) },
             { label: "Minimum", value: formatUsdc(deal.minProceedsUsdc) },
@@ -462,14 +471,4 @@ function SettledSummary({ deal, ticketId }: { deal: DealAccount; ticketId: strin
       />
     </div>
   );
-}
-
-/** A u128 price scaled by 1e18 as a plain decimal string. */
-function decimalE18(v: bigint): string {
-  const s = v.toString().padStart(19, "0");
-  return `${s.slice(0, -18)}.${s.slice(-18)}`;
-}
-
-function unixNow(): number {
-  return Math.floor(Date.now() / 1000);
 }
