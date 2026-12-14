@@ -4,15 +4,18 @@
  *   ?scope=open          bids any seller can fill now: open, unexpired, no named seller
  *   ?scope=mine&wallet=  bids the wallet placed, is named as seller on, or filled
  *
- * The mirror of /api/deals: one getProgramAccounts call filtered to Bid
- * accounts serves both scopes, cached briefly.
+ * The mirror of /api/deals: the RPC filters the accounts (see
+ * order-index.ts), one read for the open list and four small ones for a
+ * wallet, each cached briefly and shared. At most 200 rows, newest first;
+ * `truncated` says when more matched.
  */
-import { base58Encode, isBase58Pubkey } from "@midpoint/core/base58";
+import { isBase58Pubkey } from "@midpoint/core/base58";
 import { BID_DISCRIMINATOR, type BidAccount, decodeBid, type SolanaRpc } from "@midpoint/core/solana";
 
 import { ApiError, errorResult, type ServiceResult } from "../http";
 import type { RateLimiter } from "../limits";
 import { limited, READ_PER_IP_PER_MINUTE } from "./attestation";
+import { mineFilters, openFilters, ReadCache, readFiltered } from "./order-index";
 
 export interface BidsDeps {
   programId: string;
@@ -49,32 +52,24 @@ export interface BidSummary {
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
 const MAX_ROWS = 200;
 
-interface Snapshot {
-  at: number;
-  bids: { address: string; bid: BidAccount }[];
-}
-const snapshots = new Map<string, Snapshot>();
+type Row = { address: string; bid: BidAccount };
+const cache = new ReadCache<Row[]>();
 
 /** For tests: forget cached chain reads. */
 export function resetBidsCache(): void {
-  snapshots.clear();
+  cache.clear();
 }
 
-async function readBids(deps: BidsDeps): Promise<Snapshot["bids"]> {
-  const now = Date.now();
-  const cached = snapshots.get(deps.programId);
-  if (cached && now - cached.at < (deps.cacheMs ?? 10_000)) return cached.bids;
-  const rows = await deps.rpc.getProgramAccounts(deps.programId, [{ memcmp: { offset: 0, bytes: base58Encode(BID_DISCRIMINATOR) } }]);
-  const bids: Snapshot["bids"] = [];
-  for (const r of rows) {
-    try {
-      bids.push({ address: r.pubkey, bid: decodeBid(r.account.data) });
-    } catch {
-      // An account of another version or a malformed one is skipped, not fatal.
-    }
-  }
-  snapshots.set(deps.programId, { at: now, bids });
-  return bids;
+/**
+ * Open bids, or the bids one wallet is party to, filtered by the RPC
+ * (memcmp on the account layout) and cached briefly per scope, with one
+ * shared read per key.
+ */
+function readBids(deps: BidsDeps, wallet: string | null): Promise<Row[]> {
+  const filters = wallet === null ? openFilters(BID_DISCRIMINATOR) : mineFilters(BID_DISCRIMINATOR, wallet);
+  return cache.get(`${deps.programId}:${wallet ?? "open"}`, deps.cacheMs ?? 10_000, async () =>
+    (await readFiltered(deps.rpc, deps.programId, filters, decodeBid)).map((r) => ({ address: r.address, bid: r.account })),
+  );
 }
 
 export function summarizeBid(address: string, b: BidAccount, nowSecs: number, role?: BidRole): BidSummary {
@@ -116,7 +111,7 @@ export async function listBids(deps: BidsDeps, req: { scope: string | null; wall
     if (blocked) return blocked;
 
     const now = deps.nowSecs();
-    const all = await readBids(deps);
+    const all = await readBids(deps, scope === "open" ? null : wallet);
     let bids: BidSummary[];
     if (scope === "open") {
       bids = all
@@ -132,7 +127,13 @@ export async function listBids(deps: BidsDeps, req: { scope: string | null; wall
     bids.sort((a, b) => (b.createdAt > a.createdAt ? 1 : b.createdAt < a.createdAt ? -1 : 0));
     return {
       status: 200,
-      body: { scope, bids: bids.slice(0, MAX_ROWS), asOf: new Date(now * 1000).toISOString() },
+      body: {
+        scope,
+        bids: bids.slice(0, MAX_ROWS),
+        // More rows matched than one answer carries (newest first are kept).
+        truncated: bids.length > MAX_ROWS,
+        asOf: new Date(now * 1000).toISOString(),
+      },
     };
   } catch (e) {
     return errorResult(e, deps.logError);

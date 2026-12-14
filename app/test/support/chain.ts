@@ -199,3 +199,14 @@ export class FakeChain {
 }
 
 export { SPL_TOKEN_PROGRAM_ID };
+
+/** What an RPC node does with getProgramAccounts memcmp filters (base58 bytes at an offset). */
+export function matchesFilters(data: Uint8Array, filters: unknown[]): boolean {
+  return filters.every((f) => {
+    const m = (f as { memcmp?: { offset: number; bytes: string } }).memcmp;
+    if (!m) return true;
+    const want = base58Decode(m.bytes);
+    if (m.offset + want.length > data.length) return false;
+    return want.every((b, i) => data[m.offset + i] === b);
+  });
+}
