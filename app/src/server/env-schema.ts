@@ -50,6 +50,8 @@ export const serverEnvSchema = z
       .optional(),
     UPSTASH_REDIS_REST_URL: httpsOrLocalUrl.optional(),
     UPSTASH_REDIS_REST_TOKEN: nonEmpty.optional(),
+    /** Which proxy sets the client address for rate limits; defaults to the platform (see http.ts). */
+    TRUSTED_PROXY: z.enum(["render", "vercel", "cloudflare", "none"]).optional(),
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
   })
   .superRefine((env, ctx) => {
