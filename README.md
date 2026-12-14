@@ -66,30 +66,42 @@ on the Analyst plan:
 | `GET /onchain/networks/solana/tokens/{mint}?include=top_pools` | The token's name and symbol, and its pools with reserves, pool age, DEX and live price. |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=1&limit=…&currency=usd&token={mint}` | Thirty 1-minute candles per pool, for the estimate and the spike check. |
 
-**Methodology.** Up to five pools, largest reserves first, are eligible if
-they hold at least $10,000, are at least 30 minutes old and traded in at least
-5 of the last 30 minutes. For each pool, the estimate is the volume-weighted
-mean of (high + low + close) / 3 over those thirty candles. The reference price
-is the reserve-weighted mean of the estimates of the pools that remain. It is a
-candle-based estimate, not a trade-level VWAP.
+**Methodology.** Up to five pools are considered, picked alternately by
+reserves and by 24-hour volume, so pools with large reserves and no trading
+cannot crowd out real ones. A pool is eligible if it holds at least $10,000, is
+at least 30 minutes old and traded in at least 5 of the last 30 minutes. For
+each pool, the estimate is the volume-weighted mean of (high + low + close) / 3
+over its last thirty **completed** 1-minute candles: the minute still in
+progress is ignored, and no single minute counts for more than 3 times the
+window's median volume, so a pumper's own volume cannot drag the estimate
+toward the pump. The reference price is the reserve-weighted mean of the
+estimates of the pools that remain. It is a candle-based estimate, not a
+trade-level VWAP.
 
 **The four guards.** A price is signed only if:
 
 1. **Enough liquidity:** at least $50,000 of reserves across the pools used.
 2. **No single pool spiking:** a pool whose live price is more than 8% from its
    own 30-minute estimate is excluded; if excluded pools held more than half of
-   the reserves, nothing is signed.
+   the reserves, nothing is signed. A pool whose candles can't be read counts
+   as excluded.
 3. **Pools agree:** with two or more pools, the estimates may differ by at most 15%.
 4. **Token rules:** no mint or freeze authority, a supported token program and
-   only allowed extensions.
+   only allowed extensions; CoinGecko's decimals must match the mint's.
+
+Stale data is refused too: the newest completed candle must be under 3 minutes
+old and the pool snapshot under 60 seconds old.
 
 All arithmetic is exact (decimal strings, never binary floats). Responses are
 cached for 15 seconds; each attestation costs at most six CoinGecko calls.
 
-**The Pump Test** (`/replay`) runs a real spike through the same code: Punch on
-PumpSwap, 11 Dec 2026. At 08:03 UTC the guards would sign at $0.0006232; at
-08:13 UTC the pool closed 210.6% above its estimate and they refuse. The page is
-labelled HISTORICAL REPLAY and cannot sign.
+**The Pump Test** (`/replay`) runs a real spike through the same code, each
+minute evaluated exactly as the live signer would have seen it at that
+minute's close: Punch on PumpSwap, 11 Dec 2026. At 08:03 UTC the guards would
+sign at $0.0006251 ($416,782.59 of reserves across 2 pools); at 08:13 UTC the
+pool closed 173.0% above its estimate and they refuse. Without the 3x-median
+cap the spike minute would have dragged the estimate up and the gap would have
+been only 53.4%. The page is labelled HISTORICAL REPLAY and cannot sign.
 
 CoinGecko is credited ("Powered by Coingecko API") on every screen that shows
 its data.
@@ -114,8 +126,9 @@ its data.
   refuses them.
 - **Solana Actions (Blinks):** `/actions.json` and `/api/actions/deal/{deal}`
   let a wallet or X unfurl a deal and take it.
-- **In-browser verification** reads the settlement transaction and deal account
-  from RPC and checks the Ed25519 signature with `@noble/curves`.
+- **In-browser verification** reads the settlement transaction and the order
+  account from RPC, checks the Ed25519 signature with `@noble/curves`, and
+  re-runs the guards on the logged CoinGecko responses.
 
 ## Setup
 
@@ -185,7 +198,7 @@ SIMULATED TEST DATA badge). Regenerate with `app/e2e/readme-shots.mjs`.
 | --- | --- |
 | ![Price check preview: four guards and the pools used](docs/screenshots/1-seller-price-check.png) | ![Deal page with both limits and the take button](docs/screenshots/2-buyer-take.png) |
 | **After settlement: verified in the browser** | **The Pump Test: a real spike, refused** |
-| ![All six verification checks passed](docs/screenshots/3-verification.png) | ![Replay chart: would sign at 08:03, refused at 08:13](docs/screenshots/4-pump-test-replay.png) |
+| ![All seven verification checks passed](docs/screenshots/3-verification.png) | ![Replay chart: would sign at 08:03, refused at 08:13](docs/screenshots/4-pump-test-replay.png) |
 
 ## Test results
 
@@ -521,15 +534,29 @@ The site (`/`, `/replay`) has a **Launch app** button. The app has a sidebar
 - The savings meter compares each side with an indicative Jupiter quote on
   mainnet; on devnet it says there is nothing to compare.
 
-- Settled deals show **Verify it yourself**: the browser fetches the settlement
-  transaction from RPC and the logged attestation, then checks the Ed25519
-  instruction, the attester key, the signed message against the deal, the
-  payment against both limits and the token movements, and that the pools
-  hash matches the logged pool list. The raw CoinGecko responses can be
-  downloaded and their hashes checked in the page.
+- Settled deals and filled buy requests show **Verify it yourself**: the
+  browser runs seven checks from public data and the attestation log:
+  1. the signed message is extracted from the settlement transaction;
+  2. its Ed25519 signature verifies;
+  3. the signer is the attester the program accepted at settlement (read from
+     that transaction, so past settlements still verify after a rotation;
+     today's attester is shown for information);
+  4. the message is bound to this order, program and cluster;
+  5. the payment and token movements match both limits: the buyer received the
+     tokens, the vault or escrow was emptied, and a buy request's remainder was
+     refunded;
+  6. the logged record has the same message and signer, and its pool list
+     hashes to the signed `pools_hash`;
+  7. every logged CoinGecko response hashes to its logged value, and the
+     guards re-run on those responses give exactly the signed price.
+  The panel says "verified" only when all seven ran and passed; if the log or
+  the raw responses can't be read it says "partially verified". It finds the
+  settlement even behind hundreds of unrelated transactions to the order's
+  address.
 - `/replay` (the Pump Test): a real price spike from recorded CoinGecko pool
   candles, replayed through the same guard code ten minutes before (would
-  sign) and at the spike minute (refused by guard 2), with the candle chart.
+  sign) and at the spike minute (refused by guard 2), side by side, with the
+  candle chart.
   Labelled HISTORICAL REPLAY. See `packages/core/fixtures/pump-replay/`.
 - The share panel offers a Blink link (`dial.to`) next to the deal link.
 

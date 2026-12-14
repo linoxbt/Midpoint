@@ -1,6 +1,8 @@
 # Demo video script (2:30, under the 3:00 limit)
 
-Record on mainnet, with the live settlement, at 1920×1080. Two browser
+Record on the live devnet site (https://midpoint-fsd3.onrender.com) at
+1920×1080; on devnet the price comes from recorded data and carries the
+SIMULATED TEST DATA badge, so say so once. Two browser
 profiles: **Seller** and **Buyer**, each with its own wallet. Keep the
 CoinGecko credit visible whenever a price is on screen.
 
@@ -27,9 +29,9 @@ CoinGecko credit visible whenever a price is on screen.
 | 0:55 | Share panel | Copy the deal link. Show the Blink link. | "I send the buyer a link, or post it as a Blink." |
 | 1:00 | `/d/[deal]` (Buyer) | Open the link. Set a maximum. Point at the savings meter. Take; approve. | "The buyer sets the most they'll pay. The app gets a price signed for this exact deal, valid three minutes. One transaction: the program checks the signature, both limits, and swaps." |
 | 1:25 | Explorer | Open the transaction. Show the Ed25519 instruction, then `take`, then the two transfers. | "The signature check, then take. USDC to the seller, tokens to the buyer, or nothing happens." |
-| 1:35 | Deal page, verification | Scroll to "Verify it yourself". Show the six checks and the logged CoinGecko responses. | "Anyone can re-check it: the signature, the signer, the payment math, and the exact CoinGecko responses the price came from, by their hashes." |
-| 1:45 | `/app/requests` (Seller) | Open a buy request placed beforehand from the Buyer profile. Press "Sell into this request". | "It works the other way too. A buyer escrows USDC in a request, and a holder fills it at the same signed price. Unused USDC goes back to the buyer." |
-| 1:55 | `/replay` | Play the Pump Test. Stop at 08:03 (would sign), then 08:13 (refused, 210% spike). | "Here's a real spike from 11 December. The same code would have signed at 08:03. Ten minutes later the pool closed 210% above its estimate, and it refuses." |
+| 1:35 | Deal page, verification | Scroll to "Verify it yourself". Show the seven checks, including the re-run of the guards on the logged CoinGecko responses. | "Anyone can re-check it: the signature, the signer, the payment math, and the exact CoinGecko responses the price came from, by their hashes." |
+| 1:45 | `/app/requests` (Seller) | Open a buy request placed beforehand from the Buyer profile; on its page press "Sell into this request". | "It works the other way too. A buyer escrows USDC in a request, and a holder fills it at the same signed price. Unused USDC goes back to the buyer." |
+| 1:55 | `/replay` | Play the Pump Test. Stop at 08:03 (would sign), then 08:13 (refused, 173% above the estimate). | "Here's a real spike from 11 December. The same code would have signed at 08:03. Ten minutes later the pool closed 173% above its estimate, and it refuses." |
 | 2:15 | Deal page, settled | Show the savings against the Jupiter quote. | "The seller saved the price impact. The signer only signs a price; the program enforces both limits and moves the funds. Built on CoinGecko's API and Solana." |
 | 2:28 | End card | Repo URL, live URL, "Powered by Coingecko API". | — |
 
