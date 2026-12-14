@@ -16,22 +16,21 @@ for 20:00 UTC.
 - [x] Pump Test data recorded from CoinGecko's Pro API
 - [x] Live devnet demo on Render, <https://midpoint-fsd3.onrender.com>: the full browser flow passes against it
 
+- [x] Repository public: <https://github.com/linoxbt/midpoint>
+- [x] Full audit (`docs/AUDIT.md`) and fixes, merged, tested and deployed to devnet
+
 ## Left
 
 | Item | Who | Notes |
 | --- | --- | --- |
-| CoinGecko key on the mainnet host | You | Live mode needs `COINGECKO_API_KEY` on the host. Never in the repo or chat. (The devnet demo uses recorded data and needs none.) |
-| Paid RPC (Helius) | You | Server `RPC_URL` for mainnet. |
-| Mainnet deploy | You fund and approve, Claude runs | About 1.9 SOL to the mainnet deployer; choose `TOKEN2022`. |
-| One live mainnet settlement | You | $5–20 of a real long-tail token and the matching USDC. |
-| Demo video, 3:00 or less | You | Follow `docs/demo-script.md`. |
-| Make the repository public | You | Run `pnpm secrets:scan` once more first. |
-| Back up keys | You | `~/midpoint-keys`, `~/midpoint-keys-mainnet`, `target/deploy/midpoint-keypair.json`: outside the repo, somewhere safe. |
-| Submission form | You | Project name, repo URL, live URL, video, team X handles. |
+| Demo video, 3:00 or less | You | Follow `docs/demo-script.md`, recorded on the live devnet site. Upload unlisted to YouTube or Loom. |
+| Submission form | You | Superteam Earn listing, Submit button: repo URL, live URL, video, X post link, team X handles. |
+| Back up keys | You | `~/midpoint-keys` and `target/deploy/midpoint-keypair.json` from the build container: outside the repo, somewhere safe. |
+| Mainnet (optional) | You fund and approve, Claude runs | Devnet counts for the track. Mainnet needs about 1.9 SOL (mostly refundable rent), a paid RPC, `COINGECKO_API_KEY` on the host, and $5–20 of a real long-tail token for one live settlement. |
 
 ## Final checks before submitting
 
-- [ ] The live URL loads, and `/app/price-check` shows a live price check (no SIMULATED badge on mainnet).
-- [ ] The README's Deployed addresses table has the mainnet program, config, app URL and the settlement transaction.
+- [ ] Open the live URL a minute early (the free plan sleeps after 15 idle minutes).
+- [ ] `/app/price-check` shows a price check with the SIMULATED TEST DATA badge (devnet).
 - [ ] `pnpm secrets:scan` reports no leaks, and no `.env*` file other than `.env.example` is tracked.
 - [ ] The video is public or unlisted and plays without signing in.

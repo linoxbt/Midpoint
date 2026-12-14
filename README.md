@@ -213,11 +213,12 @@ Run on 2026-12-13; CI runs the same on every push.
 
 | Command | Result |
 | --- | --- |
-| `cargo test -p midpoint` (LiteSVM, default build) | 107 passed |
-| `cargo test -p midpoint --features token2022` | 109 passed |
-| `pnpm --filter @midpoint/core test` | 335 passed |
-| `pnpm --filter @midpoint/app test` | 139 passed |
+| `cargo test -p midpoint --features localnet` (unit + LiteSVM) | 146 passed |
+| `cargo test -p midpoint --features localnet,token2022` | 150 passed |
+| `pnpm --filter @midpoint/core test` | 407 passed |
+| `pnpm --filter @midpoint/app test` | 226 passed |
 | `pnpm --filter @midpoint/app e2e` (two browser sessions) | create, take, take via Blink, verify, cancel: passed against the live Render deployment, on devnet locally, and on a local validator |
+| `python3 scripts/mutate-program.py` | 13 planted program bugs, each caught by a failing test |
 | `node app/e2e/bid-flow.mjs` (two browser sessions) | place a buy request, fill it, refund checked, cancel a second one: passed against the live Render deployment on devnet and on a local validator |
 | `pnpm --filter @midpoint/scripts devnet-e2e --buyer …` (devnet) | signed price, all six bindings checked, settled for exactly the expected 1.840136 USDC |
 | `pnpm secrets:scan` (gitleaks, full history) | no leaks |
@@ -372,24 +373,37 @@ Python implementation using exact fractions.
 
 | Route | What |
 | --- | --- |
-| `POST /api/attest` `{"deal"}` or `{"bid"}` | Reads the deal or buy request and config from chain (never a client-supplied mint), evaluates, logs the decision, then signs. 200 `{messageB64, signatureB64, attesterPubkey, args, guardReport, expiresAt}`; 422 `{rejected, guardReport}`; 400 bad body; 404 not a Midpoint deal; 409 not open or expired; 429 rate limited (6/min per IP; one evaluation per deal per 15 s, repeats get the cached outcome); 502 upstream down; 503 paused, wrong signer key, config missing, or log unavailable (nothing signed). |
-| `GET /api/deals?scope=open` / `?scope=mine&wallet=`, `GET /api/bids` (same) | Deals and buy requests read from the chain: open ones without a named counterparty, or those a wallet is on, with its side. Cached 10 s; 60/min per IP. |
-| `GET /api/preview?mint=` | Every guard, no signature. Feeds the seller form and buyer preview. 30/min per IP. |
+| `POST /api/attest` `{"deal"}` or `{"bid"}` | Reads the deal or buy request and config from chain (never a client-supplied mint), evaluates, logs the decision, then signs. 200 `{messageB64, signatureB64, attesterPubkey, args, guardReport, expiresAt}`; 422 `{rejected, guardReport}`; 400 bad body (both `deal` and `bid`, or unknown fields); 404 not a Midpoint deal; 409 not open or expired (by the cluster clock); 413 body over 1 KB; 429 rate limited (6/min per IP; one evaluation per deal per 15 s, repeats get the cached outcome); 502 upstream down or cluster clock unreadable; 503 with Retry-After: paused, wrong signer key, config missing or unreadable, log or store unavailable, CoinGecko budget spent or rate limited (nothing signed). `issued_at` comes from the cluster clock. |
+| `GET /api/deals?scope=open` / `?scope=mine&wallet=`, `GET /api/bids` (same) | Deals and buy requests read from the chain: open ones without a named counterparty, or those a wallet is on, with its side. The RPC filters on the account layout, so only matching orders are read. Cached 10 s per scope and wallet; at most 200 rows, with `truncated: true` when more matched; 60/min per IP. |
+| `GET /api/preview?mint=` | Every guard, no signature. Feeds the seller form and buyer preview. Cached 20 s per mint; previews may use at most 60% of the CoinGecko budget, so signing always has room. 30/min per IP. |
 | `GET /api/quote?mint=&amount=&payment=` | Indicative Jupiter sell and buy quotes, cached 10 s, mainnet only (409 elsewhere). 30/min per IP. |
 | `GET /api/attestations/{digest}` | The logged record of an accepted attestation (message, signature, guard report, pools, source hashes). Immutable; 60/min per IP. |
 | `GET /api/attestations/{digest}/sources` | The raw upstream responses behind it, as a JSON download, so their hashes can be checked. |
 | `GET /api/price?mint=` | Second source for the verification page: Jupiter Price API v3, mainnet only. |
-| `GET/POST /api/actions/deal/{deal}`, `/actions.json` | Solana Actions (Blinks) for taking a deal: GET describes it, POST returns the unsigned `take` transaction for the buyer's wallet. |
-| `POST /api/replay` `{"mint","pool","asOf"}` | The guard engine at a past minute on a recorded market (the Pump Test). A report, never a signature: nothing reachable from this route can sign (test S13). Recorded markets and times only; 30/min per IP. |
+| `GET/POST /api/actions/deal/{deal}`, `/actions.json` | Solana Actions (Blinks) for taking a deal: GET describes it, POST returns the unsigned `take` transaction for the buyer's wallet. 60/min per IP, checked before any chain read; POST bodies over 2 KB get 413. |
+| `POST /api/replay` `{"mint","pool","asOf"}` | The guard engine at a past minute on a recorded market (the Pump Test). A report, never a signature: nothing reachable from this route can sign (test S13). Recorded markets and times only; bodies over 1 KB get 413; 30/min per IP. |
+| `GET /api/health`, `GET /api/health?ready=1` | Liveness; with `ready=1`, readiness: the log, the rate-limit store and an RPC config read, each with an 8 s timeout (503 naming the failed check). |
 
 Services in `app/src/server/services` are plain functions with injected
-dependencies; the route handlers only parse the request. Every response in
-fixture mode carries `simulated: true` and the SIMULATED TEST DATA notice.
+dependencies; the route handlers only parse the request. In fixture mode, `/api/attest`
+(200 and 422), `/api/preview` and `/api/attestations/{digest}` carry
+`simulated: true`, and the pages show the SIMULATED TEST DATA notice. Deal and
+bid lists are real chain reads; quote and price answer 409 off mainnet.
 
-**Attestation log.** Apply `app/db/migrations/0001_attestations.sql` to the
-Postgres database. Each decision, accepted or rejected, is one row in
-`attestations`; the raw upstream responses go to `attestation_sources`, written
-in the same statement. The schema refuses an accepted row without a signature.
+Every response has security headers (a Content-Security-Policy, framing
+refused, HSTS, no MIME sniffing). Rate limits key on the client IP from the
+host's own proxy header (`TRUSTED_PROXY`), with IPv6 grouped by /64. Server
+logs are JSON lines: one `guard_decision` per evaluation (accepted, rejected or
+aborted), plus errors, startup retries and log pruning.
+
+**Attestation log.** `pnpm --filter @midpoint/scripts migrate` applies
+`app/db/migrations` in order (0001 to 0003) under an advisory lock. Each
+decision, accepted or rejected, is one row in `attestations`; the raw upstream
+responses are stored once per sha256 in `source_bodies` and linked from
+`attestation_sources`. The schema refuses an accepted row without a signature.
+Accepted records and their bodies are kept forever. Refusals keep their bodies
+for 7 days and their rows for 90; at most 10 refusals per mint per minute keep
+bodies at all.
 
 **Environment.** See `.env.example`. `COINGECKO_API_KEY` is needed only with
 `ATTESTER_MODE=live`; `JUPITER_API_KEY` is optional. `DATABASE_URL` is
@@ -397,7 +411,7 @@ required in production and holds the log and, unless the optional Upstash pair
 is set, the rate limits; in development it may be unset, and in-memory versions
 are used with a warning. Empty values count as unset. At startup the server checks the cluster's
 genesis hash, the USDC mint, that the program is deployed, that the config's
-attester is this server's key, and that the log is reachable; production
+attester (active, or scheduled to become active) is this server's key, and that the log is reachable; production
 refuses to start if any check fails.
 
 ## Deploying to devnet
@@ -480,6 +494,12 @@ variables for Production:
 | `JUPITER_API_KEY` | Optional. Server only. |
 | `DATABASE_URL` | Postgres (Railway, Supabase or Neon): the attestation log and the rate limits. |
 | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN` | Optional: Upstash Redis for rate limits instead of Postgres. |
+| `TRUSTED_PROXY` | Which header carries the client IP: `render`, `vercel`, `cloudflare` or `none`. Defaults from the host. |
+| `COINGECKO_CALLS_PER_MINUTE` | Optional, default 400: the shared CoinGecko budget. |
+| `DATABASE_POOL_MAX`, `DATABASE_STATEMENT_TIMEOUT_MS` | Optional, defaults 5 and 5000. TLS is required for non-private database hosts unless the URL sets `sslmode`. |
+
+Placeholder values from `.env.example` are refused, as is a browser RPC URL
+that carries a key.
 
 Create the attestation log once, before the first deploy (re-running is safe;
 a changed migration that was already applied is refused):
@@ -490,7 +510,8 @@ DATABASE_URL='postgres://…' pnpm --filter @midpoint/scripts migrate
 
 On startup the server checks the cluster, USDC mint, program, config attester
 and database, and refuses to serve if any check fails; the reason is in the
-function logs.
+function logs. A wrong value stops it at once; an RPC or database that is not
+answering yet is retried for about 30 seconds first.
 
 ## Operations
 

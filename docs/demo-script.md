@@ -8,11 +8,14 @@ CoinGecko credit visible whenever a price is on screen.
 
 ## Before recording
 
-- A real long-tail token that passes the guards right now: check it at
-  `/app/price-check` first (all four guards green, at least $50,000 of reserves).
-- Seller wallet: about $5–20 of that token and 0.02 SOL for fees.
-- Buyer wallet: enough USDC to cover the payment and 0.02 SOL.
-- A buy request for a small amount of the token, placed from the Buyer
+- Record on the live devnet site. Devnet tokens have no market, so every
+  price check there uses the recorded BONK market and shows the SIMULATED TEST
+  DATA badge: say so once, on camera.
+- Seller wallet (devnet): a test token from
+  `pnpm --filter @midpoint/scripts devnet-e2e` and 0.05 devnet SOL.
+- Buyer wallet (devnet): a few devnet USDC from <https://faucet.circle.com> and
+  0.05 devnet SOL.
+- A buy request for a small amount of the test token, placed from the Buyer
   profile at `/app/buy` before recording (no named seller).
 - Tabs open: Jupiter (same token, same size as the deal, for the price impact),
   `/app/sell` in the Seller profile, Solana Explorer, `/replay`.
@@ -27,7 +30,7 @@ CoinGecko credit visible whenever a price is on screen.
 | 0:25 | `/app/sell` (Seller) | Paste the mint. Wait for the price check. Point at the four guards and the pools. | "CoinGecko's onchain data: the token's pools, thirty 1-minute candles each. Four checks: enough liquidity, no pool spiking, pools agree, safe token rules." |
 | 0:40 | `/app/sell` | Enter the amount, a 3% discount and a minimum USDC. Paste the buyer's wallet. Escrow; approve in the wallet. | "The tokens go into escrow with my discount and my minimum. I name the buyer, so nobody else can take it." |
 | 0:55 | Share panel | Copy the deal link. Show the Blink link. | "I send the buyer a link, or post it as a Blink." |
-| 1:00 | `/d/[deal]` (Buyer) | Open the link. Set a maximum. Point at the savings meter. Take; approve. | "The buyer sets the most they'll pay. The app gets a price signed for this exact deal, valid three minutes. One transaction: the program checks the signature, both limits, and swaps." |
+| 1:00 | `/d/[deal]` (Buyer) | Open the link. Set a maximum. Point at the savings meter. Take; approve. | "The buyer sets the most they'll pay. The app gets a price signed for this exact deal, valid sixty seconds. One transaction: the program checks the signature, both limits, and swaps." |
 | 1:25 | Explorer | Open the transaction. Show the Ed25519 instruction, then `take`, then the two transfers. | "The signature check, then take. USDC to the seller, tokens to the buyer, or nothing happens." |
 | 1:35 | Deal page, verification | Scroll to "Verify it yourself". Show the seven checks, including the re-run of the guards on the logged CoinGecko responses. | "Anyone can re-check it: the signature, the signer, the payment math, and the exact CoinGecko responses the price came from, by their hashes." |
 | 1:45 | `/app/requests` (Seller) | Open a buy request placed beforehand from the Buyer profile; on its page press "Sell into this request". | "It works the other way too. A buyer escrows USDC in a request, and a holder fills it at the same signed price. Unused USDC goes back to the buyer." |
