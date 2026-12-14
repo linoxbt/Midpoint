@@ -22,11 +22,11 @@ import { HttpError, type RawResponse } from "./http";
 import { checkMintRules, type MintCheck, type MintRuleOptions, type SolanaRpc } from "./solana";
 
 /** Host of the fixture client's base URL (a reserved name that never resolves). */
-export const FIXTURE_HOST = "fixture.invalid";
+const FIXTURE_HOST = "fixture.invalid";
 export const FIXTURE_BASE_URL = `https://${FIXTURE_HOST}/api/v3`;
 
 /** True for a URL served by the recorded fixture market rather than CoinGecko. */
-export function isFixtureUrl(url: string): boolean {
+function isFixtureUrl(url: string): boolean {
   try {
     return new URL(url).hostname === FIXTURE_HOST;
   } catch {

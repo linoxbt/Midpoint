@@ -105,7 +105,7 @@ export const GUARD_ENGINE = 2;
 export type GuardEngine = 1 | 2;
 
 /** The end of the estimate window for an evaluation at `now`: the start of the current, unfinished minute. */
-export function windowEndFor(now: number, engine: GuardEngine = GUARD_ENGINE): number {
+function windowEndFor(now: number, engine: GuardEngine = GUARD_ENGINE): number {
   return engine === 1 ? now : Math.floor(now / CANDLE_SECS) * CANDLE_SECS;
 }
 
@@ -349,7 +349,7 @@ export interface PoolEstimate {
  * minute. The minute still in progress at `now` never counts: its volume is
  * partial and, during a pump, mostly the pumper's own.
  */
-export function windowCandles(candles: readonly Candle[], now: number, engine: GuardEngine = GUARD_ENGINE): Candle[] {
+function windowCandles(candles: readonly Candle[], now: number, engine: GuardEngine = GUARD_ENGINE): Candle[] {
   const end = windowEndFor(now, engine);
   const start = end - GUARDS.WINDOW_SECS;
   const byMinute = new Map<number, Candle>();
@@ -437,7 +437,7 @@ const fmt = (r: Ratio | null, digits = 18): string | null => (r === null ? null 
 const pct = (r: Ratio): string => `${toDecimalString(mul(r, fromInt(100)), 4)}%`;
 
 /** US dollars for report text: thousands separators, cents only when there are any ("$240,278.09", "$50,000"). */
-export function formatUsd(r: Ratio): string {
+function formatUsd(r: Ratio): string {
   const text = toDecimalString(r, 2);
   const negative = text.startsWith("-");
   const [whole = "0", frac] = (negative ? text.slice(1) : text).split(".");
