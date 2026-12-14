@@ -6,7 +6,9 @@ import { type AccountData, BID_DISCRIMINATOR, type BidAccount } from "@midpoint/
 import { memoryRateLimiter } from "@/server/limits";
 import { type BidSummary, listBids, resetBidsCache } from "@/server/services/bids";
 
-import { encodeBid, fixtureBid, PROGRAM_ID } from "./support/chain";
+import { openFilters } from "@/server/services/order-index";
+
+import { encodeBid, matchesFilters, fixtureBid, PROGRAM_ID } from "./support/chain";
 
 const NOW = 1_796_950_000; // between the fixtures' createdAt and expiresAt
 const BUYER = fixtureBid("open-named-seller").buyer;
@@ -35,10 +37,12 @@ function makeDeps(limit = 100) {
   const rpc = {
     getProgramAccounts: async (programId: string, filters: unknown[]) => {
       calls.push([programId, filters]);
-      return [
-        ...ROWS.map((r) => ({ pubkey: r.pubkey, account: account(encodeBid(r.bid)) })),
-        { pubkey: "Junk111111111111111111111111111111111111111", account: account(new Uint8Array([1, 2, 3])) },
-      ];
+      return (
+        [
+          ...ROWS.map((r) => ({ pubkey: r.pubkey, account: account(encodeBid(r.bid)) })),
+          { pubkey: "Junk111111111111111111111111111111111111111", account: account(new Uint8Array([1, 2, 3])) },
+        ] as { pubkey: string; account: AccountData }[]
+      ).filter((r) => matchesFilters(r.account.data, filters));
     },
   };
   return { deps: { programId: PROGRAM_ID, rpc, limiter: memoryRateLimiter(limit, 60_000), nowSecs: () => NOW, logError: () => {} }, calls };
@@ -49,10 +53,11 @@ const bids = (r: { body: unknown }) => (r.body as { bids: BidSummary[] }).bids;
 beforeEach(() => resetBidsCache());
 
 describe("GET /api/bids", () => {
-  it("asks the chain only for Bid accounts of this program", async () => {
+  it("P2: asks the chain only for open Bid accounts without a named seller", async () => {
     const { deps, calls } = makeDeps();
     await listBids(deps, { scope: "open", wallet: null, ip: "1" });
-    expect(calls).toEqual([[PROGRAM_ID, [{ memcmp: { offset: 0, bytes: base58Encode(BID_DISCRIMINATOR) } }]]]);
+    expect(calls).toEqual([[PROGRAM_ID, openFilters(BID_DISCRIMINATOR)[0]]]);
+    expect((calls[0]![1] as { memcmp: { bytes: string } }[])[0]!.memcmp.bytes).toBe(base58Encode(BID_DISCRIMINATOR));
   });
 
   it("open: lists only open, unexpired bids without a named seller", async () => {

@@ -89,3 +89,27 @@ describe("GET /api/price", () => {
     expect((await secondSourcePrice(priceDeps("mainnet-beta"), { mint: "nope", ip: "1" })).status).toBe(400);
   });
 });
+
+describe("B4: store failures on the read routes", () => {
+  it("answers 503 with Retry-After when the log or the limiter is down", async () => {
+    const { LogError } = await import("@/server/log");
+    const { guardLimiter } = await import("@/server/limits");
+    const D = "ab".repeat(32);
+    const logDown = {
+      log: { findByDigest: async () => { throw new LogError("could not read the attestation log"); }, sources: async () => null },
+      limiter: memoryRateLimiter(100, 60_000),
+      logError: () => {},
+    };
+    const res = await attestationRecord(logDown, { digest: D, ip: "1" });
+    expect(res.status).toBe(503);
+    expect(res.headers?.["retry-after"]).toBeDefined();
+
+    const limiterDown = {
+      ...deps(),
+      limiter: guardLimiter({ limit: async () => { throw new Error("connection terminated"); } }),
+    };
+    const limited = await attestationRecord(limiterDown, { digest: D, ip: "1" });
+    expect(limited.status).toBe(503);
+    expect((limited.body as { error: { code: string } }).error.code).toBe("StoreUnavailable");
+  });
+});

@@ -1,6 +1,6 @@
 /**
  * CoinGecko onchain API client (Analyst plan): the token snapshot with its
- * top pools, 1-minute pool candles, and token info.
+ * top pools and 1-minute pool candles.
  *
  * Responses are JSON:API documents. Every number is parsed exactly: prices
  * and reserves arrive as decimal strings, candle values as JSON numbers whose
@@ -55,16 +55,9 @@ export interface Candle {
   volume: Ratio;
 }
 
-export interface TokenInfo {
-  mint: string;
-  mintAuthority: string | null;
-  freezeAuthority: string | null;
-  gtScore: Ratio | null;
-  holders: number | null;
-  isHoneypot: boolean | null;
-}
-
 export class CoinGeckoResponseError extends HttpError {
+  /** SHA-256 of the body that failed to parse, set by the client, for the logs (never the body). */
+  bodySha256?: string;
   constructor(what: string, detail: string) {
     super("InvalidResponse", `CoinGecko ${what}: ${detail}`);
   }
@@ -206,21 +199,6 @@ export function parseCandles(text: string): Candle[] {
   return candles.sort((x, y) => x.timestamp - y.timestamp);
 }
 
-/** Parses GET /onchain/networks/solana/tokens/{mint}/info. */
-export function parseTokenInfo(text: string): TokenInfo {
-  const doc = obj(parseJsonExact(text), "token info response");
-  const data = obj(doc.data, "token info data");
-  const a = obj(data.attributes, "token info attributes");
-  return {
-    mint: optString(a.address) ?? stripNetwork(String(data.id), "token info id"),
-    mintAuthority: optString(a.mint_authority),
-    freezeAuthority: optString(a.freeze_authority),
-    gtScore: optDecimal(a.gt_score, "gt_score"),
-    holders: optInt((a.holders as Json | undefined)?.count),
-    isHoneypot: typeof a.is_honeypot === "boolean" ? a.is_honeypot : null,
-  };
-}
-
 // ---------------------------------------------------------------------------
 // Client
 // ---------------------------------------------------------------------------
@@ -234,6 +212,29 @@ export interface CoinGeckoClientOptions {
   /** Shared cache; defaults to a private 15-second one. */
   cache?: TtlCache;
   timeoutMs?: number;
+  /**
+   * Runs before every request that actually goes upstream (not on cache
+   * hits); throwing refuses the request. The server uses it for a global
+   * per-minute call budget.
+   */
+  beforeFetch?: (url: string) => Promise<void>;
+  /** Waits before the one retry after a 429 (tests). */
+  sleep?: (ms: number) => Promise<void>;
+}
+
+/**
+ * Parses a body. Any failure (not JSON, a field that is not a decimal, a
+ * wrong shape) is a CoinGeckoResponseError carrying the body's hash, so it is
+ * answered as an upstream failure and the logs can name the body.
+ */
+function parsed<T>(source: RawResponse, parse: (text: string) => T): T {
+  try {
+    return parse(source.text);
+  } catch (e) {
+    const err = e instanceof CoinGeckoResponseError ? e : new CoinGeckoResponseError("response", (e as Error).message.slice(0, 200));
+    err.bodySha256 = source.sha256;
+    throw err;
+  }
 }
 
 export class CoinGeckoClient {
@@ -256,33 +257,26 @@ export class CoinGeckoClient {
     return `${this.base}/onchain/networks/${NETWORK}/pools/${encodeURIComponent(pool)}/ohlcv/minute?${q}`;
   }
 
-  infoUrl(mint: string): string {
-    return `${this.base}/onchain/networks/${NETWORK}/tokens/${encodeURIComponent(mint)}/info`;
-  }
-
   async token(mint: string): Promise<Fetched<TokenSnapshot>> {
     const source = await this.get(this.tokenUrl(mint));
-    return { data: parseTokenSnapshot(source.text), source };
+    return { data: parsed(source, parseTokenSnapshot), source };
   }
 
   async candles(pool: string, mint: string, beforeTimestamp?: number): Promise<Fetched<Candle[]>> {
     const source = await this.get(this.candlesUrl(pool, mint, beforeTimestamp));
-    return { data: parseCandles(source.text), source };
-  }
-
-  async info(mint: string): Promise<Fetched<TokenInfo>> {
-    const source = await this.get(this.infoUrl(mint));
-    return { data: parseTokenInfo(source.text), source };
+    return { data: parsed(source, parseCandles), source };
   }
 
   private get(url: string): Promise<RawResponse> {
-    return this.cache.get(url, () =>
-      getText(url, {
+    return this.cache.get(url, async () => {
+      await this.opts.beforeFetch?.(url);
+      return getText(url, {
         headers: { [COINGECKO_KEY_HEADER]: this.opts.apiKey },
         fetch: this.opts.fetch,
         nowMs: this.opts.nowMs,
         timeoutMs: this.opts.timeoutMs,
-      }),
-    );
+        sleep: this.opts.sleep,
+      });
+    });
   }
 }

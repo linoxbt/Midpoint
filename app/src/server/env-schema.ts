@@ -1,6 +1,8 @@
+import "server-only";
+
 /**
- * Environment schema. Pure (no `server-only`) so it can be unit tested;
- * import `getServerEnv` from ./env in application code.
+ * Environment schema; tests import it directly (vitest stubs server-only).
+ * Import `getServerEnv` from ./env in application code.
  *
  * Error messages name variables, never their values: several are secrets.
  */
@@ -11,6 +13,51 @@ import { z } from "zod";
 const DEPLOY_CLUSTERS = ["devnet", "mainnet-beta"] as const;
 
 const nonEmpty = z.string().trim().min(1, "is required");
+
+/**
+ * Values copied from .env.example or a template and never filled in:
+ * REPLACE_ME, CHANGE_ME, your-key-here, <key>, xxxx, TODO, placeholder.
+ */
+const PLACEHOLDER = /replace[_-]?(me|with)|change[_-]?me|your[_-]?(api[_-]?)?(key|token|secret)|<[^>]*>|^x{3,}$|^todo$|placeholder/i;
+export function isPlaceholder(value: string): boolean {
+  return PLACEHOLDER.test(value);
+}
+const filled = nonEmpty.refine((v) => !isPlaceholder(v), { message: "is still a placeholder; set the real value" });
+
+const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])$/;
+function isLocalUrl(value: string): boolean {
+  try {
+    return LOCAL_HOST.test(new URL(value).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a URL bundled into the browser carries a credential: user info,
+ * a query parameter named like a key or token (Helius ?api-key=), or a
+ * path segment shaped like one (Alchemy /v2/<key>, QuickNode /<token>/,
+ * Triton /<uuid>).
+ */
+export function urlEmbedsKey(value: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.username || url.password) return true;
+  for (const name of url.searchParams.keys()) {
+    if (/key|token|secret|auth|pass|sig|cred/i.test(name)) return true;
+  }
+  return url.pathname
+    .split("/")
+    .some(
+      (seg) =>
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(seg) ||
+        (seg.length >= 20 && /^[A-Za-z0-9_-]+$/.test(seg) && /\d/.test(seg) && /[A-Za-z]/.test(seg)),
+    );
+}
 const httpsOrLocalUrl = z
   .url({ protocol: /^https?$/ })
   .refine((value) => value.startsWith("https://") || /^http:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(value), {
@@ -27,9 +74,11 @@ export const serverEnvSchema = z
     NEXT_PUBLIC_PROGRAM_ID: nonEmpty.refine(isBase58Pubkey, { message: "must be a base58 address" }),
     NEXT_PUBLIC_APP_URL: httpsOrLocalUrl,
     /** Required in live mode; fixture mode never calls CoinGecko. */
-    COINGECKO_API_KEY: nonEmpty.optional(),
+    COINGECKO_API_KEY: filled.optional(),
+    /** CoinGecko calls per minute across all instances; previews may use 60% of it. */
+    COINGECKO_CALLS_PER_MINUTE: z.coerce.number().int().min(10).max(100_000).optional(),
     /** Optional: keyless Jupiter requests work at a lower rate limit. */
-    JUPITER_API_KEY: nonEmpty.optional(),
+    JUPITER_API_KEY: filled.optional(),
     /** The attester's Ed25519 key: either the base58 64-byte secret key... */
     ATTESTER_SECRET_KEY: nonEmpty
       .refine((value) => isBase58OfLength(value, 64), { message: "must be a base58 64-byte Ed25519 secret key" })
@@ -47,17 +96,48 @@ export const serverEnvSchema = z
     // development both may be omitted, and in-memory versions are used.
     DATABASE_URL: nonEmpty
       .refine((value) => /^postgres(ql)?:\/\//.test(value), { message: "must be a postgres:// connection string" })
+      .refine((value) => !isPlaceholder(value) && !/:\/\/user:password@host[:/]/.test(value), {
+        message: "is still the .env.example placeholder; set the real connection string",
+      })
       .optional(),
+    /** Postgres pool size (default 5) and statement timeout in ms (default 5000; 0 turns it off). */
+    DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).optional(),
+    DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).max(600_000).optional(),
     UPSTASH_REDIS_REST_URL: httpsOrLocalUrl.optional(),
-    UPSTASH_REDIS_REST_TOKEN: nonEmpty.optional(),
+    UPSTASH_REDIS_REST_TOKEN: filled.optional(),
+    /** Which proxy sets the client address for rate limits; defaults to the platform (see http.ts). */
+    TRUSTED_PROXY: z.enum(["render", "vercel", "cloudflare", "none"]).optional(),
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+    /** Set by the hosts themselves; any value means a deployed server. */
+    RENDER: z.string().optional(),
+    VERCEL: z.string().optional(),
   })
   .superRefine((env, ctx) => {
     if (env.ATTESTER_MODE === "live" && !env.COINGECKO_API_KEY) {
       ctx.addIssue({ code: "custom", path: ["COINGECKO_API_KEY"], message: "is required when ATTESTER_MODE=live" });
     }
-    if (env.NODE_ENV === "production") {
+    for (const name of ["RPC_URL", "NEXT_PUBLIC_RPC_URL", "NEXT_PUBLIC_APP_URL"] as const) {
+      if (isPlaceholder(env[name])) {
+        ctx.addIssue({ code: "custom", path: [name], message: "is still a placeholder; set the real value" });
+      }
+    }
+    // Production rules apply on a host even if NODE_ENV was not set to production there.
+    const onHost = Boolean(env.RENDER || env.VERCEL);
+    if (env.NODE_ENV === "production" || onHost) {
       if (!env.DATABASE_URL) ctx.addIssue({ code: "custom", path: ["DATABASE_URL"], message: "is required in production" });
+      // A local public URL in production would put localhost in every Blink and share link.
+      // A fully local production build (local RPC too, as in end-to-end tests) is allowed off a host.
+      if (isLocalUrl(env.NEXT_PUBLIC_APP_URL) && (onHost || !isLocalUrl(env.RPC_URL))) {
+        ctx.addIssue({ code: "custom", path: ["NEXT_PUBLIC_APP_URL"], message: "must be the public URL in production, not localhost" });
+      }
+    }
+    if (onHost) {
+      for (const name of ["RPC_URL", "NEXT_PUBLIC_RPC_URL", "UPSTASH_REDIS_REST_URL"] as const) {
+        const value = env[name];
+        if (value && isLocalUrl(value)) {
+          ctx.addIssue({ code: "custom", path: [name], message: "must not be localhost on a deployed host" });
+        }
+      }
     }
     if (!env.UPSTASH_REDIS_REST_URL !== !env.UPSTASH_REDIS_REST_TOKEN) {
       ctx.addIssue({
@@ -87,7 +167,7 @@ export const serverEnvSchema = z
         message: "must not equal RPC_URL: the paid RPC endpoint never reaches the browser",
       });
     }
-    if (/api[-_]?key=/i.test(env.NEXT_PUBLIC_RPC_URL)) {
+    if (urlEmbedsKey(env.NEXT_PUBLIC_RPC_URL)) {
       ctx.addIssue({
         code: "custom",
         path: ["NEXT_PUBLIC_RPC_URL"],

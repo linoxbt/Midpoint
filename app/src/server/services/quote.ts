@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * GET /api/quote?mint=&amount=&payment=: the savings meter's two indicative
  * Jupiter quotes, fetched server-side and cached 10 s per URL.
@@ -53,7 +55,7 @@ export async function quote(
       throw new ApiError(409, "QuotesUnavailable", "Jupiter quotes exist for mainnet tokens only");
     }
 
-    const limit = await deps.limiter.limit(`quote:${req.ip}`);
+    const limit = await deps.limiter.limit(req.ip);
     if (!limit.ok) {
       return {
         status: 429,

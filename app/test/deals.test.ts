@@ -5,8 +5,9 @@ import { type AccountData, DEAL_DISCRIMINATOR, type DealAccount } from "@midpoin
 
 import { memoryRateLimiter } from "@/server/limits";
 import { type DealSummary, listDeals, resetDealsCache } from "@/server/services/deals";
+import { mineFilters, openFilters } from "@/server/services/order-index";
 
-import { encodeDeal, fixtureDeal, PROGRAM_ID } from "./support/chain";
+import { encodeDeal, matchesFilters, fixtureDeal, PROGRAM_ID } from "./support/chain";
 
 const NOW = 1_796_950_000; // between the fixtures' createdAt and expiresAt
 const SELLER = fixtureDeal("open-named-buyer").seller;
@@ -38,11 +39,13 @@ function makeDeps(limit = 100) {
   const rpc = {
     getProgramAccounts: async (programId: string, filters: unknown[]) => {
       calls.push([programId, filters]);
-      return [
-        ...ROWS.map((r) => ({ pubkey: r.pubkey, account: account(encodeDeal(r.deal)) })),
-        // A malformed account is skipped, not fatal.
-        { pubkey: "Junk111111111111111111111111111111111111111", account: account(new Uint8Array([1, 2, 3])) },
-      ];
+      return (
+        [
+          ...ROWS.map((r) => ({ pubkey: r.pubkey, account: account(encodeDeal(r.deal)) })),
+          // A malformed account is skipped, not fatal.
+          { pubkey: "Junk111111111111111111111111111111111111111", account: account(new Uint8Array([1, 2, 3])) },
+        ] as { pubkey: string; account: AccountData }[]
+      ).filter((r) => matchesFilters(r.account.data, filters));
     },
   };
   return { deps: { programId: PROGRAM_ID, rpc, limiter: memoryRateLimiter(limit, 60_000), nowSecs: () => NOW, logError: () => {} }, calls };
@@ -53,10 +56,47 @@ const deals = (r: { body: unknown }) => (r.body as { deals: DealSummary[] }).dea
 beforeEach(() => resetDealsCache());
 
 describe("GET /api/deals", () => {
-  it("asks the chain only for Deal accounts of this program", async () => {
+  it("P2: asks the chain only for open Deal accounts without a named buyer", async () => {
     const { deps, calls } = makeDeps();
     await listDeals(deps, { scope: "open", wallet: null, ip: "1" });
-    expect(calls).toEqual([[PROGRAM_ID, [{ memcmp: { offset: 0, bytes: base58Encode(DEAL_DISCRIMINATOR) } }]]]);
+    expect(calls).toEqual([[PROGRAM_ID, openFilters(DEAL_DISCRIMINATOR)[0]]]);
+    const filters = calls[0]![1] as { memcmp: { offset: number; bytes: string } }[];
+    expect(filters[0]).toEqual({ memcmp: { offset: 0, bytes: base58Encode(DEAL_DISCRIMINATOR) } });
+    expect(filters.map((f) => f.memcmp.offset)).toEqual([0, 8, 49, 149]);
+  });
+
+  it("P2: scope=mine reads only the wallet's deals, in four filtered reads", async () => {
+    const { deps, calls } = makeDeps();
+    await listDeals(deps, { scope: "mine", wallet: SELLER, ip: "1" });
+    expect(calls).toHaveLength(4);
+    expect(calls.map((c) => c[1])).toEqual(mineFilters(DEAL_DISCRIMINATOR, SELLER));
+  });
+
+  it("P2: concurrent requests share one read, and the answer says when it is truncated", async () => {
+    const many = Array.from({ length: 205 }, (_, i) => ({
+      pubkey: base58Encode(
+        Uint8Array.from({ length: 32 }, (_, j) => (j === 0 ? 7 : j === 1 ? i % 256 : j === 2 ? 1 + Math.floor(i / 256) : 3)),
+      ),
+      account: account(encodeDeal(deal({ allowedBuyer: null, createdAt: BigInt(i) }))),
+    }));
+    let reads = 0;
+    const rpc = {
+      getProgramAccounts: async (_p: string, filters: unknown[]) => {
+        reads++;
+        await new Promise((r) => setTimeout(r, 5));
+        return many.filter((r) => matchesFilters(r.account.data, filters));
+      },
+    };
+    const deps = { ...makeDeps().deps, rpc };
+    const answers = await Promise.all([1, 2, 3].map(() => listDeals(deps, { scope: "open", wallet: null, ip: "1" })));
+    expect(reads).toBe(1);
+    const body = answers[0]!.body as { deals: DealSummary[]; truncated: boolean };
+    expect(body.deals).toHaveLength(200);
+    expect(body.truncated).toBe(true);
+    expect(body.deals[0]!.createdAt).toBe(204n);
+    resetDealsCache();
+    const small = await listDeals(makeDeps().deps, { scope: "open", wallet: null, ip: "1" });
+    expect((small.body as { truncated: boolean }).truncated).toBe(false);
   });
 
   it("open: lists only open, unexpired deals without a named buyer", async () => {
@@ -101,11 +141,14 @@ describe("GET /api/deals", () => {
     expect((await listDeals(deps, { scope: "mine", wallet: null, ip: "1" })).status).toBe(400);
   });
 
-  it("reuses one chain read for a short while", async () => {
+  it("reuses one chain read per scope for a short while", async () => {
     const { deps, calls } = makeDeps();
     await listDeals(deps, { scope: "open", wallet: null, ip: "1" });
-    await listDeals(deps, { scope: "mine", wallet: SELLER, ip: "1" });
+    await listDeals(deps, { scope: "open", wallet: null, ip: "2" });
     expect(calls).toHaveLength(1);
+    await listDeals(deps, { scope: "mine", wallet: SELLER, ip: "1" });
+    await listDeals(deps, { scope: "mine", wallet: SELLER, ip: "1" });
+    expect(calls).toHaveLength(5);
   });
 
   it("rate limits per IP", async () => {

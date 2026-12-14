@@ -3,23 +3,21 @@ import "server-only";
 /**
  * Wiring for the replay route, kept apart from context.ts on purpose: the
  * replay path must have no access to the signing key (spec S13). This module
- * reads only the Upstash variables, never the server environment as a whole,
- * and imports nothing that can sign. test/replay.test.ts walks its imports.
+ * reads only the storage variables (through store.ts), never the server
+ * environment as a whole, and imports nothing that can sign.
+ * test/replay.test.ts walks its imports.
  */
 import { PUMP_REPLAY } from "@midpoint/core/pump-replay";
 
-import { memoryRateLimiter, type RateLimiter, upstashRateLimiter, upstashRedis } from "./limits";
+import type { RateLimiter } from "./limits";
 import { REPLAY_PER_IP_PER_MINUTE, type ReplayDeps } from "./services/replay";
+import { getSharedStore } from "./store";
 
 let limiter: RateLimiter | undefined;
 
+/** On the same store as every other limit (Upstash, else Postgres, else memory). */
 function replayLimiter(): RateLimiter {
-  const url = process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.UPSTASH_REDIS_REST_TOKEN;
-  limiter ??=
-    url && token
-      ? upstashRateLimiter(upstashRedis(url, token, true), "replay", REPLAY_PER_IP_PER_MINUTE, 60)
-      : memoryRateLimiter(REPLAY_PER_IP_PER_MINUTE, 60_000);
+  limiter ??= getSharedStore().limiter("replay", REPLAY_PER_IP_PER_MINUTE);
   return limiter;
 }
 

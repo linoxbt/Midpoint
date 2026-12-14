@@ -6,6 +6,8 @@
 import { base58Decode } from "@midpoint/core/base58";
 import { accountDiscriminator, type AccountData, type BidAccount, type DealAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
+import { CLOCK_SYSVAR, clockAccount } from "@/server/rpc";
+
 import accounts from "../../../packages/core/test/fixtures/accounts.json" with { type: "json" };
 
 export const FIXTURES = accounts;
@@ -191,6 +193,8 @@ export class FakeChain {
   readonly accounts = new Map<string, AccountData>();
   reads = 0;
   fail: Error | null = null;
+  /** The cluster clock the Clock sysvar reports; null for a cluster that has none. */
+  clockSecs: (() => number) | null = () => Math.floor(Date.now() / 1000);
 
   set(address: string, owner: string, data: Uint8Array): void {
     this.accounts.set(address, { owner, lamports: 1_000_000n, executable: false, data });
@@ -201,6 +205,27 @@ export class FakeChain {
     if (this.fail) throw this.fail;
     return this.accounts.get(address) ?? null;
   }
+
+  /** One read, like the RPC call: every address in one round trip. */
+  async getMultipleAccounts(addresses: readonly string[]): Promise<(AccountData | null)[]> {
+    this.reads++;
+    if (this.fail) throw this.fail;
+    return addresses.map((a) => {
+      if (a === CLOCK_SYSVAR) return this.clockSecs ? clockAccount(this.clockSecs()) : null;
+      return this.accounts.get(a) ?? null;
+    });
+  }
 }
 
 export { SPL_TOKEN_PROGRAM_ID };
+
+/** What an RPC node does with getProgramAccounts memcmp filters (base58 bytes at an offset). */
+export function matchesFilters(data: Uint8Array, filters: unknown[]): boolean {
+  return filters.every((f) => {
+    const m = (f as { memcmp?: { offset: number; bytes: string } }).memcmp;
+    if (!m) return true;
+    const want = base58Decode(m.bytes);
+    if (m.offset + want.length > data.length) return false;
+    return want.every((b, i) => data[m.offset + i] === b);
+  });
+}

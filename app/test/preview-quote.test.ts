@@ -6,7 +6,7 @@ import { fixtureCoinGecko } from "@midpoint/core/fixture-market";
 import type { JupiterClient } from "@midpoint/core/jupiter";
 
 import { memoryRateLimiter } from "@/server/limits";
-import { preview, type PreviewDeps } from "@/server/services/preview";
+import { preview, PreviewCache, type PreviewDeps } from "@/server/services/preview";
 import { quote, type QuoteDeps } from "@/server/services/quote";
 
 import { bodyOf } from "./support/json";
@@ -29,6 +29,7 @@ function previewHarness(over: Partial<PreviewDeps> = {}) {
     limiter: memoryRateLimiter(30, 60_000),
     nowSecs: () => 1_797_000_000,
     logError: () => {},
+    cache: new PreviewCache(),
     ...over,
   };
   return deps;

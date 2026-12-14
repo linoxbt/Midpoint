@@ -1,9 +1,13 @@
+import "server-only";
+
 /**
  * Rate limits and the short-lived per-deal store: Upstash Redis or Postgres
  * in production, in-memory versions for development and tests.
  */
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
+
+import { StoreError } from "./http";
 
 export interface LimitResult {
   ok: boolean;
@@ -24,13 +28,55 @@ export interface KvStore {
   del(key: string): Promise<void>;
 }
 
+/**
+ * Any failure of a limiter or store becomes a StoreError, which every route
+ * answers 503 with Retry-After instead of a bare 500.
+ */
+export function guardLimiter(limiter: RateLimiter): RateLimiter {
+  return {
+    async limit(key) {
+      try {
+        return await limiter.limit(key);
+      } catch (cause) {
+        throw new StoreError("limits", "rate limiter unavailable", { cause });
+      }
+    },
+  };
+}
+
+export function guardKv(kv: KvStore): KvStore {
+  const wrap =
+    <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      try {
+        return await f(...a);
+      } catch (cause) {
+        throw new StoreError("kv", "short-lived store unavailable", { cause });
+      }
+    };
+  return {
+    get: wrap((k: string) => kv.get(k)),
+    set: wrap((k: string, v: string, t: number) => kv.set(k, v, t)),
+    setIfAbsent: wrap((k: string, v: string, t: number) => kv.setIfAbsent(k, v, t)),
+    del: wrap((k: string) => kv.del(k)),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // In memory
 // ---------------------------------------------------------------------------
 
-/** Sliding-window log per key. Single process only. */
+/** Sweeps start past this many keys, and then only when the count doubles. */
+const MEMORY_SWEEP_FLOOR = 10_000;
+
+/**
+ * Sliding-window log per key. Single process only. Idle keys are dropped in
+ * one pass whenever the map has doubled since the last pass, so the cost is
+ * amortised O(1) per call however many clients there are.
+ */
 export function memoryRateLimiter(max: number, windowMs: number, nowMs: () => number = Date.now): RateLimiter {
   const hits = new Map<string, number[]>();
+  let sweepAt = MEMORY_SWEEP_FLOOR;
   return {
     async limit(key) {
       const now = nowMs();
@@ -41,32 +87,46 @@ export function memoryRateLimiter(max: number, windowMs: number, nowMs: () => nu
       }
       recent.push(now);
       hits.set(key, recent);
-      if (hits.size > 10_000) {
+      if (hits.size > sweepAt) {
         for (const [k, ts] of hits) if (ts.every((t) => now - t >= windowMs)) hits.delete(k);
+        sweepAt = Math.max(MEMORY_SWEEP_FLOOR, hits.size * 2);
       }
       return { ok: true, retryAfterSecs: 0 };
     },
   };
 }
 
-export function memoryKv(nowMs: () => number = Date.now): KvStore {
+/** In-process KV with expiry; expired entries are swept the same amortised way. */
+export function memoryKv(nowMs: () => number = Date.now): KvStore & { readonly size: number } {
   const data = new Map<string, { value: string; expiresAt: number }>();
+  let sweepAt = MEMORY_SWEEP_FLOOR;
   const live = (key: string) => {
     const e = data.get(key);
     if (e && e.expiresAt > nowMs()) return e;
     data.delete(key);
     return undefined;
   };
+  const put = (key: string, value: string, ttlMs: number) => {
+    const now = nowMs();
+    data.set(key, { value, expiresAt: now + ttlMs });
+    if (data.size > sweepAt) {
+      for (const [k, e] of data) if (e.expiresAt <= now) data.delete(k);
+      sweepAt = Math.max(MEMORY_SWEEP_FLOOR, data.size * 2);
+    }
+  };
   return {
+    get size() {
+      return data.size;
+    },
     async get(key) {
       return live(key)?.value ?? null;
     },
     async set(key, value, ttlMs) {
-      data.set(key, { value, expiresAt: nowMs() + ttlMs });
+      put(key, value, ttlMs);
     },
     async setIfAbsent(key, value, ttlMs) {
       if (live(key)) return false;
-      data.set(key, { value, expiresAt: nowMs() + ttlMs });
+      put(key, value, ttlMs);
       return true;
     },
     async del(key) {
@@ -84,13 +144,40 @@ export type QueryExecutor = (text: string, params: readonly unknown[]) => Promis
 
 /** About one call in this many also deletes rows that can no longer matter. */
 const SWEEP_ONE_IN = 50;
+/**
+ * The sweep keeps every window newer than this, whatever the limiter: no
+ * limiter in this app has a window longer than an hour, so one sweep is safe
+ * for every prefix sharing the table.
+ */
+export const RATE_LIMIT_RETENTION_MS = 60 * 60_000;
+
+/**
+ * How long until a further request would be allowed, given the previous
+ * window's hits, this window's hits `n` and how far into the window we are.
+ * The next request counts itself, so it needs prev * weight + n + 1 <= max:
+ * within this window once enough of the previous one has slid out, else
+ * in the next window once enough of these `n` hits have.
+ */
+export function slidingRetryMs(previous: number, n: number, max: number, windowMs: number, elapsed: number): number {
+  const rest = windowMs - elapsed;
+  if (n + 1 <= max) {
+    if (previous <= 0) return 0;
+    const at = windowMs * (1 - (max - n - 1) / previous);
+    if (at <= rest + elapsed) return Math.max(0, at - elapsed);
+  }
+  const into = n > max - 1 ? windowMs * (1 - (max - 1) / n) : 0;
+  return rest + into;
+}
 
 /**
  * Sliding-window approximation over two fixed windows, as Upstash's
  * slidingWindow does: the previous window's hits count in proportion to how
  * much of it still overlaps the last `windowMs`. One statement increments and
- * reads, so concurrent instances cannot both pass the last free slot. Refused
- * requests are counted too, so a client that keeps hammering stays limited.
+ * reads, so concurrent instances cannot both pass the last free slot.
+ * Refused requests count until the window holds max + 1 hits; after that a
+ * client that keeps hammering stays refused without a write per request
+ * (no row back from the conditional update means the window is full: a
+ * fresh read could see an older snapshot under concurrency).
  */
 export function postgresRateLimiter(
   exec: QueryExecutor,
@@ -110,44 +197,37 @@ export function postgresRateLimiter(
         `with cur as (
            insert into rate_limit_hits (key, window_start, hits) values ($1, $2, 1)
            on conflict (key, window_start) do update set hits = rate_limit_hits.hits + 1
+           where rate_limit_hits.hits <= $4
            returning hits
          )
-         select cur.hits as current,
-                coalesce((select hits from rate_limit_hits where key = $1 and window_start = $3), 0) as previous
-         from cur`,
-        [fullKey, windowStart, windowStart - windowMs],
+         select coalesce((select hits from cur), $4::int + 1) as current,
+                coalesce((select hits from rate_limit_hits where key = $1 and window_start = $3), 0) as previous`,
+        [fullKey, windowStart, windowStart - windowMs, max],
       );
       const current = Number(rows[0]?.current ?? 1);
       const previous = Number(rows[0]?.previous ?? 0);
       if (random() * SWEEP_ONE_IN < 1) {
-        await exec("delete from rate_limit_hits where window_start < $1", [windowStart - windowMs]).catch(() => {});
+        // In the background: a slow delete never delays the request it rode on.
+        const horizon = windowStart - Math.max(windowMs, RATE_LIMIT_RETENTION_MS);
+        void exec("delete from rate_limit_hits where window_start < $1", [horizon]).catch(() => {});
       }
 
       const elapsed = now - windowStart;
       const weight = (windowMs - elapsed) / windowMs;
       if (previous * weight + current <= max) return { ok: true, retryAfterSecs: 0 };
-
-      // The earliest moment the estimate falls back to max: within this window
-      // once enough of the previous one has slid out, else at the next window.
-      let waitMs = windowMs - elapsed;
-      if (current < max && previous > 0) {
-        const fromPrevious = windowMs * (1 - (max - current) / previous) - elapsed;
-        waitMs = Math.max(0, Math.min(waitMs, fromPrevious));
-      }
+      const waitMs = slidingRetryMs(previous, current, max, windowMs, elapsed);
       return { ok: false, retryAfterSecs: Math.max(1, Math.ceil(waitMs / 1000)) };
     },
   };
 }
 
-export function postgresKv(
-  exec: QueryExecutor,
-  opts: { nowMs?: () => number; random?: () => number; prefix?: string } = {},
-): KvStore {
+export function postgresKv(exec: QueryExecutor, opts: { nowMs?: () => number; random?: () => number; prefix?: string } = {}): KvStore {
   const nowMs = opts.nowMs ?? Date.now;
   const random = opts.random ?? Math.random;
   const prefix = opts.prefix ?? "midpoint:kv:";
-  const sweep = async (now: number) => {
-    if (random() * SWEEP_ONE_IN < 1) await exec("delete from kv_entries where expires_at <= $1", [now]).catch(() => {});
+  // In the background, like the limiter's sweep.
+  const sweep = (now: number) => {
+    if (random() * SWEEP_ONE_IN < 1) void exec("delete from kv_entries where expires_at <= $1", [now]).catch(() => {});
   };
   return {
     async get(key) {
@@ -162,7 +242,7 @@ export function postgresKv(
          on conflict (key) do update set value = excluded.value, expires_at = excluded.expires_at`,
         [prefix + key, value, now + ttlMs],
       );
-      await sweep(now);
+      sweep(now);
     },
     async setIfAbsent(key, value, ttlMs) {
       const now = nowMs();
@@ -174,7 +254,7 @@ export function postgresKv(
          returning key`,
         [prefix + key, value, now + ttlMs, now],
       );
-      await sweep(now);
+      sweep(now);
       return rows.length === 1;
     },
     async del(key) {

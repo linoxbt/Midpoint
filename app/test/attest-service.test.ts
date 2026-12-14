@@ -12,12 +12,23 @@ import { bidPda, configPda, dealPda } from "@midpoint/core/pda";
 import { mintChecker } from "@midpoint/core/evaluate";
 import { decodeDeal } from "@midpoint/core/solana";
 
-import { memoryKv, memoryRateLimiter } from "@/server/limits";
+import { type KvStore, memoryKv, memoryRateLimiter } from "@/server/limits";
 import { type AttestationLog, type AttestationRecord, memoryLog } from "@/server/log";
-import { type AttestDeps, attest } from "@/server/services/attest";
+import { setLogSink } from "@/server/observe";
+import { type AttestDeps, attest, LOCK_TTL_MS } from "@/server/services/attest";
 
 import { bodyOf } from "./support/json";
-import { encodeBid, encodeConfig, encodeDeal, FakeChain, FIXTURES, fixtureBid, fixtureDeal, fixtureMint, PROGRAM_ID } from "./support/chain";
+import {
+  encodeBid,
+  encodeConfig,
+  encodeDeal,
+  FakeChain,
+  FIXTURES,
+  fixtureBid,
+  fixtureDeal,
+  fixtureMint,
+  PROGRAM_ID,
+} from "./support/chain";
 
 const DEVNET = CLUSTER_INFO.devnet;
 const OPEN = fixtureDeal("open-named-buyer");
@@ -68,6 +79,7 @@ function harness(over: Partial<AttestDeps> = {}): Harness {
   chain.accounts.set(OPEN.tokenMint, revoked.account);
 
   const clock = { now: NOW };
+  chain.clockSecs = () => clock.now;
   const log = memoryLog();
   const evaluator: EvaluateDeps = {
     coingecko: fixtureCoinGecko(),
@@ -245,7 +257,20 @@ describe("POST /api/attest", () => {
   });
 
   it("validates the body before anything else", async () => {
-    for (const body of [null, [], "x", {}, { deal: 5 }, { deal: "not-base58!" }, { deal: "1".repeat(50) }]) {
+    for (const body of [
+      null,
+      [],
+      "x",
+      {},
+      { deal: 5 },
+      { deal: "not-base58!" },
+      { deal: "1".repeat(50) },
+      { deal: "2".repeat(1 << 20) },
+      // Exactly one of deal or bid, and nothing else.
+      { deal: OPEN_ADDRESS, bid: OPEN_ADDRESS },
+      { deal: OPEN_ADDRESS, extra: true },
+      { bid: OPEN_ADDRESS, maxPayment: "1" },
+    ]) {
       const res = await attest(h.deps, { body, ip: IP });
       expect(res.status).toBe(400);
     }
@@ -411,6 +436,7 @@ describe("POST /api/attest", () => {
 
   it("in live mode evaluates at the wall clock and is not labelled simulated", async () => {
     const live = harness({ mode: "live", nowSecs: () => FIXTURE_MARKET.now });
+    live.chain.clockSecs = () => FIXTURE_MARKET.now;
     const res = await post(live, OPEN_ADDRESS);
     // The deal expired before the recording's time; use a fresh one.
     expect(res.status).toBe(409);
@@ -420,5 +446,220 @@ describe("POST /api/attest", () => {
     expect(bodyOf(ok).simulated).toBe(false);
     expect(bodyOf(ok).notice).toBeUndefined();
     expect(decodeDeal(live.chain.accounts.get(deal)!.data).tokenMint).toBe(OPEN.tokenMint);
+  });
+});
+
+describe("S15: issued_at and expiry come from the cluster clock", () => {
+  it("signs at the Clock sysvar's time, read in the same round trip as config and deal", async () => {
+    const h = harness();
+    h.clock.now = NOW; // the wall clock, for the market window
+    h.chain.clockSecs = () => NOW - 40; // the cluster runs 40 s behind
+    const reads = h.chain.reads;
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(200);
+    expect(bodyOf(res).args.issuedAt).toBe(String(NOW - 40));
+    expect(decodeMessage(Buffer.from(bodyOf(res).messageB64, "base64")).issuedAt).toBe(BigInt(NOW - 40));
+    // Config, deal and clock in one call; the mint read is the only other.
+    expect(h.chain.reads - reads).toBe(2);
+  });
+
+  it("judges expiry by the cluster clock", async () => {
+    const h = harness();
+    const deal = addDeal(h, OPEN.tokenMint, 90n, { expiresAt: BigInt(NOW + 10) });
+    h.chain.clockSecs = () => NOW + 10;
+    const res = await post(h, deal);
+    expect(res.status).toBe(409);
+    expect(bodyOf(res).error.code).toBe("DealExpired");
+  });
+
+  it("refuses with 502 and signs nothing when the RPC returns no clock", async () => {
+    const h = harness();
+    h.chain.clockSecs = null;
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(502);
+    expect(bodyOf(res).error.code).toBe("ClockUnavailable");
+    expect(h.signs.count).toBe(0);
+    // Not cached and not locked: a retry evaluates again.
+    h.chain.clockSecs = () => NOW;
+    expect((await post(h, OPEN_ADDRESS)).status).toBe(200);
+  });
+});
+
+describe("B4: store failures answer 503, never a bare 500", () => {
+  const down = () => {
+    throw new Error("connect ECONNREFUSED 10.0.0.5:5432");
+  };
+  const brokenKv = (over: Partial<KvStore>, base: KvStore = memoryKv()): KvStore => ({ ...base, ...over });
+
+  it("rate limiter down: 503 StoreUnavailable with Retry-After, nothing read", async () => {
+    const h = harness({ ipLimiter: { limit: async () => down() } });
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(503);
+    expect(bodyOf(res).error.code).toBe("StoreUnavailable");
+    expect(Number(res.headers?.["retry-after"])).toBeGreaterThan(0);
+    expect(JSON.stringify(res.body)).not.toContain("10.0.0.5");
+    expect(h.chain.reads).toBe(0);
+  });
+
+  it("cache read or lock down: 503 before any evaluation", async () => {
+    for (const kv of [brokenKv({ get: async () => down() }), brokenKv({ setIfAbsent: async () => down() })]) {
+      const h = harness({ kv });
+      const res = await post(h, OPEN_ADDRESS);
+      expect(res.status).toBe(503);
+      expect(bodyOf(res).error.code).toBe("StoreUnavailable");
+      expect(h.signs.count).toBe(0);
+    }
+  });
+
+  it("returns the logged signature even when caching it fails, and logs the failure", async () => {
+    const errors: unknown[] = [];
+    const h = harness({ kv: brokenKv({ set: async () => down() }), logError: (e) => errors.push(e) });
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(200);
+    expect(bodyOf(res).signatureB64).toBeTruthy();
+    expect(h.log.entries).toHaveLength(1);
+    expect(errors).toHaveLength(1);
+    expect(String((errors[0] as Error).message)).toMatch(/could not cache/);
+    // The lock was released, so the next request is not stuck behind it.
+    const again = await post(h, OPEN_ADDRESS);
+    expect(again.status).toBe(200);
+  });
+
+  it("treats a corrupt cached entry as a miss", async () => {
+    const kv = memoryKv(() => NOW * 1000);
+    await kv.set(`attest:result:${OPEN_ADDRESS}`, "{not json", 15_000);
+    const h = harness({ kv });
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(200);
+    expect(res.headers?.["x-midpoint-attestation-cache"]).toBe("miss");
+  });
+
+  it("log down: 503 LogUnavailable with Retry-After and no signature", async () => {
+    const h = harness({
+      log: {
+        ...memoryLog(),
+        record: async () => {
+          throw new (await import("@/server/log")).LogError("could not write the attestation log");
+        },
+      },
+    });
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(503);
+    expect(bodyOf(res).error.code).toBe("LogUnavailable");
+    expect(res.headers?.["retry-after"]).toBeDefined();
+    expect(JSON.stringify(res.body)).not.toMatch(/signatureB64|messageB64/);
+  });
+
+  it("an undecodable config is a 503, not a 500", async () => {
+    const h = harness();
+    h.chain.set(configPda(PROGRAM_ID)[0], PROGRAM_ID, new Uint8Array(98));
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(503);
+    expect(bodyOf(res).error.code).toBe("ConfigInvalid");
+  });
+});
+
+describe("B11: the per-deal lock outlives the slowest evaluation", () => {
+  it("is at least as long as every upstream timeout in sequence", () => {
+    // RPC round trip + mint read (10 s each), token + candles (10 s each, plus a retry), log write.
+    expect(LOCK_TTL_MS).toBeGreaterThanOrEqual(2 * 10_000 + 2 * 2 * 10_000 + 5_000);
+  });
+
+  it("a second request 30 s into a slow evaluation still waits instead of signing again", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const base = harness().deps.evaluator;
+    const s = harness({
+      evaluator: {
+        ...base,
+        checkMint: async (mint) => {
+          await gate;
+          return base.checkMint(mint);
+        },
+      },
+    });
+    const first = post(s, OPEN_ADDRESS);
+    await new Promise((r) => setTimeout(r, 0));
+    s.clock.now += 30;
+    const second = await post(s, OPEN_ADDRESS);
+    expect(second.status).toBe(429);
+    expect(bodyOf(second).error.code).toBe("AttestationInProgress");
+    release();
+    expect((await first).status).toBe(200);
+    expect(s.signs.count).toBe(1);
+  });
+});
+
+describe("M5: one structured log line per guard decision", () => {
+  it("logs accepted and rejected decisions as JSON without secrets or bodies", async () => {
+    const lines: string[] = [];
+    setLogSink((_level, line) => lines.push(line));
+    try {
+      const h = harness();
+      await post(h, OPEN_ADDRESS);
+      const decision = lines.map((l) => JSON.parse(l)).find((l) => l.event === "guard_decision");
+      expect(decision).toMatchObject({ level: "info", kind: "deal", address: OPEN_ADDRESS, mint: OPEN.tokenMint, decision: "accepted" });
+      expect(decision.digest).toMatch(/^[0-9a-f]{64}$/);
+      expect(decision.failedGuards).toEqual([]);
+      expect(typeof decision.latencyMs).toBe("number");
+      expect(lines.join("\n")).not.toMatch(/ohlcv_list|top_pools|signatureB64/);
+    } finally {
+      setLogSink();
+    }
+  });
+
+  it("logs an evaluation aborted by a malformed upstream body with the body's hash", async () => {
+    const lines: string[] = [];
+    setLogSink((_level, line) => lines.push(line));
+    try {
+      const { CoinGeckoResponseError } = await import("@midpoint/core/coingecko");
+      const err = Object.assign(new CoinGeckoResponseError("token response", "expected an object"), { bodySha256: "ab".repeat(32) });
+      const base = harness().deps.evaluator;
+      const h = harness({
+        evaluator: {
+          ...base,
+          coingecko: {
+            ...base.coingecko,
+            token: async () => {
+              throw err;
+            },
+          },
+        },
+      });
+      const res = await post(h, OPEN_ADDRESS);
+      expect(res.status).toBe(502);
+      const aborted = lines.map((l) => JSON.parse(l)).find((l) => l.event === "guard_decision");
+      expect(aborted).toMatchObject({ decision: "aborted", errorCode: "InvalidResponse", bodySha256: "ab".repeat(32) });
+    } finally {
+      setLogSink();
+    }
+  });
+});
+
+describe("S9: a per-mint budget for refusal bodies", () => {
+  it("keeps the rows of a refusal flood but stores bodies only within the budget", async () => {
+    const h = harness({ refusalLimiter: memoryRateLimiter(1, 60_000) });
+    const authority = fixtureMint("classic-mint-authority");
+    h.chain.accounts.set(authority.address, authority.account);
+    for (const seed of [2001n, 2002n, 2003n]) {
+      expect((await post(h, addDeal(h, authority.address, seed))).status).toBe(422);
+    }
+    expect(h.log.entries.map((e) => Boolean(e.omitBodies))).toEqual([false, true, true]);
+    expect(h.log.entries).toHaveLength(3);
+  });
+
+  it("a budget store failure costs only the bodies, never the answer", async () => {
+    const h = harness({
+      refusalLimiter: {
+        limit: async () => {
+          throw new Error("down");
+        },
+      },
+      logError: () => {},
+    });
+    const authority = fixtureMint("classic-mint-authority");
+    h.chain.accounts.set(authority.address, authority.account);
+    expect((await post(h, addDeal(h, authority.address, 2004n))).status).toBe(422);
+    expect(h.log.entries[0]!.omitBodies).toBe(true);
   });
 });

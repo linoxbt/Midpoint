@@ -72,7 +72,9 @@ for (const make of BACKENDS) {
       for (let i = 0; i < 3; i++) expect(await rl.limit("1.2.3.4")).toEqual({ ok: true, retryAfterSecs: 0 });
       const refused = await rl.limit("1.2.3.4");
       expect(refused.ok).toBe(false);
-      expect(refused.retryAfterSecs).toBe(55); // the rest of this window
+      // Not the rest of this window (55 s): at the next window's start the 4 hits
+      // here still count in full. Half of them have slid out 30 s later: 2 + 1 <= 3.
+      expect(refused.retryAfterSecs).toBe(85);
       now += 1_000;
       expect((await rl.limit("1.2.3.4")).ok).toBe(false);
     });
@@ -94,9 +96,9 @@ for (const make of BACKENDS) {
       // 15 s into the next window, 3/4 of the previous 4 hits still count: 3 + 1 = 4 allowed.
       now = T0 + MINUTE + 15_000;
       expect((await rl.limit("k")).ok).toBe(true);
-      // 3 + 2 = 5 > 4. The estimate drops to 4 once 2 hits' worth has slid out: at 30 s.
+      // 3 + 2 = 5 > 4. The next request adds itself: 4w + 2 + 1 <= 4 once w <= 1/4, at 45 s.
       const refused = await rl.limit("k");
-      expect(refused).toEqual({ ok: false, retryAfterSecs: 15 });
+      expect(refused).toEqual({ ok: false, retryAfterSecs: 30 });
       // At 45 s a quarter of the old hits counts: 1 + 3 (the refused call is counted too) = 4: allowed.
       now = T0 + MINUTE + 45_000;
       expect((await rl.limit("k")).ok).toBe(true);
@@ -112,15 +114,28 @@ for (const make of BACKENDS) {
       expect(results.filter((r) => r.ok)).toHaveLength(6);
     });
 
-    it("sweeps windows that can no longer count", async () => {
+    it("sweeps windows older than an hour, for every prefix, in the background", async () => {
       let now = T0;
       const rl = postgresRateLimiter(b.exec, "s", 5, MINUTE, { nowMs: () => now, random: never });
       await rl.limit("old");
-      now = T0 + 3 * MINUTE;
+      await postgresRateLimiter(b.exec, "other", 5, 10 * MINUTE, { nowMs: () => now, random: never }).limit("x");
+      now = T0 + 30 * MINUTE;
+      await rl.limit("recent");
+      now = T0 + 61 * MINUTE;
       const sweeping = postgresRateLimiter(b.exec, "s", 5, MINUTE, { nowMs: () => now, random: () => 0 });
       await sweeping.limit("new");
-      const rows = await b.exec("select key from rate_limit_hits order by key", []);
-      expect(rows.map((r) => r.key)).toEqual(["s:new"]);
+      await expect
+        .poll(async () => (await b.exec("select key from rate_limit_hits order by key", [])).map((r) => r.key))
+        .toEqual(["s:new", "s:recent"]);
+    });
+
+    it("P6: a client that keeps hammering stays refused without a write per request", async () => {
+      const rl = postgresRateLimiter(b.exec, "h", 3, MINUTE, { nowMs: () => T0 + 1_000, random: never });
+      const results = [];
+      for (let i = 0; i < 30; i++) results.push(await rl.limit("ip"));
+      expect(results.filter((r) => r.ok)).toHaveLength(3);
+      const rows = await b.exec("select hits from rate_limit_hits where key = 'h:ip'", []);
+      expect(rows.map((r) => Number(r.hits))).toEqual([4]);
     });
   });
 
@@ -167,8 +182,9 @@ for (const make of BACKENDS) {
       await kv.set("old", "x", 1_000);
       now += 2_000;
       await postgresKv(b.exec, { nowMs: () => now, random: () => 0 }).set("new", "y", 1_000);
-      const rows = await b.exec("select key from kv_entries order by key", []);
-      expect(rows.map((r) => r.key)).toEqual(["midpoint:kv:new"]);
+      await expect
+        .poll(async () => (await b.exec("select key from kv_entries order by key", [])).map((r) => r.key))
+        .toEqual(["midpoint:kv:new"]);
     });
   });
 }

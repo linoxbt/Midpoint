@@ -39,6 +39,9 @@ services:
         value: fixture
       - key: TOKEN2022_ENABLED
         value: "false"
+      # Rate limits key on True-Client-IP, which Render's edge overwrites.
+      - key: TRUSTED_PROXY
+        value: render
       - key: ATTESTER_SEED
         generateValue: true
       - key: DATABASE_URL
