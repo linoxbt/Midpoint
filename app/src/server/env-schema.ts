@@ -28,6 +28,8 @@ export const serverEnvSchema = z
     NEXT_PUBLIC_APP_URL: httpsOrLocalUrl,
     /** Required in live mode; fixture mode never calls CoinGecko. */
     COINGECKO_API_KEY: nonEmpty.optional(),
+    /** CoinGecko calls per minute across all instances; previews may use 60% of it. */
+    COINGECKO_CALLS_PER_MINUTE: z.coerce.number().int().min(10).max(100_000).optional(),
     /** Optional: keyless Jupiter requests work at a lower rate limit. */
     JUPITER_API_KEY: nonEmpty.optional(),
     /** The attester's Ed25519 key: either the base58 64-byte secret key... */

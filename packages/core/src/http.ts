@@ -14,7 +14,13 @@ import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 
 import { CodedError } from "./errors";
 
-export type HttpErrorCode = "UpstreamStatus" | "UpstreamTimeout" | "UpstreamUnavailable" | "InvalidResponse";
+export type HttpErrorCode =
+  | "UpstreamStatus"
+  | "UpstreamTimeout"
+  | "UpstreamUnavailable"
+  | "InvalidResponse"
+  /** HTTP 429 that a bounded retry did not clear; `retryAfterSecs` says when to try again. */
+  | "UpstreamRateLimited";
 
 /** An upstream failure. `status` is the HTTP status when there was one. */
 export class HttpError extends CodedError<HttpErrorCode> {
@@ -22,6 +28,8 @@ export class HttpError extends CodedError<HttpErrorCode> {
     code: HttpErrorCode,
     message: string,
     readonly status?: number,
+    /** For UpstreamRateLimited: the upstream's Retry-After, in seconds, when it sent one. */
+    readonly retryAfterSecs?: number,
   ) {
     super(code, message);
   }
@@ -31,7 +39,11 @@ export class HttpError extends CodedError<HttpErrorCode> {
 export type FetchLike = (url: string, init: { headers: Record<string, string>; signal: AbortSignal }) => Promise<{
   status: number;
   text(): Promise<string>;
+  headers?: { get(name: string): string | null };
 }>;
+
+/** The longest Retry-After a 429 may ask for and still be retried in place. */
+export const MAX_RETRY_WAIT_MS = 5_000;
 
 /** A response as received: body text, its hash, and when it arrived. */
 export interface RawResponse {
@@ -106,35 +118,74 @@ export interface GetOptions {
   timeoutMs?: number;
   fetch?: FetchLike;
   nowMs?: () => number;
+  /** Waits before the one retry after a 429; tests pass a fake. */
+  sleep?: (ms: number) => Promise<void>;
+  /** The longest Retry-After to wait for in place (default MAX_RETRY_WAIT_MS); 0 never retries. */
+  maxRetryWaitMs?: number;
 }
+
+/** Seconds from a Retry-After header (delta-seconds or an HTTP date); null when absent or unreadable. */
+export function parseRetryAfter(value: string | null | undefined, nowMs: number): number | null {
+  if (!value) return null;
+  const v = value.trim();
+  if (/^\d{1,6}$/.test(v)) return Number(v);
+  const at = Date.parse(v);
+  if (!Number.isFinite(at)) return null;
+  return Math.max(0, Math.ceil((at - nowMs) / 1000));
+}
+
+const defaultSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export const DEFAULT_TIMEOUT_MS = 10_000;
 
 /**
- * GET `url`; resolves only on HTTP 200. Header values (API keys) are never
- * included in error messages.
+ * GET `url`; resolves only on HTTP 200. A 429 whose Retry-After is short
+ * (at most maxRetryWaitMs) is retried once after that wait; any other 429 is
+ * an UpstreamRateLimited error carrying the Retry-After. Header values (API
+ * keys) are never included in error messages.
  */
 export async function getText(url: string, opts: GetOptions = {}): Promise<RawResponse> {
-  const fetchFn = opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
   const now = opts.nowMs ?? Date.now;
+  const first = await getOnce(url, opts);
+  if (first.status === 429) {
+    const wait = parseRetryAfter(first.retryAfter, now());
+    const maxWait = opts.maxRetryWaitMs ?? MAX_RETRY_WAIT_MS;
+    if (wait !== null && wait * 1000 <= maxWait) {
+      await (opts.sleep ?? defaultSleep)(wait * 1000);
+      const second = await getOnce(url, opts);
+      if (second.status === 429) throw rateLimited(url, parseRetryAfter(second.retryAfter, now()));
+      return finish(url, second, now);
+    }
+    throw rateLimited(url, wait);
+  }
+  return finish(url, first, now);
+}
+
+function rateLimited(url: string, retryAfterSecs: number | null): HttpError {
+  return new HttpError("UpstreamRateLimited", `HTTP 429 from ${redact(url)}`, 429, retryAfterSecs ?? undefined);
+}
+
+function finish(url: string, res: { status: number; text: string }, now: () => number): RawResponse {
+  if (res.status !== 200) {
+    throw new HttpError("UpstreamStatus", `HTTP ${res.status} from ${redact(url)}`, res.status);
+  }
+  return { url, text: res.text, sha256: sha256Hex(res.text), fetchedAtMs: now() };
+}
+
+async function getOnce(url: string, opts: GetOptions): Promise<{ status: number; text: string; retryAfter: string | null }> {
+  const fetchFn = opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
-  let status: number;
-  let text: string;
   try {
     const res = await fetchFn(url, { headers: { accept: "application/json", ...opts.headers }, signal: controller.signal });
-    status = res.status;
-    text = await res.text();
+    const text = await res.text();
+    return { status: res.status, text, retryAfter: res.headers?.get("retry-after") ?? null };
   } catch (e) {
     if (controller.signal.aborted) throw new HttpError("UpstreamTimeout", `timed out: ${redact(url)}`);
     throw new HttpError("UpstreamUnavailable", `request failed: ${redact(url)}: ${(e as Error).message}`);
   } finally {
     clearTimeout(timer);
   }
-  if (status !== 200) {
-    throw new HttpError("UpstreamStatus", `HTTP ${status} from ${redact(url)}`, status);
-  }
-  return { url, text, sha256: sha256Hex(text), fetchedAtMs: now() };
 }
 
 /** Strips the query string from a URL for messages, in case a key ever lands there. */

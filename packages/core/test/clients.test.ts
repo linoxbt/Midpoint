@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { CoinGeckoClient, COINGECKO_KEY_HEADER, parseCandles, parseTokenSnapshot } from "../src/coingecko";
+import { CoinGeckoClient, COINGECKO_KEY_HEADER, CoinGeckoResponseError, parseCandles, parseTokenSnapshot } from "../src/coingecko";
 import { cmp, parseDecimal, sum, toDecimalString } from "../src/decimal";
-import { HttpError, sha256Hex, TtlCache } from "../src/http";
+import { type FetchLike, HttpError, parseRetryAfter, sha256Hex, TtlCache } from "../src/http";
 import { JupiterClient, parsePrices, parseQuote } from "../src/jupiter";
 import { fakeFetch, recorded } from "./fake-fetch";
 
@@ -130,6 +130,81 @@ describe("CoinGeckoClient", () => {
     const c = new CoinGeckoClient({ apiKey: KEY, fetch: f });
     await expect(c.token(BONK)).rejects.toThrow(/InvalidResponse/);
     await expect(c.candles(ORCA_POOL, BONK)).rejects.toThrow(/InvalidResponse/);
+  });
+});
+
+describe("S8: 429 handling and the call budget hook", () => {
+  /** Answers each call from the list in turn. */
+  function sequence(answers: { status: number; body: string; retryAfter?: string }[]) {
+    const calls: string[] = [];
+    const f = (async (url: string) => {
+      calls.push(url);
+      const a = answers[Math.min(calls.length - 1, answers.length - 1)]!;
+      return { status: a.status, text: async () => a.body, headers: { get: (n: string) => (n === "retry-after" ? (a.retryAfter ?? null) : null) } };
+    }) as unknown as FetchLike;
+    return { f, calls };
+  }
+
+  it("retries a 429 once after a short Retry-After", async () => {
+    const { f, calls } = sequence([{ status: 429, body: "", retryAfter: "2" }, { status: 200, body: recorded("token-bonk.json") }]);
+    const waits: number[] = [];
+    const c = new CoinGeckoClient({ apiKey: KEY, fetch: f, sleep: async (ms) => void waits.push(ms) });
+    const res = await c.token(BONK);
+    expect(res.data.mint).toBe(BONK);
+    expect(calls).toHaveLength(2);
+    expect(waits).toEqual([2000]);
+  });
+
+  it("gives up after one retry, and never waits for a long Retry-After", async () => {
+    for (const [answers, expectCalls, retryAfter] of [
+      [[{ status: 429, body: "", retryAfter: "1" }, { status: 429, body: "", retryAfter: "40" }], 2, 40],
+      [[{ status: 429, body: "", retryAfter: "60" }], 1, 60],
+      [[{ status: 429, body: "" }], 1, undefined],
+    ] as const) {
+      const { f, calls } = sequence([...answers]);
+      const waits: number[] = [];
+      const c = new CoinGeckoClient({ apiKey: KEY, fetch: f, sleep: async (ms) => void waits.push(ms) });
+      const err = (await c.token(BONK).catch((e: unknown) => e)) as HttpError;
+      expect(err.code).toBe("UpstreamRateLimited");
+      expect(err.retryAfterSecs).toBe(retryAfter);
+      expect(calls).toHaveLength(expectCalls);
+      expect(waits.every((w) => w <= 5000)).toBe(true);
+    }
+  });
+
+  it("reads Retry-After as seconds or an HTTP date", () => {
+    expect(parseRetryAfter("3", 0)).toBe(3);
+    expect(parseRetryAfter(new Date(10_000).toUTCString(), 0)).toBe(10);
+    expect(parseRetryAfter("soon", 0)).toBeNull();
+    expect(parseRetryAfter(null, 0)).toBeNull();
+  });
+
+  it("asks the budget before each upstream call, not on cache hits", async () => {
+    const f = fakeFetch({ "/tokens/": recorded("token-bonk.json") });
+    const asked: string[] = [];
+    const c = new CoinGeckoClient({ apiKey: KEY, fetch: f, beforeFetch: async (url) => void asked.push(url) });
+    await c.token(BONK);
+    await c.token(BONK);
+    expect(asked).toHaveLength(1);
+    const refusing = new CoinGeckoClient({
+      apiKey: KEY,
+      fetch: f,
+      beforeFetch: async () => {
+        throw new Error("budget");
+      },
+    });
+    await expect(refusing.token(BONK)).rejects.toThrow("budget");
+    expect(f.calls).toHaveLength(1);
+  });
+
+  it("reports a malformed body as InvalidResponse with the body's hash", async () => {
+    for (const body of ["<html>gateway</html>", '{"data":[]}']) {
+      const c = new CoinGeckoClient({ apiKey: KEY, fetch: fakeFetch({ "/tokens/": body }) });
+      const err = (await c.token(BONK).catch((e: unknown) => e)) as CoinGeckoResponseError;
+      expect(err).toBeInstanceOf(CoinGeckoResponseError);
+      expect(err.code).toBe("InvalidResponse");
+      expect(err.bodySha256).toBe(sha256Hex(body));
+    }
   });
 });
 

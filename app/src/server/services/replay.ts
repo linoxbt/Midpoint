@@ -89,7 +89,7 @@ export async function replay(deps: ReplayDeps, req: { body: unknown; ip: string 
       throw new ApiError(400, "InvalidRequest", "asOf must be unix seconds");
     }
 
-    const limit = await deps.limiter.limit(`replay:${req.ip}`);
+    const limit = await deps.limiter.limit(req.ip);
     if (!limit.ok) {
       return {
         status: 429,

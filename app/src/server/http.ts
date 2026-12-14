@@ -90,6 +90,14 @@ export function errorResult(error: unknown, log: (e: unknown) => void = logServe
           headers: retryAfter(STORE_RETRY_SECS),
         };
   }
+  if (error instanceof HttpError && error.code === "UpstreamRateLimited") {
+    log(error);
+    return {
+      status: 503,
+      body: errorBody("UpstreamRateLimited", "market data is rate limited right now; try again shortly"),
+      headers: retryAfter(Math.min(error.retryAfterSecs ?? 30, 300)),
+    };
+  }
   if (error instanceof HttpError) {
     log(error);
     return { status: 502, body: errorBody("UpstreamUnavailable", "market data is unavailable right now; try again shortly") };
