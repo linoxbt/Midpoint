@@ -3,7 +3,17 @@ import { describe, expect, it } from "vitest";
 import { HttpError } from "@midpoint/core/http";
 import { RpcError } from "@midpoint/core/solana";
 
-import { ApiError, clientIp, errorResult, jsonResponse, rateLimitKeyForIp, retryAfter, toJson, trustedProxy, UNKNOWN_CLIENT } from "@/server/http";
+import {
+  ApiError,
+  clientIp,
+  errorResult,
+  jsonResponse,
+  rateLimitKeyForIp,
+  retryAfter,
+  toJson,
+  trustedProxy,
+  UNKNOWN_CLIENT,
+} from "@/server/http";
 import { memoryKv, memoryRateLimiter } from "@/server/limits";
 
 describe("http helpers", () => {
@@ -102,5 +112,23 @@ describe("memory limits", () => {
     expect(await kv.setIfAbsent("a", "3", 100)).toBe(true);
     await kv.del("a");
     expect(await kv.get("a")).toBeNull();
+  });
+
+  it("P8: the KV store sweeps expired entries instead of keeping every key forever", async () => {
+    let now = 0;
+    const kv = memoryKv(() => now);
+    for (let i = 0; i < 10_000; i++) await kv.set(`old${i}`, "x", 10);
+    now = 100;
+    for (let i = 0; i < 10; i++) await kv.set(`new${i}`, "y", 1_000);
+    expect(kv.size).toBeLessThan(100);
+    expect(await kv.get("new3")).toBe("y");
+  });
+
+  it("P8: many live clients cost amortised O(1) each", async () => {
+    const rl = memoryRateLimiter(5, 60_000, () => 0);
+    const started = performance.now();
+    for (let i = 0; i < 30_000; i++) await rl.limit(`ip${i}`);
+    // A scan of every key on every call past 10k live keys takes many seconds here.
+    expect(performance.now() - started).toBeLessThan(1_500);
   });
 });
