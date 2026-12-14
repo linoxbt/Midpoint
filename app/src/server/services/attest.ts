@@ -54,6 +54,8 @@ export interface AttestDeps {
   signer: AttestationSigner;
   log: AttestationLog;
   ipLimiter: RateLimiter;
+  /** Per mint: refusals whose raw bodies are stored (spec S9); over it, hashes only. */
+  refusalLimiter?: RateLimiter;
   kv: KvStore;
   /** Wall clock, for the market window only; expiry and issued_at use the cluster clock. */
   nowSecs: () => number;
@@ -192,6 +194,24 @@ function toPlainJson(result: ServiceResult): string {
   return JSON.stringify(result, (_k, v: unknown) => (typeof v === "bigint" ? v.toString() : v));
 }
 
+/** Refusals per mint per minute that keep their raw bodies in the log. */
+export const REFUSAL_BODIES_PER_MINT_PER_MINUTE = 10;
+
+/**
+ * Whether this refusal's raw bodies go into the log. A flood of refusals for
+ * one mint keeps its rows and hashes but not ~30 KB of bodies each; a store
+ * failure here only costs the bodies, never the answer.
+ */
+async function refusalBodiesAllowed(deps: AttestDeps, mint: string): Promise<boolean> {
+  if (!deps.refusalLimiter) return true;
+  try {
+    return (await deps.refusalLimiter.limit(mint)).ok;
+  } catch (e) {
+    (deps.logError ?? logServerError)(e);
+    return false;
+  }
+}
+
 /** Reads config and deal, evaluates, logs, and signs. Throws ApiError for refusals. */
 async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceResult> {
   const started = Date.now();
@@ -260,6 +280,7 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
       signed: null,
       attester: deps.signer.publicKey,
       sources: evaluation.sources,
+      omitBodies: !(await refusalBodiesAllowed(deps, account.tokenMint)),
     });
     decided(null);
     return { status: 422, body: { rejected: true, guardReport: report, ...simulated } };
@@ -365,11 +386,7 @@ export async function readOrder(
   return { kind: "bid", ...bid };
 }
 
-export async function readDeal(
-  deps: Pick<AttestDeps, "rpc" | "programId">,
-  deal: string,
-  prefetched?: AccountData,
-): Promise<DealAccount> {
+export async function readDeal(deps: Pick<AttestDeps, "rpc" | "programId">, deal: string, prefetched?: AccountData): Promise<DealAccount> {
   const account = prefetched ?? (await deps.rpc.getAccountInfo(deal));
   if (!account || account.owner !== deps.programId) throw new ApiError(404, "DealNotFound", "no Midpoint deal at this address");
   let decoded: DealAccount;

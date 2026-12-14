@@ -13,10 +13,12 @@
  */
 import type { SourceRecord } from "@midpoint/core/evaluate";
 import type { GuardReport } from "@midpoint/core/guards";
+import { sha256Hex } from "@midpoint/core/http";
 
 import type { Sql } from "postgres";
 
 import { StoreError, toJson } from "./http";
+import { describeError, logEvent } from "./observe";
 
 export interface AttestationRecord {
   deal: string;
@@ -33,6 +35,11 @@ export interface AttestationRecord {
   } | null;
   attester: string;
   sources: readonly SourceRecord[];
+  /**
+   * Refusals only: store the row and its source hashes but not the raw
+   * bodies (the per-mint refusal write budget is spent).
+   */
+  omitBodies?: boolean;
 }
 
 /** A signed attestation as the verification page reads it back. */
@@ -84,27 +91,38 @@ export function postgresJsExecutor(sql: Sql): SqlExecutor {
 }
 
 /**
- * One statement: the data-modifying CTE always runs, so the attestation and
- * every source row are written together or not at all.
+ * One statement: the data-modifying CTEs always run, so the attestation,
+ * every source row and the shared bodies are written together or not at all.
+ * A body whose hash checks out is stored once in source_bodies (touching
+ * last_used_at when it is already there); the source row then leaves `body`
+ * null. Anything else keeps its body inline.
  */
 export const INSERT_SQL = `
 with a as (
   insert into attestations (
     deal, mint, mode, decision, reason, code, price_usd_e18, liquidity_usd_cents, pool_count,
     pools_json, pools_hash, flags, evaluated_at, issued_at, expires_at, message_hex, message_digest,
-    signature_hex, attester, guard_report_json, source_hashes_json
+    signature_hex, attester, guard_report_json, source_hashes_json, sources_pruned
   ) values (
     $1, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9::smallint,
     $10::text::jsonb, $11, $12::smallint, $13::bigint, $14::bigint, $15::bigint, $16, $17,
-    $18, $19, $20::text::jsonb, $21::text::jsonb
+    $18, $19, $20::text::jsonb, $21::text::jsonb, $23::boolean
   )
   returning id
+), src as (
+  select * from jsonb_to_recordset($22::text::jsonb) as r(
+    ordinal smallint, kind text, pool text, url text, sha256 text, fetched_at_ms bigint, body text, shared boolean
+  )
+), b as (
+  insert into source_bodies (sha256, body)
+  select distinct on (src.sha256) src.sha256, src.body from src where src.shared order by src.sha256
+  on conflict (sha256) do update set last_used_at = now()
+  returning 1
 ), s as (
   insert into attestation_sources (attestation_id, ordinal, kind, pool, url, sha256, fetched_at_ms, body)
-  select a.id, src.ordinal, src.kind, src.pool, src.url, src.sha256, src.fetched_at_ms, src.body
-  from a, jsonb_to_recordset($22::text::jsonb) as src(
-    ordinal smallint, kind text, pool text, url text, sha256 text, fetched_at_ms bigint, body text
-  )
+  select a.id, src.ordinal, src.kind, src.pool, src.url, src.sha256, src.fetched_at_ms,
+         case when src.shared then null else src.body end
+  from a, src
   returning 1
 )
 select id::text as id, (select count(*) from s)::int as sources from a`;
@@ -114,15 +132,8 @@ export function insertParams(e: AttestationRecord): unknown[] {
   const accepted = r.decision === "accepted";
   if (accepted !== (e.signed !== null)) throw new LogError("an accepted decision must be signed, and only then");
   const sourceHashes = e.sources.map((s) => ({ kind: s.kind, pool: s.pool, url: s.url, sha256: s.sha256, fetchedAtMs: s.fetchedAtMs }));
-  const sources = e.sources.map((s, ordinal) => ({
-    ordinal,
-    kind: s.kind,
-    pool: s.pool,
-    url: s.url,
-    sha256: s.sha256,
-    fetched_at_ms: s.fetchedAtMs,
-    body: s.text,
-  }));
+  if (e.omitBodies && accepted) throw new LogError("an accepted decision keeps its sources");
+  const sources = e.omitBodies ? [] : storedSources(e.sources);
   return [
     e.deal,
     e.mint,
@@ -146,7 +157,29 @@ export function insertParams(e: AttestationRecord): unknown[] {
     toJson(r),
     toJson(sourceHashes),
     toJson(sources),
+    Boolean(e.omitBodies),
   ];
+}
+
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** Source rows for INSERT_SQL; a body is shared only when its hash is its own. */
+function storedSources(sources: readonly SourceRecord[]) {
+  return sources.map((s, ordinal) => ({
+    ordinal,
+    kind: s.kind,
+    pool: s.pool,
+    url: s.url,
+    sha256: s.sha256,
+    fetched_at_ms: s.fetchedAtMs,
+    body: s.text,
+    shared: SHA256_HEX.test(s.sha256) && sha256Hex(s.text) === s.sha256,
+  }));
+}
+
+/** Source rows INSERT_SQL writes for this record. */
+export function storedSourceCount(e: AttestationRecord): number {
+  return e.omitBodies ? 0 : e.sources.length;
 }
 
 export const FIND_SQL = `
@@ -154,11 +187,91 @@ select deal, mint, mode, guard_report_json, issued_at::text as issued_at, expire
        message_hex, message_digest, signature_hex, attester, source_hashes_json, to_char(created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') as logged_at
 from attestations where message_digest = $1 and decision = 'accepted'`;
 
+/** Inline bodies (rows written before 0003) win; otherwise the shared body by hash. */
 export const SOURCES_SQL = `
-select s.kind, s.pool, s.url, s.sha256, s.fetched_at_ms::text as fetched_at_ms, s.body
-from attestations a join attestation_sources s on s.attestation_id = a.id
+select s.kind, s.pool, s.url, s.sha256, s.fetched_at_ms::text as fetched_at_ms, coalesce(s.body, b.body) as body,
+       s.body is null as shared
+from attestations a
+join attestation_sources s on s.attestation_id = a.id
+left join source_bodies b on s.body is null and b.sha256 = s.sha256
 where a.message_digest = $1 and a.decision = 'accepted'
 order by s.ordinal`;
+
+// ---------------------------------------------------------------------------
+// Pruning refusals (spec S9)
+// ---------------------------------------------------------------------------
+
+export interface PruneOptions {
+  /** Refusals older than this lose their raw bodies. */
+  bodyDays: number;
+  /** Refusals older than this are deleted. */
+  rowDays: number;
+  /** At most this many rows per step. */
+  batch: number;
+}
+
+export const DEFAULT_PRUNE: PruneOptions = { bodyDays: 7, rowDays: 90, batch: 500 };
+/** About one write in this many also runs a prune step, in the background. */
+export const PRUNE_ONE_IN = 100;
+
+const PRUNE_BODIES_SQL = `
+with batch as (
+  select id from attestations
+  where decision = 'rejected' and not sources_pruned and created_at < $1::timestamptz
+  order by created_at limit $2
+  for update skip locked
+), gone as (
+  delete from attestation_sources s using batch where s.attestation_id = batch.id returning 1
+), marked as (
+  update attestations a set sources_pruned = true from batch where a.id = batch.id returning 1
+)
+select (select count(*) from marked)::int as n`;
+
+const PRUNE_ROWS_SQL = `
+with batch as (
+  select id from attestations
+  where decision = 'rejected' and created_at < $1::timestamptz
+  order by created_at limit $2
+  for update skip locked
+), gone as (
+  delete from attestations a using batch where a.id = batch.id returning 1
+)
+select (select count(*) from gone)::int as n`;
+
+// A body is removed only when nothing references it and no write has used it
+// since the cutoff. A write that reuses it touches last_used_at under a row
+// lock, so the sweep either skips the row (locked) or rechecks the newer
+// last_used_at and leaves it.
+const PRUNE_ORPHANS_SQL = `
+with batch as (
+  select b.sha256 from source_bodies b
+  where b.last_used_at < $1::timestamptz
+    and not exists (select 1 from attestation_sources s where s.sha256 = b.sha256)
+  order by b.last_used_at limit $2
+  for update skip locked
+), gone as (
+  delete from source_bodies b using batch where b.sha256 = batch.sha256 and b.last_used_at < $1::timestamptz returning 1
+)
+select (select count(*) from gone)::int as n`;
+
+/**
+ * One bounded prune step. Never touches accepted attestations or the bodies
+ * they reference. Returns how many rows each step affected.
+ */
+export async function pruneRefusals(
+  exec: SqlExecutor,
+  opts: PruneOptions = DEFAULT_PRUNE,
+  nowMs: number = Date.now(),
+): Promise<{ bodies: number; rows: number; orphans: number }> {
+  const day = 86_400_000;
+  const bodyCutoff = new Date(nowMs - opts.bodyDays * day).toISOString();
+  const rowCutoff = new Date(nowMs - opts.rowDays * day).toISOString();
+  const n = (r: readonly Record<string, unknown>[]) => Number(r[0]?.n ?? 0);
+  const bodies = n(await exec(PRUNE_BODIES_SQL, [bodyCutoff, opts.batch]));
+  const rows = n(await exec(PRUNE_ROWS_SQL, [rowCutoff, opts.batch]));
+  const orphans = n(await exec(PRUNE_ORPHANS_SQL, [bodyCutoff, opts.batch]));
+  return { bodies, rows, orphans };
+}
 
 function json<T>(v: unknown): T {
   return (typeof v === "string" ? JSON.parse(v) : v) as T;
@@ -195,15 +308,28 @@ async function read(exec: SqlExecutor, text: string, digestHex: string) {
 }
 
 async function existingSigned(exec: SqlExecutor, digestHex: string): Promise<{ id: string; signatureHex: string } | null> {
-  const rows = await exec(
-    "select id::text as id, signature_hex from attestations where message_digest = $1 and decision = 'accepted'",
-    [digestHex],
-  );
+  const rows = await exec("select id::text as id, signature_hex from attestations where message_digest = $1 and decision = 'accepted'", [
+    digestHex,
+  ]);
   const row = rows[0];
   return row ? { id: String(row.id), signatureHex: String(row.signature_hex) } : null;
 }
 
-export function sqlLog(exec: SqlExecutor): AttestationLog {
+export interface SqlLogOptions {
+  random?: () => number;
+  prune?: PruneOptions;
+}
+
+export function sqlLog(exec: SqlExecutor, opts: SqlLogOptions = {}): AttestationLog {
+  const random = opts.random ?? Math.random;
+  const maybePrune = () => {
+    if (random() * PRUNE_ONE_IN >= 1) return;
+    // In the background: a slow prune never delays a signature.
+    void pruneRefusals(exec, opts.prune).then(
+      (counts) => logEvent("info", "log_pruned", counts),
+      (e: unknown) => logEvent("warn", "log_prune_failed", { error: describeError(e) }),
+    );
+  };
   return {
     async findByDigest(digestHex) {
       const row = (await read(exec, FIND_SQL, digestHex))[0];
@@ -212,14 +338,22 @@ export function sqlLog(exec: SqlExecutor): AttestationLog {
     async sources(digestHex) {
       const rows = await read(exec, SOURCES_SQL, digestHex);
       if (rows.length === 0) return (await this.findByDigest(digestHex)) ? [] : null;
-      return rows.map((r) => ({
-        kind: r.kind === "token" ? "token" : "candles",
-        pool: typeof r.pool === "string" ? r.pool : null,
-        url: String(r.url),
-        sha256: String(r.sha256),
-        fetchedAtMs: Number(r.fetched_at_ms),
-        text: String(r.body),
-      }));
+      return rows.map((r) => {
+        const sha256 = String(r.sha256);
+        // A shared body is found by its hash, so it must still hash to it; a
+        // missing or altered one is a storage fault, never served.
+        if (typeof r.body !== "string" || (r.shared === true && sha256Hex(r.body) !== sha256)) {
+          throw new LogError(`stored source body does not match its hash ${sha256}`);
+        }
+        return {
+          kind: r.kind === "token" ? "token" : "candles",
+          pool: typeof r.pool === "string" ? r.pool : null,
+          url: String(r.url),
+          sha256,
+          fetchedAtMs: Number(r.fetched_at_ms),
+          text: r.body,
+        };
+      });
     },
     async record(entry) {
       const params = insertParams(entry);
@@ -235,14 +369,16 @@ export function sqlLog(exec: SqlExecutor): AttestationLog {
         throw new LogError("could not write the attestation log", { cause });
       }
       const row = rows[0];
-      if (!row || typeof row.id !== "string" || row.sources !== entry.sources.length) {
+      if (!row || typeof row.id !== "string" || row.sources !== storedSourceCount(entry)) {
         throw new LogError("attestation log write was incomplete");
       }
+      maybePrune();
       return row.id;
     },
     async ping() {
       try {
-        await exec("select 1 from attestations limit 1", []);
+        // Both tables: a database without migration 0003 is not ready.
+        await exec("select (select 1 from attestations limit 1) as a, (select 1 from source_bodies limit 1) as b", []);
       } catch (cause) {
         throw new LogError("attestation log is unreachable or not migrated", { cause });
       }

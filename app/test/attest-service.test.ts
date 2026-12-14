@@ -18,7 +18,17 @@ import { setLogSink } from "@/server/observe";
 import { type AttestDeps, attest, LOCK_TTL_MS } from "@/server/services/attest";
 
 import { bodyOf } from "./support/json";
-import { encodeBid, encodeConfig, encodeDeal, FakeChain, FIXTURES, fixtureBid, fixtureDeal, fixtureMint, PROGRAM_ID } from "./support/chain";
+import {
+  encodeBid,
+  encodeConfig,
+  encodeDeal,
+  FakeChain,
+  FIXTURES,
+  fixtureBid,
+  fixtureDeal,
+  fixtureMint,
+  PROGRAM_ID,
+} from "./support/chain";
 
 const DEVNET = CLUSTER_INFO.devnet;
 const OPEN = fixtureDeal("open-named-buyer");
@@ -525,9 +535,14 @@ describe("B4: store failures answer 503, never a bare 500", () => {
   });
 
   it("log down: 503 LogUnavailable with Retry-After and no signature", async () => {
-    const h = harness({ log: { ...memoryLog(), record: async () => {
-      throw new (await import("@/server/log")).LogError("could not write the attestation log");
-    } } });
+    const h = harness({
+      log: {
+        ...memoryLog(),
+        record: async () => {
+          throw new (await import("@/server/log")).LogError("could not write the attestation log");
+        },
+      },
+    });
     const res = await post(h, OPEN_ADDRESS);
     expect(res.status).toBe(503);
     expect(bodyOf(res).error.code).toBe("LogUnavailable");
@@ -600,7 +615,17 @@ describe("M5: one structured log line per guard decision", () => {
       const { CoinGeckoResponseError } = await import("@midpoint/core/coingecko");
       const err = Object.assign(new CoinGeckoResponseError("token response", "expected an object"), { bodySha256: "ab".repeat(32) });
       const base = harness().deps.evaluator;
-      const h = harness({ evaluator: { ...base, coingecko: { ...base.coingecko, token: async () => { throw err; } } } });
+      const h = harness({
+        evaluator: {
+          ...base,
+          coingecko: {
+            ...base.coingecko,
+            token: async () => {
+              throw err;
+            },
+          },
+        },
+      });
       const res = await post(h, OPEN_ADDRESS);
       expect(res.status).toBe(502);
       const aborted = lines.map((l) => JSON.parse(l)).find((l) => l.event === "guard_decision");
@@ -608,5 +633,33 @@ describe("M5: one structured log line per guard decision", () => {
     } finally {
       setLogSink();
     }
+  });
+});
+
+describe("S9: a per-mint budget for refusal bodies", () => {
+  it("keeps the rows of a refusal flood but stores bodies only within the budget", async () => {
+    const h = harness({ refusalLimiter: memoryRateLimiter(1, 60_000) });
+    const authority = fixtureMint("classic-mint-authority");
+    h.chain.accounts.set(authority.address, authority.account);
+    for (const seed of [2001n, 2002n, 2003n]) {
+      expect((await post(h, addDeal(h, authority.address, seed))).status).toBe(422);
+    }
+    expect(h.log.entries.map((e) => Boolean(e.omitBodies))).toEqual([false, true, true]);
+    expect(h.log.entries).toHaveLength(3);
+  });
+
+  it("a budget store failure costs only the bodies, never the answer", async () => {
+    const h = harness({
+      refusalLimiter: {
+        limit: async () => {
+          throw new Error("down");
+        },
+      },
+      logError: () => {},
+    });
+    const authority = fixtureMint("classic-mint-authority");
+    h.chain.accounts.set(authority.address, authority.account);
+    expect((await post(h, addDeal(h, authority.address, 2004n))).status).toBe(422);
+    expect(h.log.entries[0]!.omitBodies).toBe(true);
   });
 });

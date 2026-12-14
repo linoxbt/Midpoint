@@ -20,7 +20,7 @@ import type { KvStore, RateLimiter } from "./limits";
 import { type AttestationLog, memoryLog, sqlLog } from "./log";
 import { ServerRpc } from "./rpc";
 import { type ActionDeps, BLINK_PER_IP_PER_MINUTE } from "./services/actions";
-import type { AttestDeps } from "./services/attest";
+import { type AttestDeps, REFUSAL_BODIES_PER_MINT_PER_MINUTE } from "./services/attest";
 import type { BidsDeps } from "./services/bids";
 import type { DealsDeps } from "./services/deals";
 import { type AttestationReadDeps, type PriceDeps, READ_PER_IP_PER_MINUTE } from "./services/attestation";
@@ -39,7 +39,14 @@ export interface ServerContext {
   jupiter: JupiterClient;
   log: AttestationLog;
   kv: KvStore;
-  limiters: { attest: RateLimiter; preview: RateLimiter; quote: RateLimiter; read: RateLimiter; blink: RateLimiter };
+  limiters: {
+    attest: RateLimiter;
+    preview: RateLimiter;
+    quote: RateLimiter;
+    read: RateLimiter;
+    blink: RateLimiter;
+    refusalBodies: RateLimiter;
+  };
   /** Which backends are in use, for the startup report. Never secrets. */
   backends: { log: "postgres" | "memory"; limits: "upstash" | "postgres" | "memory" };
 }
@@ -102,6 +109,7 @@ function buildContext(env: ServerEnv): ServerContext {
       quote: store.limiter("quote", QUOTE_PER_IP_PER_MINUTE),
       read: store.limiter("read", READ_PER_IP_PER_MINUTE),
       blink: store.limiter("blink", BLINK_PER_IP_PER_MINUTE),
+      refusalBodies: store.limiter("refusal-bodies", REFUSAL_BODIES_PER_MINT_PER_MINUTE),
     },
     backends: { log: store.sql ? "postgres" : "memory", limits: store.backend },
   };
@@ -123,6 +131,7 @@ export function attestDeps(ctx: ServerContext): AttestDeps {
     signer: ctx.signer,
     log: ctx.log,
     ipLimiter: ctx.limiters.attest,
+    refusalLimiter: ctx.limiters.refusalBodies,
     kv: ctx.kv,
     nowSecs,
   };

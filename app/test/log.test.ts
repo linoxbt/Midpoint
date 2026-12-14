@@ -7,6 +7,8 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { SourceRecord } from "@midpoint/core/evaluate";
 import type { GuardReport } from "@midpoint/core/guards";
 
+import { sha256Hex } from "@midpoint/core/http";
+
 import {
   type AttestationLog,
   type AttestationRecord,
@@ -15,11 +17,14 @@ import {
   LogError,
   memoryLog,
   postgresJsExecutor,
+  pruneRefusals,
   type SqlExecutor,
   sqlLog,
 } from "@/server/log";
 
-const MIGRATION = readFileSync(new URL("../db/migrations/0001_attestations.sql", import.meta.url), "utf8");
+const migration = (name: string) => readFileSync(new URL(`../db/migrations/${name}`, import.meta.url), "utf8");
+const V1 = migration("0001_attestations.sql");
+const MIGRATION = V1 + "\n" + migration("0003_source_bodies.sql");
 
 function report(decision: "accepted" | "rejected"): GuardReport {
   const accepted = decision === "accepted";
@@ -113,6 +118,8 @@ interface PgBackend {
   /** Empty database: no tables. */
   reset(): Promise<void>;
   migrate(): Promise<void>;
+  /** Runs SQL text (several statements). */
+  run(text: string): Promise<void>;
   exec: SqlExecutor;
   close(): Promise<void>;
 }
@@ -128,6 +135,9 @@ function pgliteBackend(): PgBackend {
     async migrate() {
       await db.exec(MIGRATION);
     },
+    async run(text) {
+      await db.exec(text);
+    },
     exec: async (text, params) => (await db.query<Record<string, unknown>>(text, [...params])).rows,
     close: () => db.close(),
   };
@@ -138,10 +148,13 @@ function postgresBackend(url: string): PgBackend {
   return {
     name: "Postgres server via postgres.js",
     async reset() {
-      await sql.unsafe("drop table if exists attestation_sources, attestations cascade");
+      await sql.unsafe("drop table if exists attestation_sources, attestations, source_bodies cascade");
     },
     async migrate() {
       await sql.unsafe(MIGRATION);
+    },
+    async run(text) {
+      await sql.unsafe(text);
     },
     exec: postgresJsExecutor(sql),
     close: () => sql.end({ timeout: 5 }),
@@ -246,6 +259,8 @@ for (const makeBackend of BACKENDS) {
     });
   });
 
+  s9Suite(backend);
+
   readContract(backend.name, async () => {
     await backend.reset();
     await backend.migrate();
@@ -300,3 +315,132 @@ function readContract(name: string, make: () => Promise<AttestationLog>) {
 }
 
 readContract("memory", async () => memoryLog());
+
+/** Sources whose hashes are real, so their bodies are shared. */
+function realSources(tag: string): SourceRecord[] {
+  return SOURCES.map((s, i) => {
+    const text = `{"data":${i},"tag":"${tag}","pad":"${"x".repeat(2000)}"}`;
+    return { ...s, text, sha256: sha256Hex(text) };
+  });
+}
+
+function s9Suite(backend: PgBackend) {
+  const exec = backend.exec;
+  const one = async (text: string) => Array.from(await exec(text, []))[0]!;
+  const count = async (table: string) => Number((await one(`select count(*)::int as n from ${table}`)).n);
+
+  describe(`S9: bounded log storage on ${backend.name}`, () => {
+    beforeEach(async () => {
+      await backend.reset();
+      await backend.migrate();
+    });
+
+    it("stores each raw body once and reads back the identical bytes", async () => {
+      const log = sqlLog(exec, { random: () => 1 });
+      const sources = realSources("a");
+      for (let i = 0; i < 3; i++) {
+        await log.record({ ...record("accepted", (10 + i).toString(16).repeat(64)), sources });
+        await log.record({ ...record("rejected"), sources });
+      }
+      expect(await count("source_bodies")).toBe(2);
+      expect(await count("attestation_sources")).toBe(12);
+      expect(Number((await one("select count(*)::int as n from attestation_sources where body is not null")).n)).toBe(0);
+      for (let i = 0; i < 3; i++) {
+        const back = await log.sources((10 + i).toString(16).repeat(64));
+        expect(back).toEqual(sources);
+        expect(back!.map((s) => sha256Hex(s.text))).toEqual(sources.map((s) => s.sha256));
+      }
+    });
+
+    it("keeps a body inline when its hash is not its own", async () => {
+      await sqlLog(exec).record(record("accepted", "ab".repeat(32)));
+      expect(await count("source_bodies")).toBe(0);
+      expect(Number((await one("select count(*)::int as n from attestation_sources where body is not null")).n)).toBe(2);
+    });
+
+    it("reads rows written before migration 0003 unchanged", async () => {
+      await backend.reset();
+      await backend.run(V1);
+      const sources = realSources("old");
+      // Write with the 0001 statement shape: inline bodies.
+      const params = insertParams({ ...record("accepted", "0d".repeat(32)), sources });
+      await exec(
+        `with a as (insert into attestations (deal, mint, mode, decision, reason, code, price_usd_e18, liquidity_usd_cents, pool_count,
+           pools_json, pools_hash, flags, evaluated_at, issued_at, expires_at, message_hex, message_digest, signature_hex, attester,
+           guard_report_json, source_hashes_json) values ($1, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9::smallint,
+           $10::text::jsonb, $11, $12::smallint, $13::bigint, $14::bigint, $15::bigint, $16, $17, $18, $19, $20::text::jsonb, $21::text::jsonb)
+           returning id)
+         insert into attestation_sources (attestation_id, ordinal, kind, pool, url, sha256, fetched_at_ms, body)
+         select a.id, r.ordinal, r.kind, r.pool, r.url, r.sha256, r.fetched_at_ms, r.body from a,
+           jsonb_to_recordset($22::text::jsonb) as r(ordinal smallint, kind text, pool text, url text, sha256 text, fetched_at_ms bigint, body text)`,
+        params.slice(0, 22),
+      );
+      await backend.run(migration("0003_source_bodies.sql"));
+      const log = sqlLog(exec);
+      expect(await log.sources("0d".repeat(32))).toEqual(sources);
+      // A new record reusing the same bodies shares them; both still read back.
+      await log.record({ ...record("accepted", "0e".repeat(32)), sources });
+      expect(await log.sources("0e".repeat(32))).toEqual(sources);
+      expect(await log.sources("0d".repeat(32))).toEqual(sources);
+    });
+
+    it("refuses to serve a body that no longer matches its hash", async () => {
+      const log = sqlLog(exec);
+      await log.record({ ...record("accepted", "ab".repeat(32)), sources: realSources("t") });
+      await exec("update source_bodies set body = body || ' '", []);
+      await expect(log.sources("ab".repeat(32))).rejects.toThrow(LogError);
+    });
+
+    it("stores a refusal without bodies when its budget is spent", async () => {
+      const log = sqlLog(exec);
+      await log.record({ ...record("rejected"), sources: realSources("r"), omitBodies: true });
+      expect(await count("attestation_sources")).toBe(0);
+      expect(await count("source_bodies")).toBe(0);
+      const row = await one("select sources_pruned, jsonb_array_length(source_hashes_json) as n from attestations");
+      expect(row).toEqual({ sources_pruned: true, n: 2 });
+      expect(() => insertParams({ ...record("accepted"), omitBodies: true })).toThrow(LogError);
+    });
+
+    it("prunes old refusals in bounded steps and never touches accepted attestations", async () => {
+      const log = sqlLog(exec, { random: () => 1 });
+      const shared = realSources("shared");
+      const refusalOnly = realSources("refusal-only");
+      await log.record({ ...record("accepted", "a1".repeat(32)), sources: shared });
+      for (let i = 0; i < 3; i++) await log.record({ ...record("rejected"), sources: shared });
+      for (let i = 0; i < 3; i++) await log.record({ ...record("rejected"), sources: refusalOnly });
+      await log.record({ ...record("rejected"), sources: realSources("fresh") });
+      // Everything but the last refusal is 10 days old; bodies were last used then too.
+      await exec("update attestations set created_at = now() - interval '10 days' where id < (select max(id) from attestations)", []);
+      await exec("update source_bodies set last_used_at = now() - interval '10 days' where sha256 <> all($1::text[])", [
+        realSources("fresh").map((s) => s.sha256),
+      ]);
+
+      const opts = { bodyDays: 7, rowDays: 90, batch: 4 };
+      expect(await pruneRefusals(exec, opts)).toEqual({ bodies: 4, rows: 0, orphans: 0 });
+      expect(await pruneRefusals(exec, opts)).toEqual({ bodies: 2, rows: 0, orphans: 2 });
+      expect(await pruneRefusals(exec, opts)).toEqual({ bodies: 0, rows: 0, orphans: 0 });
+
+      // Refusal rows remain; only the fresh one keeps sources. The accepted one keeps everything.
+      expect(await count("attestations")).toBe(8);
+      expect(await count("attestation_sources")).toBe(4);
+      expect(await log.sources("a1".repeat(32))).toEqual(shared);
+      expect(await count("source_bodies")).toBe(4); // shared (2) + fresh (2)
+
+      // After rowDays the old refusals go; the old accepted attestation stays.
+      expect(await pruneRefusals(exec, { ...opts, batch: 100 }, Date.now() + 100 * 86_400_000)).toMatchObject({ rows: 7 });
+      expect(await count("attestations")).toBe(1);
+      expect(await log.sources("a1".repeat(32))).toEqual(shared);
+    });
+
+    it("runs a prune step in the background about once per hundred writes", async () => {
+      const log = sqlLog(exec, { random: () => 0, prune: { bodyDays: 0, rowDays: 90, batch: 10 } });
+      await log.record({ ...record("rejected"), sources: realSources("bg") });
+      await log.record({ ...record("rejected"), sources: realSources("bg") });
+      await expect.poll(async () => count("attestation_sources"), { timeout: 5000 }).toBe(0);
+    });
+
+    it("the migrations apply twice without error", async () => {
+      await backend.migrate();
+    });
+  });
+}
