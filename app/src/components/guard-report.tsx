@@ -11,6 +11,8 @@ const GUARD_ROWS: { key: keyof GuardReport["guards"]; title: string }[] = [
   { key: "guard2Deviation", title: "No single pool spiking" },
   { key: "guard3Agreement", title: "Pools agree" },
   { key: "guard4TokenRules", title: "Token rules" },
+  // Absent from reports logged before the freshness check existed; those rows are not shown.
+  { key: "dataFreshness", title: "Fresh market data" },
 ];
 
 const POOL_REASONS: Record<PoolReason, string> = {
@@ -20,9 +22,10 @@ const POOL_REASONS: Record<PoolReason, string> = {
   reserve_out_of_range: "Reserve figure not credible",
   missing_created_at: "No creation time",
   too_young: "Younger than 30 minutes",
-  beyond_pool_cap: "Beyond the 5 largest pools",
+  beyond_pool_cap: "Not among the 5 pools checked",
   too_few_candles: "Fewer than 5 trading minutes",
   zero_estimate: "No usable estimate",
+  candles_unavailable: "Candle data unreadable",
   no_live_price: "No live price",
   deviation: "Live price strayed over 8%",
 };
@@ -64,17 +67,21 @@ export function GuardReportView({
   provenance,
   notice,
   title = "Price check",
+  headingLevel = 2,
 }: {
   report: GuardReport;
   provenance: DataProvenance;
   notice?: string | undefined;
   title?: string;
+  /** The report's heading level: 2 directly under a page's h1 (the default), deeper when nested under another heading. */
+  headingLevel?: 2 | 3 | 4;
 }) {
   const accepted = report.decision === "accepted";
+  const Heading = `h${headingLevel}` as const;
   return (
     <section aria-label={title} className="overflow-hidden rounded-xl border border-rule-strong bg-surface">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-rule bg-raised/50 px-5 py-3.5">
-        <h3 className="font-semibold">{title}</h3>
+        <Heading className="font-semibold">{title}</Heading>
         <Stamp label={accepted ? "Passed" : "Refused"} tone={accepted ? "pass" : "fail"} />
         <span className="ml-auto">
           <DataBadge provenance={provenance} />
@@ -120,6 +127,7 @@ export function GuardReportView({
         <ul className="divide-y divide-rule overflow-hidden rounded-lg border border-rule">
           {GUARD_ROWS.map(({ key, title: name }) => {
             const g = report.guards[key];
+            if (!g) return null;
             const s = STATUS_STYLE[g.status];
             return (
               <li key={key} className="grid items-start gap-1.5 px-4 py-3 text-sm sm:grid-cols-[11rem_5.5rem_1fr] sm:gap-4">

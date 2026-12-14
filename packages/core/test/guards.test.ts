@@ -6,12 +6,12 @@ import { describe, expect, it } from "vitest";
 
 import { base58Decode } from "../src/base58";
 import { type AttestationSigner, keypairSigner, signAttestation, SignerError } from "../src/attest";
-import { evaluateLive, evaluateReplay } from "../src/evaluate";
-import { estimatePool, replayLivePrice, SINGLE_POOL_NOTE, toHex } from "../src/guards";
+import { evaluateLive, evaluateReplay, replayMoment } from "../src/evaluate";
+import { estimatePool, median, replayLivePrice, SINGLE_POOL_NOTE, toHex } from "../src/guards";
 import { decodeMessage, FLAG_SINGLE_POOL, type MessageContext, messageDigest } from "../src/message";
 import { MAX_ATTESTATION_TTL_SECS, WINDOW_SECS } from "../src/onchain";
 import { poolsHash } from "../src/pools";
-import { parseCandles } from "../src/coingecko";
+import { CoinGeckoResponseError, parseCandles } from "../src/coingecko";
 import { addr, type CandleRow, flatCandles, marketDeps, MINT, NOW, ohlcvDoc, simplePools, type Market } from "./builders";
 
 const SEED = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
@@ -40,7 +40,7 @@ describe("guard 1, liquidity (SIMULATED TEST DATA)", () => {
     expect(report.decision).toBe("rejected");
     expect(report.reason).toBe("guard1_liquidity");
     expect(report.guards.guard1Liquidity.status).toBe("fail");
-    expect(report.guards.guard1Liquidity.detail).toContain("$49999.99");
+    expect(report.guards.guard1Liquidity.detail).toBe("$49,999.99 across 2 pools (minimum $50,000)");
     expect(result.args).toBeNull();
     expect(report.priceUsdE18).toBeNull();
   });
@@ -175,7 +175,7 @@ describe("guard 4, token rules (SIMULATED TEST DATA)", () => {
   });
 
   it("SIMULATED TEST DATA: a Token-2022 mint with only metadata extensions passes", async () => {
-    const { report } = await live({ ...market, pools: market.pools.map((p) => ({ ...p, reserve: "60000" })), mintFixture: "token2022-metadata" });
+    const { report } = await live({ ...market, pools: market.pools.map((p) => ({ ...p, reserve: "60000" })), mintFixture: "token2022-metadata", decimals: 9 });
     expect(report.guards.guard4TokenRules.status).toBe("pass");
     expect(report.decision).toBe("accepted");
   });
@@ -257,14 +257,143 @@ describe("pool eligibility (SIMULATED TEST DATA)", () => {
     expect(pool(100)).toMatchObject({ side: null, reason: "token_not_in_pool" });
   });
 
-  it("SIMULATED TEST DATA: at most the 5 largest pools by reserve are fetched", async () => {
-    const specs = Array.from({ length: 7 }, (_, i) => ({ reserve: String(100_000 + i * 10_000), price: "1.00" }));
-    const { pool, fetch, report } = await live(simplePools(specs));
+  it("SIMULATED TEST DATA: at most 5 pools are fetched, picked alternately by reserve and by 24-hour volume (M5)", async () => {
+    // Reserves rise with the index; 24-hour volume falls with it.
+    const market = simplePools(Array.from({ length: 7 }, (_, i) => ({ reserve: String(100_000 + i * 10_000), price: "1.00" })));
+    market.pools.forEach((p, i) => (p.volume24h = String(1_000_000 - i * 100_000)));
+    const { pool, fetch, report } = await live(market);
     expect(candleCalls(fetch)).toHaveLength(5);
-    expect(pool(100).reason).toBe("beyond_pool_cap");
-    expect(pool(101).reason).toBe("beyond_pool_cap");
+    // Reserve picks 106, 105, 104; volume picks 100, 101. 102 and 103 lead neither ranking.
+    expect(pool(102).reason).toBe("beyond_pool_cap");
+    expect(pool(103).reason).toBe("beyond_pool_cap");
+    expect([100, 101, 104, 105, 106].every((n) => pool(n).status === "used")).toBe(true);
     expect(report.poolCount).toBe(5);
-    expect(report.pools.map((p) => p.address)).toEqual(specs.map((_, i) => addr(100 + i)));
+    expect(report.pools.map((p) => p.address)).toEqual(market.pools.map((p) => p.address));
+  });
+
+  it("SIMULATED TEST DATA: inflated-reserve pools cannot push the real pool out of the candidates (M5)", async () => {
+    // Five fake pools with large reported reserves and no real trading, quoting 2.00; one real pool at 1.00.
+    const fakes = Array.from({ length: 5 }, (_, i) => ({ address: addr(110 + i), reserve: "5000000", live: "2.00", volume24h: "1000" }));
+    const market: Market = {
+      pools: [...fakes, { address: addr(100), reserve: "200000", live: "1.00", volume24h: "900000" }],
+      candles: Object.fromEntries([...fakes.map((f) => [f.address, flatCandles("2.00")]), [addr(100), flatCandles("1.00")]]),
+    };
+    const { pool, report } = await live(market);
+    expect(pool(100).status).toBe("used");
+    // With the real pool in the set, guard 3 sees the disagreement and nothing is signed.
+    expect(report.reason).toBe("guard3_spread");
+  });
+
+  it("SIMULATED TEST DATA: a pool whose candle response is malformed is excluded, not fatal (L7)", async () => {
+    const market = simplePools([
+      { reserve: "100000", price: "1.00" },
+      { reserve: "60000", price: "1.00" },
+    ]);
+    const m = marketDeps(market);
+    const candles = m.deps.coingecko.candles.bind(m.deps.coingecko);
+    const deps = {
+      ...m.deps,
+      coingecko: {
+        token: m.deps.coingecko.token.bind(m.deps.coingecko),
+        candles: (pool: string, mint: string, before?: number) =>
+          pool === addr(101) ? Promise.reject(new CoinGeckoResponseError("ohlcv", "row 0 is not [t,o,h,l,c,v]")) : candles(pool, mint, before),
+      },
+    };
+    const { report } = await evaluateLive(deps, MINT, NOW);
+    expect(report.pools[1]).toMatchObject({ status: "excluded", reason: "candles_unavailable" });
+    expect(report.decision).toBe("accepted");
+    expect(report.guards.guard2Deviation.detail).toContain("1 of 2 pools excluded, holding 37.5% of reserves");
+    // A malformed pool holding most of the reserves counts against guard 2, like a spiking one.
+    const big = simplePools([
+      { reserve: "60000", price: "1.00" },
+      { reserve: "100000", price: "1.00" },
+    ]);
+    const mb = marketDeps(big);
+    const bad = {
+      ...mb.deps,
+      coingecko: {
+        token: mb.deps.coingecko.token.bind(mb.deps.coingecko),
+        candles: (pool: string, mint: string, before?: number) =>
+          pool === addr(101) ? Promise.reject(new CoinGeckoResponseError("ohlcv", "bad")) : mb.deps.coingecko.candles(pool, mint, before),
+      },
+    };
+    expect((await evaluateLive(bad, MINT, NOW)).report.reason).toBe("guard2_excluded_share");
+    // Every candle response malformed: the evaluation fails as before.
+    const none = { ...bad, coingecko: { ...bad.coingecko, candles: () => Promise.reject(new CoinGeckoResponseError("ohlcv", "bad")) } };
+    await expect(evaluateLive(none, MINT, NOW)).rejects.toBeInstanceOf(CoinGeckoResponseError);
+  });
+});
+
+describe("completed candles and bounded candle weight (S2, SIMULATED TEST DATA)", () => {
+  it("SIMULATED TEST DATA: the unfinished current minute never enters the window, whatever the time within it", async () => {
+    // Thirty calm minutes at 1.00, then a pump in the minute still in progress at NOW + 30 s.
+    const rows: CandleRow[] = [...flatCandles("1.00"), { t: NOW, h: "3.00", l: "3.00", c: "3.00", v: "1000000" }];
+    const { estimate, candleCount } = estimatePool(parseCandles(ohlcvDoc(rows)), NOW + 30);
+    expect(candleCount).toBe(30);
+    expect(estimate).toEqual({ n: 1n, d: 1n });
+    const m = marketDeps({ pools: [{ address: addr(100), reserve: "100000", live: "3.00" }], candles: { [addr(100)]: rows } });
+    const { report } = await evaluateLive(m.deps, m.mint, NOW + 30);
+    expect(report.windowEnd).toBe(NOW);
+    expect(report.windowStart).toBe(NOW - WINDOW_SECS);
+    expect(report.pools[0]).toMatchObject({ estimateUsd: "1", deviation: "2", status: "excluded" });
+    expect(report.reason).toBe("guard2_excluded_share");
+  });
+
+  it("SIMULATED TEST DATA: one heavy minute carries at most 3 medians of weight", () => {
+    // 29 minutes at 1.00 with volume 100, then one minute at 3.00 with volume 1,000,000.
+    const rows: CandleRow[] = [...flatCandles("1.00", { count: 29, end: NOW - 60 }), { t: NOW - 60, h: "3.00", l: "3.00", c: "3.00", v: "1000000" }];
+    const { estimate, candleCount, cappedCount } = estimatePool(parseCandles(ohlcvDoc(rows)), NOW);
+    expect(candleCount).toBe(30);
+    expect(cappedCount).toBe(1);
+    // Median volume 100, cap 300: (29 x 100 x 1 + 300 x 3) / (2900 + 300) = 3800 / 3200.
+    expect(estimate).toEqual({ n: 19n, d: 16n });
+    expect(median([{ n: 1n, d: 1n }, { n: 4n, d: 1n }, { n: 2n, d: 1n }, { n: 10n, d: 1n }])).toEqual({ n: 3n, d: 1n });
+  });
+
+  it("SIMULATED TEST DATA: a pump trading inside the window cannot drag the estimate to its own price", async () => {
+    const rows: CandleRow[] = [...flatCandles("1.00", { count: 29, end: NOW - 60 }), { t: NOW - 60, h: "3.00", l: "3.00", c: "3.00", v: "1000000" }];
+    const { report, pool } = await live({ pools: [{ address: addr(100), reserve: "100000", live: "3.00" }], candles: { [addr(100)]: rows } });
+    // Uncapped, R would be 2.9998 and the 3.00 live price would pass guard 2.
+    expect(pool(100)).toMatchObject({ estimateUsd: "1.1875", status: "excluded", reason: "deviation" });
+    expect(report.reason).toBe("guard2_excluded_share");
+  });
+});
+
+describe("data freshness (L8, SIMULATED TEST DATA)", () => {
+  it("SIMULATED TEST DATA: refuses when no candidate traded in the last 3 minutes; exactly 3 passes", async () => {
+    const stale = simplePools([{ reserve: "100000", price: "1.00" }]);
+    stale.candles[addr(100)] = flatCandles("1.00", { count: 20, end: NOW - 240 });
+    const a = await live(stale);
+    expect(a.report).toMatchObject({ decision: "rejected", reason: "stale_data" });
+    expect(a.report.guards.dataFreshness).toEqual({
+      status: "fail",
+      detail: "newest completed candle ended 240 s before the window end (limit 180 s)",
+    });
+    const edge = simplePools([{ reserve: "100000", price: "1.00" }]);
+    edge.candles[addr(100)] = flatCandles("1.00", { count: 20, end: NOW - 180 });
+    const b = await live(edge);
+    expect(b.report.decision).toBe("accepted");
+    expect(b.report.guards.dataFreshness?.status).toBe("pass");
+  });
+
+  it("SIMULATED TEST DATA: refuses a live token snapshot fetched over 60 s before the evaluation", async () => {
+    const m = marketDeps(simplePools([{ reserve: "100000", price: "1.00" }]));
+    const result = await evaluateLive(m.deps, m.mint, NOW + 61);
+    expect(result.report).toMatchObject({ decision: "rejected", reason: "stale_data" });
+    expect(result.report.guards.dataFreshness?.detail).toBe("pool data fetched 61 s before the evaluation (limit 60 s)");
+    expect((await evaluateLive(m.deps, m.mint, NOW + 60)).report.decision).toBe("accepted");
+  });
+});
+
+describe("decimals cross-check (L6, SIMULATED TEST DATA)", () => {
+  it("SIMULATED TEST DATA: refuses when CoinGecko's decimals differ from the mint's; passes when CoinGecko gives none", async () => {
+    const market = simplePools([{ reserve: "100000", price: "1.00" }]);
+    const bad = await live({ ...market, decimals: 9 });
+    expect(bad.report).toMatchObject({ decision: "rejected", reason: "decimals_mismatch" });
+    expect(bad.report.guards.guard4TokenRules.status).toBe("fail");
+    const none = await live({ ...market, decimals: null });
+    expect(none.report.decision).toBe("accepted");
+    expect(none.report.guards.guard4TokenRules.detail).toContain("no decimals to compare");
   });
 });
 
@@ -351,7 +480,7 @@ describe("single pool and signing (SIMULATED TEST DATA)", () => {
 
 describe("replay (SIMULATED TEST DATA)", () => {
   const asOf = NOW - 600;
-  /** Candles at 1.00 up to asOf, then a pump to 2.00; the snapshot's live price is the pumped 2.00. */
+  /** Candles at 1.00 up to and including asOf's minute, then a pump to 2.00; the snapshot's live price is the pumped 2.00. */
   const pumped = (): Market => ({
     pools: [{ address: addr(100), reserve: "100000", live: "2.00" }],
     candles: {
@@ -369,16 +498,17 @@ describe("replay (SIMULATED TEST DATA)", () => {
     }
   });
 
-  it("S13 SIMULATED TEST DATA: replay evaluates at asOf from before_timestamp candles and is never signed", async () => {
+  it("S13 SIMULATED TEST DATA: replay evaluates asOf's minute at its close, from data completed by then, and is never signed", async () => {
     const m = marketDeps(pumped());
-    const replay = await evaluateReplay(m.deps, m.mint, asOf);
+    const replay = await evaluateReplay(m.deps, m.mint, asOf + 25);
+    expect(replayMoment(asOf + 25)).toBe(asOf + 60);
     expect(replay.report.mode).toBe("replay");
-    expect(replay.report.evaluatedAt).toBe(asOf);
-    expect(replay.report.windowEnd).toBe(asOf);
-    // Candles after asOf (the pump) are outside the window; C is the close of asOf's own candle.
+    expect(replay.report.evaluatedAt).toBe(asOf + 60);
+    expect(replay.report.windowEnd).toBe(asOf + 60);
+    // Only candles that had closed by asOf + 60 are requested; the pump after it is never seen.
+    expect(candleCalls(m.fetch)[0]).toContain(`before_timestamp=${asOf + 60}`);
     expect(replay.report.pools[0]).toMatchObject({ liveUsd: "1", estimateUsd: "1", status: "used" });
     expect(replay.report.decision).toBe("accepted");
-    expect(candleCalls(m.fetch)[0]).toContain(`before_timestamp=${asOf + 60}`);
     expect(replay).not.toHaveProperty("signature");
     await expect(signAttestation(replay, context(), keypairSigner(SECRET), NOW)).rejects.toThrow(/replay/);
 
@@ -388,9 +518,16 @@ describe("replay (SIMULATED TEST DATA)", () => {
     expect(now.report.reason).toBe("guard2_excluded_share");
   });
 
-  it("SIMULATED TEST DATA: replay live price falls back to the latest earlier traded candle", () => {
-    const rows = parseCandles(ohlcvDoc([{ t: asOf - 180, h: "1", l: "1", c: "1.5", v: "1" }, { t: asOf + 60, h: "9", l: "9", c: "9", v: "1" }]));
-    expect(replayLivePrice(rows, asOf)).toEqual({ n: 3n, d: 2n });
+  it("SIMULATED TEST DATA: replay live price is the close of the newest candle completed by then (M1: no look-ahead)", () => {
+    const rows = parseCandles(
+      ohlcvDoc([
+        { t: asOf - 180, h: "1", l: "1", c: "1.5", v: "1" },
+        // The minute in progress at asOf: its close lies in the future of asOf.
+        { t: asOf, h: "9", l: "9", c: "9", v: "1" },
+      ]),
+    );
+    expect(replayLivePrice(rows, asOf + 30)).toEqual({ n: 3n, d: 2n });
+    expect(replayLivePrice(rows, asOf + 60)).toEqual({ n: 9n, d: 1n });
     expect(replayLivePrice(rows, asOf - WINDOW_SECS - 600)).toBeNull();
   });
 });

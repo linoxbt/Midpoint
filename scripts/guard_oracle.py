@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Independent reference for the guard pipeline, run over recorded market data.
 
-Re-implements steps 2 to 8 of the spec's guard pipeline (guard 4 needs a mint
-account and is covered elsewhere) with Python's exact Fraction type, reading
+Re-implements steps 2 to 8 of the guard pipeline, and the candle freshness
+check (guard 4 and the decimals cross-check need a mint account and are
+covered by the TypeScript suites), with Python's exact Fraction type, reading
 the recorded CoinGecko-format responses in
 packages/core/fixtures/bonk-market/. It writes expected.json there;
 packages/core/test/recorded-e2e.test.ts runs the TypeScript pipeline on the
@@ -32,10 +33,14 @@ DATA = ROOT / "packages/core/fixtures/bonk-market"
 OUT = DATA / "expected.json"
 
 MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
-# Evaluation time: the first minute boundary after the last response was recorded.
+# Evaluation time: a minute boundary inside the recording span (the responses
+# were fetched between 1797090845 and 1797090977, see recorded_at.txt). Every
+# candle file reaches back past the 30-minute window before it.
 NOW = 1797090960
+CANDLE_SECS = 60
 
-# Mirrors packages/core/src/config.ts and src/guards.ts.
+# The same values as packages/core/src/config.ts (GUARDS) and the constants in
+# src/guards.ts; written out again here, not read from those files.
 MIN_TOTAL_LIQUIDITY_USD = Fraction(50_000)
 MIN_POOL_RESERVE_USD = Fraction(10_000)
 MAX_POOL_RESERVE_USD = Fraction(10**12)
@@ -47,6 +52,8 @@ MAX_POOL_DEVIATION = Fraction("0.08")
 MAX_EXCLUDED_RESERVE_SHARE = Fraction("0.50")
 MAX_CROSS_POOL_SPREAD = Fraction("0.15")
 MAX_PRICE_E18 = 10**30
+MAX_CANDLE_WEIGHT_MEDIANS = 3
+MAX_CANDLE_AGE_SECS = 180
 
 
 def _vectors_module():
@@ -92,6 +99,7 @@ def evaluate() -> dict:
             "reserve": exact(a.get("reserve_in_usd")),
             "live": exact(a.get(f"{side}_token_price_usd")) if side else None,
             "created": int(datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()) if created else None,
+            "volume24h": exact((a.get("volume_usd") or {}).get("h24")) or Fraction(0),
             "status": "ineligible",
             "reason": None,
             "candles": 0,
@@ -112,26 +120,47 @@ def evaluate() -> dict:
             p["reason"] = "missing_created_at"
         elif NOW - p["created"] < MIN_POOL_AGE_SECS:
             p["reason"] = "too_young"
-    eligible = sorted((p for p in pools if p["reason"] is None), key=lambda p: p["reserve"], reverse=True)
-    for p in eligible[MAX_POOLS:]:
-        p["reason"] = "beyond_pool_cap"
+    # Candidates are taken alternately from the reserve ranking and the 24-hour
+    # volume ranking (stable sorts: ties keep CoinGecko's order).
+    eligible = [p for p in pools if p["reason"] is None]
+    by_reserve = sorted(eligible, key=lambda p: p["reserve"], reverse=True)
+    by_volume = sorted(eligible, key=lambda p: p["volume24h"], reverse=True)
+    picked = []
+    while len(picked) < min(MAX_POOLS, len(eligible)):
+        for ranking in (by_reserve, by_volume):
+            nxt = next((p for p in ranking if p not in picked), None)
+            if nxt is not None and len(picked) < MAX_POOLS:
+                picked.append(nxt)
+    for p in eligible:
+        if p not in picked:
+            p["reason"] = "beyond_pool_cap"
 
-    # Steps 3 and 4.
+    # Steps 3 and 4: completed minutes only, each candle weighted by its volume
+    # capped at MAX_CANDLE_WEIGHT_MEDIANS x the window's median volume.
+    end = NOW // CANDLE_SECS * CANDLE_SECS
     passed = []
-    for p in eligible[:MAX_POOLS]:
+    newest_end = None
+    for p in [p for p in pools if p in picked]:
         rows = load(f"ohlcv-{p['address']}.json")["data"]["attributes"]["ohlcv_list"]
         window = {}
         for t, _o, h, l, c, v in rows:
             t = int(t)
             h, l, c, v = exact(h), exact(l), exact(c), exact(v)
-            if NOW - WINDOW_SECS <= t < NOW and v > 0 and h > 0 and l > 0 and c > 0 and t not in window:
+            if end - WINDOW_SECS <= t and t + CANDLE_SECS <= end and v > 0 and h > 0 and l > 0 and c > 0 and t not in window:
                 window[t] = (h, l, c, v)
         p["candles"] = len(window)
+        if window:
+            last = max(window) + CANDLE_SECS
+            newest_end = last if newest_end is None else max(newest_end, last)
         if len(window) < MIN_CANDLES:
             p["reason"] = "too_few_candles"
             continue
-        num = sum((h + l + c) / 3 * v for h, l, c, v in window.values())
-        den = sum(v for _h, _l, _c, v in window.values())
+        volumes = sorted(v for _h, _l, _c, v in window.values())
+        n = len(volumes)
+        median = volumes[n // 2] if n % 2 else (volumes[n // 2 - 1] + volumes[n // 2]) / 2
+        cap = MAX_CANDLE_WEIGHT_MEDIANS * median
+        num = sum((h + l + c) / 3 * min(v, cap) for h, l, c, v in window.values())
+        den = sum(min(v, cap) for _h, _l, _c, v in window.values())
         p["estimate"] = num / den
         if floor_scaled(p["estimate"], 18) == 0:
             p["reason"] = "zero_estimate"
@@ -156,6 +185,10 @@ def evaluate() -> dict:
             ],
             **extra,
         }
+
+    # Freshness: some candidate traded within MAX_CANDLE_AGE_SECS of the window end.
+    if newest_end is not None and end - newest_end > MAX_CANDLE_AGE_SECS:
+        return result("rejected", "stale_data")
 
     # Step 5.
     for p in passed:

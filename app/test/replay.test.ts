@@ -29,11 +29,13 @@ function bonkRecording(bump?: { pool: string; factor: number }): ReplayRecording
   const client = new CoinGeckoClient({ apiKey: "x", baseUrl: COINGECKO_PRO_BASE });
   const before = ASOF + 60;
   const at = (url: string, text: string) => ({ url, fetchedUrl: url, fetchedAtMs: 0, text });
-  const responses = [at(client.tokenUrl(m.address), FIXTURE_MARKET.token.replaceAll(FIXTURE_MARKET.recordedMint, m.address))];
+  // The mint fixture has 6 decimals; the recorded BONK snapshot says 5. Align them so the decimals cross-check passes.
+  const token = FIXTURE_MARKET.token.replaceAll(FIXTURE_MARKET.recordedMint, m.address).replace('"decimals":5', '"decimals":6');
+  const responses = [at(client.tokenUrl(m.address), token)];
   for (const [pool, text] of Object.entries(FIXTURE_MARKET.candles)) {
     const doc = JSON.parse(text) as { data: { attributes: { ohlcv_list: number[][] } } };
     if (bump?.pool === pool) {
-      // Replay's live price is the latest traded candle at or before asOf.
+      // Replay's live price is the close of the newest candle completed by the end of asOf's minute.
       const row = doc.data.attributes.ohlcv_list.filter((r) => r[0]! <= ASOF).sort((a, b) => b[0]! - a[0]!)[0]!;
       row[4] = row[4]! * bump.factor;
     }
@@ -83,7 +85,8 @@ describe("POST /api/replay", () => {
     const res = await replay(deps([rec]), { mint: rec.mint, pool: POOL, asOf: ASOF, ip: IP });
     expect(res.status).toBe(200);
     const body = bodyOf(res);
-    expect(body.guardReport).toMatchObject({ mode: "replay", evaluatedAt: ASOF, windowEnd: ASOF, decision: "accepted" });
+    // A replay evaluates asOf's minute at its close, as the live signer would have.
+    expect(body.guardReport).toMatchObject({ mode: "replay", evaluatedAt: ASOF + 60, windowEnd: ASOF + 60, decision: "accepted" });
     expect(body.badge).toBe("HISTORICAL REPLAY: real CoinGecko data for Bonk / SOL, 2026-12-12 15:56 UTC. Not a live event.");
     expect(body.notes).toEqual([CURRENT_ONLY_NOTE]);
     expect(body.sources.length).toBeGreaterThan(1);

@@ -1,22 +1,38 @@
 /**
  * The evaluator: fetches what the guard pipeline needs and runs it.
  *
- * Two modes share one code path:
+ * Three modes share one code path:
  *  - live: now is the wall clock; C is CoinGecko's current base or quote price.
- *  - replay: now is a past asOf; candles come from before_timestamp, and C is
- *    the close of the candle containing asOf (see replayLivePrice). Pool
- *    reserves, pool age inputs and the mint account are current-only: no
- *    historical source exists for them, and the replay page says so.
+ *  - fixture: live, but on the recorded stand-in market fixture-market.ts
+ *    serves on devnet. Detected from the client's base URL, so the report
+ *    says "fixture" whoever builds the client.
+ *  - replay: a past minute, evaluated exactly as the live signer would have
+ *    evaluated it at that minute's close (see evaluateReplay). Pool reserves,
+ *    pool age inputs and the mint account are current-only: no historical
+ *    source exists for them, and the replay page says so.
  *
  * This module never signs and must not import attest.ts or any signing
  * library: the replay route is built on it and holds no key (spec S13,
- * enforced by test/evaluate.test.ts).
+ * enforced by test/guards.test.ts).
  */
 import type { Candle, CoinGeckoClient, TokenSnapshot } from "./coingecko";
 import { type Ratio } from "./decimal";
-import { type Evaluation, CANDLE_SECS, replayLivePrice, runGuards, selectCandidates } from "./guards";
-import type { RawResponse } from "./http";
+import { type EvaluationMode, type Evaluation, CANDLE_SECS, replayLivePrice, runGuards, selectCandidates } from "./guards";
+import { HttpError, type RawResponse } from "./http";
 import { checkMintRules, type MintCheck, type MintRuleOptions, type SolanaRpc } from "./solana";
+
+/** Host of the fixture client's base URL (a reserved name that never resolves). */
+export const FIXTURE_HOST = "fixture.invalid";
+export const FIXTURE_BASE_URL = `https://${FIXTURE_HOST}/api/v3`;
+
+/** True for a URL served by the recorded fixture market rather than CoinGecko. */
+export function isFixtureUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname === FIXTURE_HOST;
+  } catch {
+    return false;
+  }
+}
 
 /** A raw upstream response kept for the attestation log (source_hashes_json). */
 export interface SourceRecord {
@@ -30,7 +46,7 @@ export interface SourceRecord {
 }
 
 export interface EvaluateDeps {
-  coingecko: Pick<CoinGeckoClient, "token" | "candles">;
+  coingecko: Pick<CoinGeckoClient, "token" | "candles"> & Partial<Pick<CoinGeckoClient, "tokenUrl">>;
   /** Guard 4 for a mint. Use `mintChecker` to build one from an RPC client. */
   checkMint: (mint: string) => Promise<MintCheck>;
 }
@@ -56,13 +72,12 @@ function assertTime(name: string, value: number): void {
   if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError(`${name} must be positive unix seconds`);
 }
 
-async function run(
-  deps: EvaluateDeps,
-  mint: string,
-  now: number,
-  mode: "live" | "replay",
-): Promise<EvaluationResult> {
-  assertTime(mode === "live" ? "now" : "asOf", now);
+function clientIsFixture(deps: EvaluateDeps, mint: string): boolean {
+  return typeof deps.coingecko.tokenUrl === "function" && isFixtureUrl(deps.coingecko.tokenUrl(mint));
+}
+
+async function run(deps: EvaluateDeps, mint: string, now: number, replay: boolean): Promise<EvaluationResult> {
+  let mode: EvaluationMode = replay ? "replay" : clientIsFixture(deps, mint) ? "fixture" : "live";
 
   // Step 1 first: a token that fails the program's rules costs no CoinGecko calls.
   const mintCheck = await deps.checkMint(mint);
@@ -79,39 +94,71 @@ async function run(
   const tokenRes = await deps.coingecko.token(mint);
   sources.push(source("token", null, tokenRes.source));
   const token: TokenSnapshot = tokenRes.data;
+  if (!replay && isFixtureUrl(tokenRes.source.url)) mode = "fixture";
 
-  // Candles only for candidates (at most MAX_POOLS calls), in parallel.
+  // Candles only for candidates (at most MAX_POOLS calls), in parallel. In
+  // replay, only candles that had completed by `now` are requested.
   const { candidates } = selectCandidates(token, mint, now);
-  // In replay, ask for candles before the end of asOf's minute so its candle is included.
-  const before = mode === "replay" ? Math.floor(now / CANDLE_SECS) * CANDLE_SECS + CANDLE_SECS : undefined;
+  const before = replay ? now : undefined;
   const fetched = await Promise.all(
-    candidates.map(async (pool) => ({ pool: pool.address, res: await deps.coingecko.candles(pool.address, mint, before) })),
+    candidates.map(async (pool) => {
+      try {
+        return { pool: pool.address, res: await deps.coingecko.candles(pool.address, mint, before), error: null };
+      } catch (e) {
+        // One malformed candle response excludes its pool; transport failures still fail the evaluation.
+        if (e instanceof HttpError && e.code === "InvalidResponse") return { pool: pool.address, res: null, error: e };
+        throw e;
+      }
+    }),
   );
+  if (fetched.length > 0 && fetched.every((f) => f.error !== null)) throw fetched[0]!.error!;
   const candles = new Map<string, readonly Candle[]>();
+  const unavailable = new Set<string>();
   for (const { pool, res } of fetched) {
+    if (res === null) {
+      unavailable.add(pool);
+      continue;
+    }
     candles.set(pool, res.data);
     sources.push(source("candles", pool, res.source));
   }
 
   let livePrices: Map<string, Ratio | null> | undefined;
-  if (mode === "replay") {
+  if (replay) {
     livePrices = new Map(token.pools.map((p) => [p.address, replayLivePrice(candles.get(p.address) ?? [], now)]));
   }
+  const snapshotFetchedAt = mode === "live" ? Math.floor(tokenRes.source.fetchedAtMs / 1000) : undefined;
 
   return {
-    ...runGuards({ mint, mode, now, mintCheck, token, candles, livePrices }),
+    ...runGuards({ mint, mode, now, mintCheck, token, candles, unavailable, livePrices, snapshotFetchedAt }),
     sources,
     mintCheck,
     tokenMeta: { name: token.name, symbol: token.symbol },
   };
 }
 
-/** Live evaluation at `now` (unix seconds). */
-export function evaluateLive(deps: EvaluateDeps, mint: string, now: number): Promise<EvaluationResult> {
-  return run(deps, mint, now, "live");
+/** Live evaluation at `now` (unix seconds). Fixture data is reported as mode "fixture". */
+export async function evaluateLive(deps: EvaluateDeps, mint: string, now: number): Promise<EvaluationResult> {
+  assertTime("now", now);
+  return run(deps, mint, now, false);
 }
 
-/** Replay at a past `asOf` (unix seconds). Produces a report, never an attestation. */
-export function evaluateReplay(deps: EvaluateDeps, mint: string, asOf: number): Promise<EvaluationResult> {
-  return run(deps, mint, asOf, "replay");
+/**
+ * The moment a replay of `asOf` evaluates: the close of the minute containing
+ * asOf. At that moment the minute's candle is complete, so its close is the
+ * last trade a live signer could have seen, and the live window rule (the 30
+ * completed minutes before it) applies unchanged. Nothing after it is read.
+ */
+export function replayMoment(asOf: number): number {
+  return Math.floor(asOf / CANDLE_SECS) * CANDLE_SECS + CANDLE_SECS;
+}
+
+/**
+ * Replays the minute containing `asOf` (unix seconds) as the live signer would
+ * have seen it when that minute closed (replayMoment). The report's
+ * evaluatedAt is that moment. Produces a report, never an attestation.
+ */
+export async function evaluateReplay(deps: EvaluateDeps, mint: string, asOf: number): Promise<EvaluationResult> {
+  assertTime("asOf", asOf);
+  return run(deps, mint, replayMoment(asOf), true);
 }

@@ -69,7 +69,7 @@ export async function signAttestation(
   if (evaluation.report.decision !== "accepted" || evaluation.args === null) {
     throw new SignerError("only an accepted evaluation can be signed");
   }
-  if (evaluation.report.mode !== "live") throw new SignerError("replay evaluations are never signed");
+  if (evaluation.report.mode === "replay") throw new SignerError("replay evaluations are never signed");
   if (context.tokenMint !== evaluation.report.mint) {
     throw new SignerError(`deal mint ${context.tokenMint} differs from evaluated mint ${evaluation.report.mint}`);
   }

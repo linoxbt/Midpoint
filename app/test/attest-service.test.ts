@@ -198,7 +198,7 @@ describe("POST /api/attest", () => {
     expect(body.args.priceUsdE18).toBe(m.priceUsdE18.toString());
     expect(body.args.poolsHashHex).toBe(body.guardReport.poolsHashHex);
     // The recorded BONK market, re-keyed to this mint (see guard_oracle.py).
-    expect(body.guardReport.priceUsdE18).toBe("1897047900778");
+    expect(body.guardReport.priceUsdE18).toBe("1895392655817");
     expect(body.guardReport.evaluatedAt).toBe(FIXTURE_MARKET.now);
 
     expect(h.log.entries).toHaveLength(1);

@@ -12,7 +12,15 @@ import { CoinGeckoClient } from "../src/coingecko";
 import { evaluateLive } from "../src/evaluate";
 import type { FetchLike } from "../src/http";
 import { FIXTURE_MARKET, fixtureCoinGecko } from "../src/fixture-market";
+import type { MintCheck } from "../src/solana";
 import { addr, mintCheckFor } from "./builders";
+
+/** A clean classic mint with BONK's 5 decimals, so the decimals cross-check compares like with like. */
+function bonkMintCheck(mint: string): MintCheck {
+  const check = mintCheckFor("classic-revoked", mint);
+  if (!check.ok) throw new Error("fixture mint must pass");
+  return { ok: true, mint: { ...check.mint, decimals: 5 } };
+}
 
 const DIR = fileURLToPath(new URL("../fixtures/bonk-market/", import.meta.url));
 const files = Object.fromEntries(
@@ -41,9 +49,9 @@ const recordedFetch: FetchLike = async (url) => {
 
 describe("recorded BONK market, checked against the Python oracle", () => {
   it("reproduces every value of scripts/guard_oracle.py", async () => {
-    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch });
+    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: () => expected.now * 1000 });
     const result = await evaluateLive(
-      { coingecko, checkMint: async (m) => mintCheckFor("classic-revoked", m) },
+      { coingecko, checkMint: async (m) => bonkMintCheck(m) },
       expected.mint,
       expected.now,
     );
@@ -83,5 +91,24 @@ describe("recorded BONK market, checked against the Python oracle", () => {
     expect(result.report.priceUsdE18).toBe(expected.priceUsdE18);
     expect(result.report.poolsHashHex).toBe(expected.poolsHashHex);
     expect(result.sources.every((s) => s.url.startsWith("https://fixture.invalid/"))).toBe(true);
+    // B20: fixture data is reported as such, and its decimals are not compared with the stand-in mint's.
+    expect(result.report.mode).toBe("fixture");
+    expect(result.report.guards.guard4TokenRules.detail).toContain("decimals not compared");
+  });
+
+  it("refuses when CoinGecko's decimals differ from the mint account's (L6)", async () => {
+    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: () => expected.now * 1000 });
+    const result = await evaluateLive(
+      { coingecko, checkMint: async (m) => mintCheckFor("classic-revoked", m) },
+      expected.mint,
+      expected.now,
+    );
+    expect(result.report.mode).toBe("live");
+    expect(result.report).toMatchObject({ decision: "rejected", reason: "decimals_mismatch" });
+    expect(result.report.guards.guard4TokenRules).toEqual({
+      status: "fail",
+      detail: "CoinGecko reports 5 decimals, the mint account has 6",
+    });
+    expect(result.args).toBeNull();
   });
 });

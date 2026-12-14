@@ -13,6 +13,7 @@ import ohlcvB from "../fixtures/bonk-market/ohlcv-5Dp922oSaj9rdLHTxZzq1B7QV7KmwY
 import ohlcvC from "../fixtures/bonk-market/ohlcv-5zpyutJu9ee6jFymDGoK7F6S5Kczqtc9FomP3ueKuyA9.json" with { type: "json" };
 import token from "../fixtures/bonk-market/token.json" with { type: "json" };
 import { CoinGeckoClient } from "./coingecko";
+import { FIXTURE_BASE_URL } from "./evaluate";
 import type { FetchLike } from "./http";
 
 export const FIXTURE_LABEL =
@@ -55,5 +56,5 @@ export function fixtureFetch(): FetchLike {
 
 /** A CoinGecko client that never touches the network: the recorded market only. */
 export function fixtureCoinGecko(): CoinGeckoClient {
-  return new CoinGeckoClient({ apiKey: "fixture-mode", baseUrl: "https://fixture.invalid/api/v3", fetch: fixtureFetch() });
+  return new CoinGeckoClient({ apiKey: "fixture-mode", baseUrl: FIXTURE_BASE_URL, fetch: fixtureFetch() });
 }
