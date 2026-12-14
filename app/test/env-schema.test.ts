@@ -103,16 +103,19 @@ describe("parseServerEnv", () => {
   });
 
   it("requires Postgres only in production, with Upstash optional", () => {
-    const dev = { ...VALID, DATABASE_URL: undefined, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined };
+    const PUBLIC_URL = { NEXT_PUBLIC_APP_URL: "https://midpoint.example" };
+    const dev = { ...VALID, ...PUBLIC_URL, DATABASE_URL: undefined, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined };
     expect(issuesFor(dev)).toEqual([]);
     expect(issuesFor({ ...dev, NODE_ENV: "production" })).toEqual(["DATABASE_URL: is required in production"]);
     // Upstash alone does not hold the attestation log.
-    expect(issuesFor({ ...VALID, DATABASE_URL: undefined, NODE_ENV: "production" })).toEqual(["DATABASE_URL: is required in production"]);
+    expect(issuesFor({ ...VALID, ...PUBLIC_URL, DATABASE_URL: undefined, NODE_ENV: "production" })).toEqual([
+      "DATABASE_URL: is required in production",
+    ]);
     // Postgres alone also holds the rate limits.
-    expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined, NODE_ENV: "production" })).toEqual(
-      [],
-    );
-    expect(issuesFor({ ...VALID, NODE_ENV: "production" })).toEqual([]);
+    expect(
+      issuesFor({ ...VALID, ...PUBLIC_URL, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined, NODE_ENV: "production" }),
+    ).toEqual([]);
+    expect(issuesFor({ ...VALID, ...PUBLIC_URL, NODE_ENV: "production" })).toEqual([]);
     expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_TOKEN: undefined })).toEqual([
       "UPSTASH_REDIS_REST_TOKEN: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set together",
     ]);
@@ -141,6 +144,53 @@ describe("parseServerEnv", () => {
     expect(issuesFor({ ...VALID, NEXT_PUBLIC_RPC_URL: "https://rpc.example.com/?api_key=abc" })).toEqual([
       expect.stringMatching(/^NEXT_PUBLIC_RPC_URL: must not carry an API key/),
     ]);
+  });
+
+  it("S18: refuses .env.example placeholders", () => {
+    for (const [name, value] of [
+      ["COINGECKO_API_KEY", "REPLACE_ME"],
+      ["JUPITER_API_KEY", "replace-me"],
+      ["JUPITER_API_KEY", "<your key>"],
+      ["UPSTASH_REDIS_REST_TOKEN", "your-token"],
+      ["RPC_URL", "https://devnet.helius-rpc.com/?api-key=REPLACE_ME"],
+      ["DATABASE_URL", "postgres://user:password@host:5432/midpoint"],
+    ] as const) {
+      expect(issuesFor({ ...VALID, [name]: value }), name).toEqual([expect.stringMatching(new RegExp(`^${name}: .*placeholder`))]);
+    }
+    // A key-shaped value, built at runtime so the secret scanner has nothing to flag.
+    expect(issuesFor({ ...VALID, COINGECKO_API_KEY: ["CG", "a1".repeat(8)].join("-") })).toEqual([]);
+  });
+
+  it("S18: catches API keys in the browser's RPC URL wherever they sit", () => {
+    for (const url of [
+      "https://devnet.helius-rpc.com/?api-key=abc",
+      "https://rpc.example.com/?token=abc",
+      `https://solana-devnet.g.alchemy.com/v2/${"Ab3d".repeat(6)}`,
+      `https://example.solana-devnet.quiknode.pro/${"0123abcd".repeat(4)}/`,
+      "https://midpoint-devnet.rpcpool.com/3f2c9a1e-7b4d-4e8f-9a6b-1c2d3e4f5a6b",
+      "https://user:secret@rpc.example.com/",
+    ]) {
+      expect(issuesFor({ ...VALID, NEXT_PUBLIC_RPC_URL: url }), url).toEqual([expect.stringMatching(/^NEXT_PUBLIC_RPC_URL: must not carry an API key/)]);
+    }
+    for (const url of ["https://api.devnet.solana.com", "https://midpoint.example/api/rpc", "https://rpc.example.com/solana/devnet"]) {
+      expect(issuesFor({ ...VALID, NEXT_PUBLIC_RPC_URL: url }), url).toEqual([]);
+    }
+  });
+
+  it("S18: applies production rules on Render or Vercel even without NODE_ENV", () => {
+    const hosted = { ...VALID, NEXT_PUBLIC_APP_URL: "https://midpoint.example" };
+    expect(issuesFor({ ...hosted, DATABASE_URL: undefined, RENDER: "true" })).toEqual(["DATABASE_URL: is required in production"]);
+    expect(issuesFor({ ...hosted, DATABASE_URL: undefined, VERCEL: "1" })).toEqual(["DATABASE_URL: is required in production"]);
+    expect(issuesFor({ ...hosted, RENDER: "true", RPC_URL: "http://127.0.0.1:8899" })).toEqual([
+      "RPC_URL: must not be localhost on a deployed host",
+    ]);
+  });
+
+  it("S18: refuses a localhost app URL in production", () => {
+    expect(issuesFor({ ...VALID, NODE_ENV: "production" })).toEqual(["NEXT_PUBLIC_APP_URL: must be the public URL in production, not localhost"]);
+    expect(issuesFor({ ...VALID, RENDER: "true" })).toEqual(["NEXT_PUBLIC_APP_URL: must be the public URL in production, not localhost"]);
+    // A fully local production build (local validator, as in end-to-end tests) is allowed off a host.
+    expect(issuesFor({ ...VALID, NODE_ENV: "production", RPC_URL: "http://127.0.0.1:8899" })).toEqual([]);
   });
 
   it("rejects malformed keys and addresses", () => {
