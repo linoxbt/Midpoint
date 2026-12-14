@@ -8,7 +8,7 @@ import type { AttestationLog, LoggedAttestation } from "@/server/log";
 import { attestationRecord, attestationSources, secondSourcePrice } from "@/server/services/attestation";
 
 const DIGEST = "ab".repeat(32);
-const RECORD = { digestHex: DIGEST, deal: "d" } as LoggedAttestation;
+const RECORD = { digestHex: DIGEST, deal: "d", mode: "fixture" } as LoggedAttestation;
 
 function log(): Pick<AttestationLog, "findByDigest" | "sources"> {
   return {
@@ -24,7 +24,8 @@ describe("GET /api/attestations/{digest}", () => {
   it("serves the record, cacheable, and accepts upper-case hex", async () => {
     const r = await attestationRecord(deps(), { digest: DIGEST.toUpperCase(), ip: "1" });
     expect(r.status).toBe(200);
-    expect(r.body).toBe(RECORD);
+    expect(r.body).toMatchObject({ ...RECORD, simulated: true });
+    expect((r.body as { notice: string }).notice).toMatch(/SIMULATED/);
     expect(r.headers?.["cache-control"]).toMatch(/immutable/);
   });
 
