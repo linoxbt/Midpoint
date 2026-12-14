@@ -224,7 +224,10 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
   const [configAccount, orderAccount, clock] = await deps.rpc.getMultipleAccounts([configAddress, deal, CLOCK_SYSVAR]);
   const config = decodeConfigAccount(deps, configAccount ?? null);
   if (config.paused) throw new ApiError(503, "Paused", "the program is paused; no prices are being signed");
-  if (activeAttester(config, deps.nowSecs()) !== deps.signer.publicKey) {
+  // The program checks expiry, issued_at and which attester is active against
+  // the cluster clock, so the server does too.
+  const now = clockUnixTimestamp(clock ?? null);
+  if (activeAttester(config, now) !== deps.signer.publicKey) {
     throw new ApiError(503, "SignerMismatch", "this server's signing key is not the program's active attester");
   }
   if (config.usdcMint !== cluster.usdcMint) {
@@ -232,8 +235,6 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
   }
 
   const account = await readOrder(deps, deal, orderAccount ?? null);
-  // The program checks expiry and issued_at against the cluster clock, so the server does too.
-  const now = clockUnixTimestamp(clock ?? null);
   if (account.status !== "Open") throw new ApiError(409, "DealNotOpen", `${account.kind} is ${account.status.toLowerCase()}`);
   if (BigInt(now) >= account.expiresAt) throw new ApiError(409, "DealExpired", `${account.kind} has expired`);
 
