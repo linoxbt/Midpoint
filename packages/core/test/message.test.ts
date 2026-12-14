@@ -9,6 +9,7 @@ import {
   messageDigest,
 } from "../src/message";
 import { MESSAGE_LEN } from "../src/onchain";
+import { bidPda } from "../src/pda";
 import { poolsHash } from "../src/pools";
 import { type MessageFields, messageVectors } from "./vectors";
 
@@ -66,6 +67,19 @@ describe("attestation message", () => {
     }));
     const localnet = messageVectors.messages.find((m) => m.name.startsWith("localnet"))!;
     expect(bytesToHex(poolsHash(pools))).toBe(localnet.fields.pools_hash);
+  });
+
+  it.each(messageVectors.bid_messages.map((c) => [c.name, c] as const))("buy-request golden vector: %s", (_, c) => {
+    // The bid PDA is derived exactly as the program derives it.
+    expect(bidPda(c.fields.program_id, c.buyer, BigInt(c.bid_id))).toEqual([c.fields.deal, c.bump]);
+    const bytes = encodeMessage(toMessage(c.fields));
+    expect(bytesToHex(bytes)).toBe(c.expected.message_hex);
+    expect(bytesToHex(messageDigest(bytes))).toBe(c.expected.digest_hex);
+    expect(decodeMessage(bytes)).toEqual(toMessage(c.fields));
+  });
+
+  it("buy-request vectors cover a bump below 255 (an on-curve candidate skipped)", () => {
+    expect(messageVectors.bid_messages.some((c) => c.bump < 255)).toBe(true);
   });
 
   it.each(messageVectors.decode_errors.map((c) => [c.name, c] as const))("rejects: %s", (_, c) => {

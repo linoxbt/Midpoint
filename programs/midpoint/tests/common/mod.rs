@@ -502,6 +502,9 @@ impl Env {
                 .unwrap(),
             );
         }
+        if let Some(extra) = spec.extra {
+            ixs.push(extra.init_ix(&program, &mint.pubkey(), &authority.pubkey()));
+        }
         let freeze = spec.freeze_authority.then(|| authority.pubkey());
         ixs.push(
             spl_token_2022::instruction::initialize_mint2(
@@ -1042,6 +1045,88 @@ pub struct MintSpec {
     pub transfer_fee_bps: Option<u16>,
     pub freeze_authority: bool,
     pub revoke_mint_authority: bool,
+    /// One more Token-2022 mint extension (Token-2022 only).
+    pub extra: Option<ExtraExtension>,
+}
+
+/// Token-2022 mint extensions the program refuses, for the rejection tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtraExtension {
+    TransferHook,
+    PermanentDelegate,
+    /// Default account state `Initialized` (`Frozen` would also need a
+    /// freeze authority, which is refused on its own).
+    DefaultAccountState,
+    MintCloseAuthority,
+    NonTransferable,
+    Pausable,
+    InterestBearing,
+}
+
+impl ExtraExtension {
+    pub const ALL: [ExtraExtension; 7] = [
+        ExtraExtension::TransferHook,
+        ExtraExtension::PermanentDelegate,
+        ExtraExtension::DefaultAccountState,
+        ExtraExtension::MintCloseAuthority,
+        ExtraExtension::NonTransferable,
+        ExtraExtension::Pausable,
+        ExtraExtension::InterestBearing,
+    ];
+
+    fn extension_type(self) -> ExtensionType {
+        match self {
+            ExtraExtension::TransferHook => ExtensionType::TransferHook,
+            ExtraExtension::PermanentDelegate => ExtensionType::PermanentDelegate,
+            ExtraExtension::DefaultAccountState => ExtensionType::DefaultAccountState,
+            ExtraExtension::MintCloseAuthority => ExtensionType::MintCloseAuthority,
+            ExtraExtension::NonTransferable => ExtensionType::NonTransferable,
+            ExtraExtension::Pausable => ExtensionType::Pausable,
+            ExtraExtension::InterestBearing => ExtensionType::InterestBearingConfig,
+        }
+    }
+
+    fn init_ix(self, program: &Pubkey, mint: &Pubkey, authority: &Pubkey) -> Instruction {
+        use spl_token_2022::extension as ext;
+        match self {
+            ExtraExtension::TransferHook => ext::transfer_hook::instruction::initialize(
+                program,
+                mint,
+                Some(*authority),
+                Some(Pubkey::new_unique()),
+            ),
+            ExtraExtension::PermanentDelegate => {
+                spl_token_2022::instruction::initialize_permanent_delegate(program, mint, authority)
+            }
+            ExtraExtension::DefaultAccountState => {
+                ext::default_account_state::instruction::initialize_default_account_state(
+                    program,
+                    mint,
+                    &spl_token_2022::state::AccountState::Initialized,
+                )
+            }
+            ExtraExtension::MintCloseAuthority => {
+                spl_token_2022::instruction::initialize_mint_close_authority(
+                    program,
+                    mint,
+                    Some(authority),
+                )
+            }
+            ExtraExtension::NonTransferable => {
+                spl_token_2022::instruction::initialize_non_transferable_mint(program, mint)
+            }
+            ExtraExtension::Pausable => {
+                ext::pausable::instruction::initialize(program, mint, authority)
+            }
+            ExtraExtension::InterestBearing => ext::interest_bearing_mint::instruction::initialize(
+                program,
+                mint,
+                Some(*authority),
+                100,
+            ),
+        }
+        .unwrap()
+    }
 }
 
 impl MintSpec {
@@ -1053,6 +1138,7 @@ impl MintSpec {
             transfer_fee_bps: None,
             freeze_authority: false,
             revoke_mint_authority: true,
+            extra: None,
         }
     }
 
@@ -1078,6 +1164,9 @@ impl MintSpec {
         }
         if self.transfer_fee_bps.is_some() {
             v.push(ExtensionType::TransferFeeConfig);
+        }
+        if let Some(extra) = self.extra {
+            v.push(extra.extension_type());
         }
         v
     }

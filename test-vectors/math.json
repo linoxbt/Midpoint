@@ -998,6 +998,27 @@
       "expected": {
         "error": "InvalidPrice"
       }
+    },
+    {
+      "name": "Arabic-Indic digits",
+      "input": "\u0661\u0662",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "fullwidth digits",
+      "input": "\uff11.\uff15",
+      "expected": {
+        "error": "InvalidPrice"
+      }
+    },
+    {
+      "name": "Devanagari digit in the exponent",
+      "input": "1e\u0967",
+      "expected": {
+        "error": "InvalidPrice"
+      }
     }
   ]
 }

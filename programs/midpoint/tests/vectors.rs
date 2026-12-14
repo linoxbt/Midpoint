@@ -47,6 +47,17 @@ struct MessageFile {
     message_len: usize,
     offsets: std::collections::BTreeMap<String, usize>,
     messages: Vec<MessageCase>,
+    bid_messages: Vec<BidMessageCase>,
+}
+
+#[derive(Deserialize)]
+struct BidMessageCase {
+    name: String,
+    buyer: String,
+    bid_id: String,
+    bump: u8,
+    fields: Fields,
+    expected: MessageExpected,
 }
 
 #[derive(Deserialize)]
@@ -239,5 +250,88 @@ fn build_message_uses_the_cluster_and_program_constants() {
         vault_bump: 0,
     };
     let message = build_message(&key(&f.deal), &deal, &args_of(f));
+    assert_eq!(hex(&message), case.expected.message_hex);
+}
+
+/// Buy requests use the same layout with the bid PDA in the deal field; the
+/// generator derives that PDA independently.
+#[test]
+fn bid_messages_and_pdas_match_every_golden_vector() {
+    let file: MessageFile = serde_json::from_str(MESSAGE_JSON).unwrap();
+    assert!(file.bid_messages.iter().any(|c| c.bump < 255));
+    for case in &file.bid_messages {
+        let f = &case.fields;
+        let bid_id: u64 = case.bid_id.parse().unwrap();
+        let (bid, bump) = Pubkey::find_program_address(
+            &[
+                midpoint::constants::BID_SEED,
+                key(&case.buyer).as_ref(),
+                &bid_id.to_le_bytes(),
+            ],
+            &key(&f.program_id),
+        );
+        assert_eq!(
+            (bid, bump),
+            (key(&f.deal), case.bump),
+            "{}: bid PDA",
+            case.name
+        );
+        let message = encode_message(
+            &key(&f.genesis_hash).to_bytes(),
+            &key(&f.program_id),
+            &bid,
+            &key(&f.token_mint),
+            f.created_at.parse().unwrap(),
+            &args_of(f),
+        );
+        assert_eq!(hex(&message), case.expected.message_hex, "{}", case.name);
+        assert_eq!(
+            hex(&message_digest(&message)),
+            case.expected.digest_hex,
+            "{}: digest",
+            case.name
+        );
+    }
+}
+
+/// `build_bid_message`, the function `fill_bid` verifies against, checked
+/// against the localnet buy-request vector.
+#[cfg(feature = "localnet")]
+#[test]
+fn build_bid_message_matches_the_localnet_vector() {
+    use midpoint::attestation::build_bid_message;
+    use midpoint::state::{Bid, DealStatus};
+
+    let file: MessageFile = serde_json::from_str(MESSAGE_JSON).unwrap();
+    let case = file
+        .bid_messages
+        .iter()
+        .find(|c| c.name.starts_with("localnet"))
+        .expect("a localnet buy-request vector");
+    let f = &case.fields;
+    assert_eq!(key(&f.program_id), midpoint::ID);
+    let bid = Bid {
+        version: 1,
+        buyer: key(&case.buyer),
+        bid_id: case.bid_id.parse().unwrap(),
+        allowed_seller: None,
+        token_mint: key(&f.token_mint),
+        token_program: Pubkey::new_unique(),
+        token_decimals: 6,
+        token_amount: 1,
+        max_payment_usdc: 1,
+        discount_bps: 0,
+        created_at: f.created_at.parse().unwrap(),
+        expires_at: 0,
+        status: DealStatus::Open,
+        seller: Pubkey::default(),
+        payment_usdc: 0,
+        price_usd_e18: 0,
+        attestation_digest: [0; 32],
+        settled_at: 0,
+        bump: case.bump,
+        vault_bump: 0,
+    };
+    let message = build_bid_message(&key(&f.deal), &bid, &args_of(f));
     assert_eq!(hex(&message), case.expected.message_hex);
 }

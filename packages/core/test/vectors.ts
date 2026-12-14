@@ -49,6 +49,15 @@ export interface MessageFile {
   messages: { name: string; fields: MessageFields; expected: { message_hex: string; digest_hex: string } }[];
   decode_errors: { name: string; message_hex: string; error: string }[];
   pools_hash: { name: string; pools: VectorPool[]; expected: Outcome<"pools_hash"> }[];
+  /** Buy requests: the bid PDA (from buyer and bid_id) sits in the deal field. */
+  bid_messages: {
+    name: string;
+    buyer: string;
+    bid_id: string;
+    bump: number;
+    fields: MessageFields;
+    expected: { message_hex: string; digest_hex: string };
+  }[];
 }
 
 export const mathVectors = load<MathFile>("math.json");

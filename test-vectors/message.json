@@ -290,5 +290,59 @@
         "error": "DuplicatePool"
       }
     }
+  ],
+  "bid_messages": [
+    {
+      "name": "localnet buy request, three pools (Rust build_bid_message uses this)",
+      "buyer": "EwLu3JcGZWMveZcHYKzdNqgL7WPHuzHUaNkQQ6QFa69W",
+      "bid_id": "1",
+      "bump": 255,
+      "fields": {
+        "genesis_hash": "6ChC3B7mGARZhW7Rt8EkzX1vTGcRk4Hd99cr8hPZLBpS",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "DGEFU6TFPJeNcVA2hSY5TRwfgDgq9dUfT4daCdNnmSj3",
+        "token_mint": "DuyJPngG7dbrdbXhZFYGwm6xUFNtU5bpCPHqgYmbFHTZ",
+        "created_at": "1765596401",
+        "price_usd_e18": "136799524907416568590436033743",
+        "liquidity_usd_cents": "8258023427",
+        "pool_count": 3,
+        "pools_hash": "5e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf",
+        "method": 1,
+        "flags": 0,
+        "window_secs": 1800,
+        "issued_at": "1765600001",
+        "expires_at": "1765600061"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f41545445535400014d4944504f494e545f4c4f43414c4e45545f47454e455349535f484153485f5f6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d3b632efba2b80c3a43d07eaa073bfeade5def66443280032390b1e477c5e2fc5abfde1a899f24354d2fdb4c3a307813164e7939e4c8fcccb535f020d036aca554f1dc3c6900000000cf64528777acf4fa30ea05ba01000000037037ec01000000035e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf01000807000001eb3c69000000003deb3c6900000000",
+        "digest_hex": "cb8344498ab668d37e1db2b420a8e212a51ff774fa4de16d4d930f6b5c92fa4a"
+      }
+    },
+    {
+      "name": "devnet buy request, single pool flag",
+      "buyer": "2hEB7nzF4eEiaEDNJjXXzHMRrzmkxpzsJUUHKnkinwZE",
+      "bid_id": "1099511627783",
+      "bump": 254,
+      "fields": {
+        "genesis_hash": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "8ZMPzwrj8wE9hE2CscNi8SL3S1PjcpRoephn4AstaN4W",
+        "token_mint": "FRkvJeP49Qby6sJcWwBmsVznGdBLtU6JJj9N3vwfQgsr",
+        "created_at": "1765597183",
+        "price_usd_e18": "329528399292112268328213522228",
+        "liquidity_usd_cents": "4141945332",
+        "pool_count": 1,
+        "pools_hash": "880cd83491148d0e5eba164641a9735132bcd83a0593f61053c8dfacac72444b",
+        "method": 1,
+        "flags": 1,
+        "window_secs": 1800,
+        "issued_at": "1765600783",
+        "expires_at": "1765600843"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f4154544553540001ce59db5080fc2c6d3bcf7ca90712d3c2e5e6c28f27f0dfbb9953bdb0894c03ab6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d3704b74f1946b3d7ad359f6b68b96147382a5754c404d966e631bc1a8e7100017d65b373ec5034bb00210df9de031dbe88d15f80209f7947a27d098aa17fdcaf9ffdf3c690000000034a721402690b068d080c32804000000f411e1f60000000001880cd83491148d0e5eba164641a9735132bcd83a0593f61053c8dfacac72444b0101080700000fee3c69000000004bee3c6900000000",
+        "digest_hex": "0d77954a3c52b3d1f47c99bd861c5c761402bbebd9543341ae18cc66bbcba9b0"
+      }
+    }
   ]
 }
