@@ -8,6 +8,11 @@
  *
  * The URL is read from the environment only, never from an argument, so it
  * does not land in shell history or process listings. It is never printed.
+ *
+ * Concurrent runs (two instances starting at once, a build and a start) are
+ * serialised by a session advisory lock: the second waits, then finds every
+ * migration applied. The lock needs a session, so point DATABASE_URL at the
+ * database itself, not a transaction-mode pooler.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -19,6 +24,8 @@ import postgres from "postgres";
 import { main } from "./lib";
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), "../../app/db/migrations");
+/** Advisory lock key for migration runs (an arbitrary constant: "midpoint" in ASCII). */
+const MIGRATION_LOCK = 0x6d6964706f696e74n.toString();
 
 main(async () => {
   const url = process.env.DATABASE_URL;
@@ -29,8 +36,12 @@ main(async () => {
     .sort();
   if (files.length === 0) throw new Error(`no migrations in ${MIGRATIONS}`);
 
+  // One connection: the advisory lock belongs to it, and every statement below runs on it.
   const sql = postgres(url, { max: 1, prepare: false, onnotice: () => {} });
   try {
+    await sql`set lock_timeout = '120s'`;
+    await sql`select pg_advisory_lock(${MIGRATION_LOCK}::bigint)`;
+    await sql`set lock_timeout = 0`;
     await sql`create table if not exists schema_migrations (
       name text primary key,
       sha256 text not null,
@@ -54,6 +65,8 @@ main(async () => {
       console.log(`applied  ${name}`);
     }
   } finally {
+    // Ending the session releases the lock too; unlock first so a waiter starts at once.
+    await sql`select pg_advisory_unlock(${MIGRATION_LOCK}::bigint)`.catch(() => {});
     await sql.end({ timeout: 5 });
   }
 });
