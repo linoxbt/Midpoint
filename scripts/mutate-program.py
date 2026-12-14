@@ -103,7 +103,7 @@ def main() -> int:
                 ["cargo", "test", "-p", "midpoint", "--features", "localnet", "--no-fail-fast"],
                 cwd=REPO, env=dict(env, MIDPOINT_SO=os.path.join(out, "midpoint.so")), capture_output=True, text=True,
             )
-            failed = [l[5:-8] for l in test.stdout.splitlines() if l.startswith("test ") and l.endswith(" ... FAILED")]
+            failed = [l[5:-len(" ... FAILED")] for l in test.stdout.splitlines() if l.startswith("test ") and l.endswith(" ... FAILED")]
             if failed:
                 print(f"   caught by {len(failed)}: {', '.join(failed[:4])}{' …' if len(failed) > 4 else ''}", flush=True)
             else:

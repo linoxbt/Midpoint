@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, "claude/**"]
   pull_request:
+  # A manual run also does the slow mutation check (see the program job).
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -141,6 +143,12 @@ jobs:
 
       - name: Program tests (LiteSVM, token2022 build)
         run: cargo test -p midpoint --features localnet,token2022
+
+      # Plants each guarded bug in the program one at a time, rebuilds it and
+      # requires a failing test. About 13 SBF builds, so manual runs only.
+      - name: Mutation check (manual runs only)
+        if: github.event_name == 'workflow_dispatch'
+        run: python3 scripts/mutate-program.py
 
   web:
     name: Web (typecheck, lint, test, build)
