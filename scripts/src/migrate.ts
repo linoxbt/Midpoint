@@ -36,7 +36,9 @@ main(async () => {
       sha256 text not null,
       applied_at timestamptz not null default now()
     )`;
-    const applied = new Map((await sql<{ name: string; sha256: string }[]>`select name, sha256 from schema_migrations`).map((r) => [r.name, r.sha256]));
+    const applied = new Map(
+      (await sql<{ name: string; sha256: string }[]>`select name, sha256 from schema_migrations`).map((r) => [r.name, r.sha256]),
+    );
 
     for (const name of files) {
       const text = readFileSync(join(MIGRATIONS, name), "utf8");

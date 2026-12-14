@@ -6,14 +6,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { dirname, resolve } from "node:path";
 
-import {
-  Connection,
-  Keypair,
-  PublicKey,
-  sendAndConfirmTransaction,
-  Transaction,
-  TransactionInstruction,
-} from "@solana/web3.js";
+import { Connection, Keypair, PublicKey, sendAndConfirmTransaction, Transaction, TransactionInstruction } from "@solana/web3.js";
 
 import { assertClusterMatches, CLUSTER_INFO, type DeployCluster, parseCluster } from "@midpoint/core/clusters";
 import type { Instruction } from "@midpoint/core/instructions";

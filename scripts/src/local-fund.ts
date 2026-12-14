@@ -10,15 +10,7 @@
  * The USDC mint at the devnet address is preloaded by rehearse-local.sh with
  * --usdc-authority as its mint authority; on real devnet only Circle can mint.
  */
-import {
-  AuthorityType,
-  createInitializeMint2Instruction,
-  createMintToInstruction,
-  createSetAuthorityInstruction,
-  getMinimumBalanceForRentExemptMint,
-  MINT_SIZE,
-  TOKEN_PROGRAM_ID,
-} from "@solana/spl-token";
+import { initializeMint2, MINT_SIZE, mintTo, setMintAuthority, TOKEN_PROGRAM_ID } from "./spl";
 import { writeFileSync } from "node:fs";
 import { Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram } from "@solana/web3.js";
 
@@ -52,7 +44,7 @@ main(async () => {
 
   // A token that passes the program's rules: mint authority revoked after minting, no freeze authority.
   const mint = Keypair.generate();
-  const rent = await getMinimumBalanceForRentExemptMint(connection);
+  const rent = await connection.getMinimumBalanceForRentExemption(MINT_SIZE);
   const sellerAta = associatedTokenAddress(seller, mint.publicKey.toBase58(), SPL_TOKEN_PROGRAM_ID);
   await send(
     connection,
@@ -64,15 +56,15 @@ main(async () => {
         space: MINT_SIZE,
         programId: TOKEN_PROGRAM_ID,
       }),
-      createInitializeMint2Instruction(mint.publicKey, TOKEN_DECIMALS, authority.publicKey, null),
+      initializeMint2(mint.publicKey, TOKEN_DECIMALS, authority.publicKey, null),
       createAssociatedTokenAccountIdempotent({
         payer: authority.publicKey.toBase58(),
         owner: seller,
         mint: mint.publicKey.toBase58(),
         tokenProgram: SPL_TOKEN_PROGRAM_ID,
       }),
-      createMintToInstruction(mint.publicKey, new PublicKey(sellerAta), authority.publicKey, SELLER_TOKENS),
-      createSetAuthorityInstruction(mint.publicKey, authority.publicKey, AuthorityType.MintTokens, null),
+      mintTo(mint.publicKey, new PublicKey(sellerAta), authority.publicKey, SELLER_TOKENS),
+      setMintAuthority(mint.publicKey, authority.publicKey, null),
     ],
     [authority, mint],
   );
@@ -87,7 +79,7 @@ main(async () => {
         mint: usdc,
         tokenProgram: SPL_TOKEN_PROGRAM_ID,
       }),
-      createMintToInstruction(new PublicKey(usdc), new PublicKey(buyerUsdc), authority.publicKey, BUYER_USDC),
+      mintTo(new PublicKey(usdc), new PublicKey(buyerUsdc), authority.publicKey, BUYER_USDC),
     ],
     [authority],
   );

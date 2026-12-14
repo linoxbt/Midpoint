@@ -108,17 +108,20 @@ its data.
 
 ## How Solana is used
 
-- **An Anchor program** (`programs/midpoint`, Anchor 1.2, SBPF v3) with eight
-  instructions: `initialize_config`, `set_config`, `create_deal`, `take`,
-  `cancel`, and for buy requests `create_bid`, `fill_bid`, `cancel_bid`.
+- **An Anchor program** (`programs/midpoint`, Anchor 1.2, SBPF v3) with ten
+  instructions: `initialize_config`, `set_config`, `accept_admin`,
+  `migrate_config`, `create_deal`, `take`, `cancel`, and for buy requests
+  `create_bid`, `fill_bid`, `cancel_bid`.
   Tokens sit in a vault owned by the deal account until `take` or `cancel`;
   a bid's USDC sits in a vault owned by the bid until `fill_bid` or
   `cancel_bid`.
 - **Ed25519 signature verification through the instructions sysvar:** `take`
   (and `fill_bid`) reads the preceding native Ed25519 instruction and requires it to verify
   exactly the 232-byte message rebuilt from chain state, with every offset
-  inside that instruction. `take` must be called at the top level, not through
-  CPI.
+  inside that instruction. The program also checks the signed price is at most
+  60 seconds old by the chain clock, lives at most 60 seconds, reports at least
+  $50,000 of liquidity and has consistent pool flags. `take` and `fill_bid`
+  must be called at the top level, not through CPI.
 - **Atomic settlement:** USDC to the seller and tokens to the buyer in one
   transaction, after both the seller's minimum and the buyer's maximum hold.
 - **SPL Token and Token-2022:** the `token2022` build accepts Token-2022 mints
@@ -167,14 +170,18 @@ allowed on mainnet.
 
 - **The attester is trusted for one thing:** that the price it signs passed the
   guards on CoinGecko data. It cannot move funds, change a deal's terms or sign
-  for another deal, mint, program, cluster or time. Its signature lasts 180
-  seconds. Both parties' limits hold whatever it signs. Every decision is logged
+  for another deal, mint, program, cluster or time. A signed price lives at
+  most 60 seconds, and the program refuses one issued more than 60 seconds
+  before the chain clock. Both parties' limits hold whatever it signs. Every decision is logged
   with the raw responses before a signature leaves the server, and anyone can
   re-check a settled deal from public data.
 - **Upgrade authority and admin** are single keys for the hackathon (deployer
   and a separate admin). Production would move both to a Squads multisig.
-- **Admin powers:** pause new settlements, rotate the attester, hand over admin.
-  Admin cannot move escrowed funds; sellers can always cancel, even while paused.
+- **Admin powers:** pause new settlements (at once), schedule a new attester
+  (it takes over only after a one-hour delay, so a stolen admin key cannot
+  install its own price signer and settle straight away), and propose a new
+  admin, who must accept with their own key. Admin cannot move escrowed funds;
+  sellers and buyers can always cancel, even while paused.
 - **Open deals can be taken by anyone at the signed price.** The seller's
   minimum still holds, but the form recommends naming the buyer.
 - **The price is a 30-minute candle estimate.** A patient attacker who moves
@@ -257,12 +264,13 @@ builds as SBPF v3 (Anchor 1.2's default).
 
 ```sh
 # Program: the LiteSVM suites run the built .so files, not the host crate.
-anchor build -- --features token2022
+anchor build -- --features localnet,token2022
 cp target/deploy/midpoint.so target/deploy/midpoint-token2022.so
-anchor build
+anchor build -- --features localnet
 (cd test-programs/cpi-proxy && cargo build-sbf)
-cargo test -p midpoint                       # unit + LiteSVM, default build
-cargo test -p midpoint --features token2022  # LiteSVM, token2022 build
+cargo test -p midpoint --features localnet            # unit + LiteSVM
+cargo test -p midpoint --features localnet,token2022  # LiteSVM, token2022 build
+python3 scripts/mutate-program.py   # plants 13 bugs one at a time; each must fail a test
 
 pnpm typecheck && pnpm lint && pnpm test && pnpm build
 pnpm secrets:scan            # gitleaks over git history
@@ -272,9 +280,10 @@ python3 scripts/guard_oracle.py --check       # guard oracle output matches the 
 
 Set `MIDPOINT_SO` to test a different binary.
 
-Each cluster is a compile-time feature: `localnet` (the default), `devnet` and
-`mainnet` are mutually exclusive. Deploy builds use
-`anchor build -- --no-default-features --features devnet` (or `mainnet`).
+Each cluster is a compile-time feature, and there is no default: every build
+names exactly one of `localnet`, `devnet` or `mainnet`
+(`anchor build -- --features devnet`), so a deploy cannot pick up the wrong
+cluster's constants by accident.
 
 The server refuses to start in production unless every variable in
 `.env.example` is set and `RPC_URL` serves the genesis hash, USDC mint and
@@ -285,7 +294,9 @@ program for `SOLANA_CLUSTER`.
 | Instruction | Who | What |
 | --- | --- | --- |
 | `initialize_config` | the program's upgrade authority, once | Sets the attester and USDC mint; the caller becomes admin. |
-| `set_config` | admin | Rotates the attester, pauses or unpauses, hands over admin. Cannot move funds. |
+| `set_config` | admin | Pauses or unpauses at once; schedules a new attester (active after one hour); proposes a new admin. Cannot move funds. |
+| `accept_admin` | the proposed admin | Completes an admin handover. |
+| `migrate_config` | admin | Grows a config written by the earlier program version to the current layout. Idempotent. |
 | `create_deal` | seller | Escrows tokens in a vault owned by the deal, with a minimum USDC price. |
 | `take` | buyer | Settles at the attested price: USDC to the seller, tokens to the buyer, in one transaction. |
 | `cancel` | seller | Returns the tokens. Works after expiry and while paused. |
@@ -293,7 +304,7 @@ program for `SOLANA_CLUSTER`.
 | `fill_bid` | seller | Settles at the attested price: tokens to the buyer, the payment to the seller from escrow, the rest of the escrow back to the buyer. Fails if the payment exceeds the escrow or is below the seller's own minimum. |
 | `cancel_bid` | buyer | Returns all the escrowed USDC. Works after expiry and while paused. |
 
-`take` must run at the top level, immediately after an Ed25519 verify
+`take` and `fill_bid` must run at the top level, immediately after an Ed25519 verify
 instruction that signs exactly the 232-byte message rebuilt from on-chain
 state, with every offset pointing into the verify instruction itself.
 
@@ -318,6 +329,13 @@ Beyond the spec:
   price signed for a deal can never fill a bid (test b14). They add error
   `SellerNotAllowed` (6030) and events `BidCreated`, `BidFilled` (with the
   refund) and `BidCancelled`.
+- **Hardening after the audit** (`docs/AUDIT.md`): errors `AttestationTooOld`
+  (6031), `AttestationWindowInvalid` (6032), `InvalidAttestationFlags` (6033),
+  `LiquidityTooLow` (6034), `VaultAccountInvalid` (6035), `VaultUnderfunded`
+  (6036), `BidNotOpen` (6037), `BidExpired` (6038); event
+  `AttesterRotationScheduled`. The zero address is refused as a named buyer or
+  seller. The config grew from 106 to 178 bytes; `migrate_config` moves an old
+  one over.
 
 ## Price signer engine
 
@@ -384,13 +402,15 @@ refuses to start if any check fails.
 
 ## Deploying to devnet
 
-Three separate keys, kept outside the repository (for example `~/midpoint-keys`,
-mode 600): `deployer.json` (upgrade authority, needs about 6 devnet SOL),
-`admin.json`, and `attester.json` (`pnpm --filter @midpoint/scripts
-gen-attester-key` also writes the `ATTESTER_SECRET_KEY` line for the host).
+Two keys, kept outside the repository (for example `~/midpoint-keys`, mode
+600): `deployer.json` (upgrade authority, needs about 6 devnet SOL) and
+`admin.json`. The attester key lives only on the app host (`ATTESTER_SEED`, or
+`ATTESTER_SECRET_KEY` from `pnpm --filter @midpoint/scripts gen-attester-key`);
+the deploy script needs only its public key, in `ATTESTER_PUBKEY`, the first
+time.
 
 ```sh
-KEYS=~/midpoint-keys scripts/deploy-devnet.sh   # build (devnet), deploy, init config, hand admin over
+KEYS=~/midpoint-keys scripts/deploy-devnet.sh   # build, deploy, check the bytes, IDL, init or migrate the config
 pnpm --filter @midpoint/scripts devnet-e2e -- --program-id <ID> --seller <keypair> \
   [--app http://localhost:3000] [--buyer <keypair with devnet USDC>]
 ```
@@ -482,18 +502,24 @@ S="pnpm --filter @midpoint/scripts set-config -- --cluster mainnet-beta \
   --program-id <ID> --admin ~/midpoint-keys-mainnet/admin.json"
 $S --pause                 # stop create_deal and take (cancel still works)
 $S --unpause
-$S --attester <PUBKEY>     # rotate the price signer
-$S --new-admin <PUBKEY>    # hand admin to another key
+$S --attester <PUBKEY>     # schedule a new price signer (active after one hour)
+$S --cancel-rotation       # drop a scheduled rotation
+$S --new-admin <PUBKEY>    # propose a new admin ...
+$S --accept-admin          # ... who then runs this with --admin set to their key
+$S --migrate               # grow an old-layout config (also: pnpm migrate-config)
 ```
 
 Add `--dry-run` to see the change without sending it.
 
 - **Something looks wrong** (bad prices, a suspected key leak, a bug): pause
   first. Sellers can still cancel and get their tokens back while paused.
-- **Rotating the attester:** `gen-attester-key` for a new key, set its
-  `ATTESTER_SECRET_KEY` on the host and redeploy, then `set-config --attester`.
-  Signatures from the old key stop being accepted at once; prices in flight
-  expire within 180 seconds anyway.
+- **Rotating the attester:** `gen-attester-key` for a new key, then
+  `set-config --attester <new pubkey>`. The old key keeps working for one hour;
+  after that the program accepts only the new one, so switch the host's key
+  (and redeploy) once the hour has passed. The server starts with either the
+  active or the scheduled key and signs only while its key is the active one.
+  If the old key may be stolen, pause first: pausing is instant, the rotation
+  is not.
 - **Upgrade authority:** the deployer key can replace the program. Keep it
   offline after the deploy, or move it to a multisig with
   `solana program set-upgrade-authority`.

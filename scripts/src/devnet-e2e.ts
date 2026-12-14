@@ -11,7 +11,7 @@
  * no freeze authority, so it passes the program's token rules. In fixture
  * mode its price comes from the recorded BONK market (simulated test data).
  */
-import { createInitializeMint2Instruction, createMintToInstruction, createSetAuthorityInstruction, AuthorityType, getMinimumBalanceForRentExemptMint, MINT_SIZE, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { initializeMint2, MINT_SIZE, mintTo, setMintAuthority, TOKEN_PROGRAM_ID } from "./spl";
 import { Keypair, PublicKey, SystemProgram } from "@solana/web3.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 
@@ -53,15 +53,21 @@ main(async () => {
   const mint = Keypair.generate();
   const mintKey = mint.publicKey.toBase58();
   const sellerAta = associatedTokenAddress(sellerKey, mintKey, SPL_TOKEN_PROGRAM_ID);
-  const rent = await getMinimumBalanceForRentExemptMint(connection);
+  const rent = await connection.getMinimumBalanceForRentExemption(MINT_SIZE);
   const sig1 = await send(
     connection,
     [
-      SystemProgram.createAccount({ fromPubkey: seller.publicKey, newAccountPubkey: mint.publicKey, lamports: rent, space: MINT_SIZE, programId: TOKEN_PROGRAM_ID }),
-      createInitializeMint2Instruction(mint.publicKey, DECIMALS, seller.publicKey, null),
+      SystemProgram.createAccount({
+        fromPubkey: seller.publicKey,
+        newAccountPubkey: mint.publicKey,
+        lamports: rent,
+        space: MINT_SIZE,
+        programId: TOKEN_PROGRAM_ID,
+      }),
+      initializeMint2(mint.publicKey, DECIMALS, seller.publicKey, null),
       createAssociatedTokenAccountIdempotent({ payer: sellerKey, owner: sellerKey, mint: mintKey, tokenProgram: SPL_TOKEN_PROGRAM_ID }),
-      createMintToInstruction(mint.publicKey, new PublicKey(sellerAta), seller.publicKey, TOKENS),
-      createSetAuthorityInstruction(mint.publicKey, seller.publicKey, AuthorityType.MintTokens, null),
+      mintTo(mint.publicKey, new PublicKey(sellerAta), seller.publicKey, TOKENS),
+      setMintAuthority(mint.publicKey, seller.publicKey, null),
     ],
     [seller, mint],
   );
