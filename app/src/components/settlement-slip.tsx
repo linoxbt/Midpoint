@@ -17,7 +17,6 @@ export function SettlementSlip({
   seller,
   buyer,
   midpoint,
-  footer,
   caption,
   ticketId,
   stamp,
@@ -26,7 +25,6 @@ export function SettlementSlip({
   seller: SlipSide;
   buyer: SlipSide;
   midpoint: { label: string; value: ReactNode; detail?: ReactNode };
-  footer?: ReactNode;
   caption?: ReactNode;
   /** Printed in the ticket's header strip, e.g. a shortened deal address. */
   ticketId?: ReactNode;
@@ -60,7 +58,6 @@ export function SettlementSlip({
           </div>
           <Side side={buyer} align="end" />
         </div>
-        {footer ? <div className="border-t border-rule px-5 py-3 text-sm">{footer}</div> : null}
       </div>
       {caption ? <figcaption className="mt-2.5 text-xs text-dim">{caption}</figcaption> : null}
     </figure>

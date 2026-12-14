@@ -2,6 +2,7 @@ import { PublicKey } from "@solana/web3.js";
 import { describe, expect, it } from "vitest";
 
 import { formatUsdc, formatUsdcExact } from "@/lib/amounts";
+import { orderLinkFrom } from "@/lib/deal-link";
 import { decimalE18, remaining, utc } from "@/lib/order-format";
 import { impostorWarning } from "@/lib/symbol-check";
 import { field, parseHours } from "@/lib/terms";
@@ -109,5 +110,23 @@ describe("readTokenBalance", () => {
         account,
       ),
     ).rejects.toThrow("timeout");
+  });
+});
+
+describe("orderLinkFrom", () => {
+  const address = "4t5iiTaXuqECrKZDNtde8A8vgELipf24AYocfnQVrTrg";
+
+  it("keeps a buy-request link on /b/", () => {
+    expect(orderLinkFrom(`https://example.com/b/${address}`)).toEqual({ address, href: `/b/${address}` });
+  });
+
+  it("sends deal links, Actions URLs and bare addresses to /d/", () => {
+    expect(orderLinkFrom(`https://example.com/d/${address}`)?.href).toBe(`/d/${address}`);
+    expect(orderLinkFrom(`https://example.com/api/actions/deal/${address}`)?.href).toBe(`/d/${address}`);
+    expect(orderLinkFrom(address)?.href).toBe(`/d/${address}`);
+  });
+
+  it("returns null for text without an address", () => {
+    expect(orderLinkFrom("hello")).toBeNull();
   });
 });

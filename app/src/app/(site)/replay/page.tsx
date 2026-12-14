@@ -113,7 +113,8 @@ export default async function ReplayPage() {
         <h2 id="runs-h" className="text-2xl font-semibold tracking-tight">
           Two runs of the price signer&apos;s checks
         </h2>
-        <div className="grid gap-10">
+        {/* Side by side from lg; the pool table drops its minimum width so each half fits without scrolling. */}
+        <div className="grid gap-10 lg:grid-cols-2 lg:gap-6 lg:[&_table]:min-w-0">
           <RunColumn
             heading={`Run 1: ${when(event.calmAt)}`}
             verdict={`Would sign at ${formatPrice(calm.guardReport.priceUsd)}`}

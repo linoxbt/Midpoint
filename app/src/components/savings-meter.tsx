@@ -47,7 +47,7 @@ export function SavingsMeter({
 
   return (
     <section aria-label="Savings against the market" className="rounded-lg border border-rule bg-surface px-5 py-4">
-      <h3 className="font-semibold">Against the open market</h3>
+      <h2 className="font-semibold">Against the open market</h2>
       <MeterBody
         result={
           quotable

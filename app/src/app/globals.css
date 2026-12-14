@@ -12,7 +12,8 @@
   --raised: #ecece7;
   --ink: #18181a;
   --slate: #5c5c63;
-  --dim: #8b8b92;
+  /* 5.1:1 on paper, 5.5:1 on surface, 4.7:1 on raised: WCAG AA for text. */
+  --dim: #68686f;
   --rule: rgb(24 24 26 / 0.08);
   --rule-strong: rgb(24 24 26 / 0.15);
   --accent: #18181a;
@@ -45,11 +46,6 @@
   --color-replay: var(--replay);
   --color-live: var(--pass);
   --color-focus: var(--focus);
-  /* Legacy names used by earlier components. */
-  --color-background: var(--paper);
-  --color-foreground: var(--ink);
-  --color-muted: var(--slate);
-  --color-border: var(--rule);
   --font-sans: var(--font-mona), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-mono-face), ui-monospace, monospace;
 }
@@ -165,11 +161,6 @@ textarea::placeholder {
     transform: none;
   }
 }
-@keyframes draw {
-  to {
-    stroke-dashoffset: 0;
-  }
-}
 @utility rise {
   animation: rise 0.8s var(--ease) both;
 }
@@ -188,7 +179,9 @@ html {
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
   }
   html {
     scroll-behavior: auto;
