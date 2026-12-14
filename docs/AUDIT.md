@@ -89,6 +89,19 @@ accepted (with the reason it stays).
 | P9 | Preview re-fetches CoinGecko for the same token | fixed: previews cached 20 s per mint |
 | P10 | Free hosting cold start and startup RPC calls | partly fixed: startup makes 2 RPC calls instead of 4 and retries; the free plan's cold start remains |
 
+## Final review (15 Dec 2026)
+
+An independent review of the merged fixes found no Critical or High issues. Its
+Medium findings:
+
+| ID | Sev | Finding | Status |
+|---|---|---|---|
+| F1 | Medium | Production CSP blocks `ws://localhost`, so the Android Mobile Wallet Adapter cannot reach the wallet app | fixed: `connect-src` allows `ws://localhost:*` in production (`app/next.config.ts`) |
+| F2 | Medium | The take and fill pre-check measures a price's age with the device clock, so a clock a minute fast refuses every fresh price | fixed: age is measured from the signed `issued_at` plus local elapsed time (`attestationClock` in `app/src/lib/take.ts`); a test with the device clock an hour fast and an hour slow fails on the old code |
+| F3 | Medium | `cancel_bid` reads the config account, so it fails between a program upgrade and `migrate_config` | open: needs a program change and redeploy. On devnet the config is already migrated, so cancelling works; upgrade and migrate in one step until fixed |
+| F4 | Medium | One IP can request up to 60 Blink prices a minute across different deals | open, live mode only: in devnet fixture mode a price costs no CoinGecko call. In live mode the shared CoinGecko budget (`COINGECKO_CALLS_PER_MINUTE`) still caps total calls; lower `BLINK_PER_IP_PER_MINUTE` before mainnet |
+| F5 | Medium | Verification compares the cluster-clock `issued_at` with the server-clock evaluation time, so a server clock more than 60 s off the cluster would fail genuine live settlements | open, live mode only: fixture-mode settlements skip this check. Before mainnet, evaluate at the cluster clock or log both times |
+
 ## Not fixed, and why
 
 - **S11 (keys).** The devnet program keypair (`target/deploy/midpoint-keypair.json`)

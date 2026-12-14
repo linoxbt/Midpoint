@@ -22,7 +22,7 @@ import { planFill } from "@/lib/fill";
 import { describeFailure, findProgramError } from "@/lib/program-errors";
 import { ConfigError, explorerUrl, parsePublicConfig } from "@/lib/public-config";
 import { savingsFromQuote } from "@/lib/savings";
-import { fromBase64, planTake, TakeCheckError } from "@/lib/take";
+import { attestationClock, fromBase64, planTake, TakeCheckError } from "@/lib/take";
 import { expiryFromNow, field, parseDiscount, parseHours, parseWallet } from "@/lib/terms";
 
 describe("amounts", () => {
@@ -275,6 +275,37 @@ describe("planTake", () => {
     expect(code(() => plan({ maxPaymentUsdc: payment - 1n }))).toBe("MaxPaymentExceeded");
     expect(code(() => plan({ deal: { ...deal, minProceedsUsdc: payment + 1n } }))).toBe("MinProceedsNotMet");
     expect(code(() => plan({ attestation: { ...attestation(), messageB64: "AAAA" } }))).toBe("MessageInvalid");
+  });
+
+  it("judges a price's age by the signer's clock, not the device clock", () => {
+    const longLived = attestation({ ...message, expiresAt: message.issuedAt + 180n });
+    const plan = (requestedAtMs: number, nowMs: number) => {
+      try {
+        planTake({
+          attestation: longLived,
+          deal,
+          dealAddress,
+          buyer,
+          programId,
+          cluster,
+          maxPaymentUsdc: 10n ** 12n,
+          nowSecs: attestationClock(longLived.messageB64, requestedAtMs, nowMs),
+        });
+      } catch (e) {
+        return e instanceof TakeCheckError ? e.code : String(e);
+      }
+      return "no error";
+    };
+    // A device clock an hour fast or an hour slow: a price used 2 s after the
+    // request is fresh, and one used 61 s after is too old, either way.
+    for (const skewMs of [3_600_000, -3_600_000, 0]) {
+      const t0 = Number(message.issuedAt) * 1000 + skewMs;
+      expect(plan(t0, t0 + 2_000)).toBe("no error");
+      expect(plan(t0, t0 + 61_000)).toBe("AttestationTooOld");
+    }
+    // A device clock that steps backwards never makes a price younger than signed.
+    expect(attestationClock(longLived.messageB64, 10_000, 5_000)).toBe(Number(message.issuedAt));
+    expect(() => attestationClock("AAAA", 0, 0)).toThrow(TakeCheckError);
   });
 
   it("decodes base64", () => {

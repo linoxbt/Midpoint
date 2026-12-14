@@ -46,14 +46,42 @@ export function fromBase64(b64: string): Uint8Array {
 /**
  * The program refuses a price that has expired or was signed more than
  * MAX_ATTESTATION_AGE_SECS ago (AttestationTooOld), so a signed price cannot
- * be held as a free option. Checked here with the browser clock before the
- * wallet is asked to sign; the program checks again with the chain clock.
+ * be held as a free option. Checked here before the wallet is asked to sign;
+ * the program checks again with the chain clock.
+ *
+ * `nowSecs` is a clock in the same frame as the signed `issuedAt`. In the
+ * browser use {@link attestationClock}: a device clock that is off by a minute
+ * would otherwise refuse every fresh price (fast clock) or wave through a stale
+ * one (slow clock).
  */
 export function checkFreshness(decoded: { issuedAt: bigint; expiresAt: bigint }, nowSecs: number, retry: string): void {
   const now = BigInt(nowSecs);
   if (decoded.expiresAt <= now) throw new TakeCheckError("AttestationExpired", `The signed price has expired. ${retry}`);
   if (decoded.issuedAt < now - BigInt(MAX_ATTESTATION_AGE_SECS))
     throw new TakeCheckError("AttestationTooOld", `The signed price is more than ${MAX_ATTESTATION_AGE_SECS} seconds old. ${retry}`);
+}
+
+/**
+ * "Now" on the signer's clock, for a price requested at `requestedAtMs` by the
+ * local clock: the signing time plus however long has passed locally since the
+ * request. Only elapsed local time is used, so a wrong device clock cancels out.
+ * It understates the age by the request's latency, a few seconds at most; the
+ * program's own check with the chain clock is the one that counts.
+ */
+/** The local clock in milliseconds, for timing a price request in an event handler. */
+export function localMs(): number {
+  return Date.now();
+}
+
+export function attestationClock(messageB64: string, requestedAtMs: number, nowMs: number = Date.now()): number {
+  let issuedAt: bigint;
+  try {
+    issuedAt = decodeMessage(fromBase64(messageB64)).issuedAt;
+  } catch {
+    throw new TakeCheckError("MessageInvalid", "The signed message could not be read.");
+  }
+  const elapsed = Math.max(0, Math.floor((nowMs - requestedAtMs) / 1000));
+  return Number(issuedAt) + elapsed;
 }
 
 export interface TakePlan {

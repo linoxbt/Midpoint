@@ -18,11 +18,11 @@ import { formatBps, formatPrice, formatUnits, formatUsdc, formatUsdcExact, parse
 import { type AttestRejectedBody, isRejected, requestAttestation } from "@/lib/api";
 import { defaultFillMinimum, expectedPayment } from "@/lib/deal-math";
 import { planFill } from "@/lib/fill";
-import { decimalE18, unixNow, utc } from "@/lib/order-format";
+import { decimalE18, utc } from "@/lib/order-format";
 import { describeFailure } from "@/lib/program-errors";
 import type { PublicConfig } from "@/lib/public-config";
 import { impostorWarning } from "@/lib/symbol-check";
-import { TakeCheckError } from "@/lib/take";
+import { attestationClock, localMs, TakeCheckError } from "@/lib/take";
 import { logsOf, sendInstructions } from "@/lib/tx";
 import { useTokenBalance } from "@/lib/use-balance";
 import { usePassed } from "@/lib/use-now";
@@ -102,6 +102,7 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
     // The preview catches up with the price about to be signed.
     preview.refresh();
     try {
+      const requestedAt = localMs();
       const res = await requestAttestation(address);
       if (!res.ok) {
         setFailed({ wallet: me, value: `Midpoint could not sign a price: ${res.error.message}.` });
@@ -119,7 +120,7 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
         programId: cfg.programId,
         cluster: cfg.info,
         minProceedsUsdc: minProceeds,
-        nowSecs: unixNow(),
+        nowSecs: attestationClock(res.body.messageB64, requestedAt),
       });
       const { signature } = await sendInstructions(connection, publicKey, sendTransaction, plan.instructions);
       setLastTx(signature);

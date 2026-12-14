@@ -32,7 +32,9 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  `connect-src 'self' https: wss:${rpcOrigins()}${isDev ? " ws: http://localhost:* http://127.0.0.1:*" : ""}`,
+  // ws://localhost:* is the Solana Mobile Wallet Adapter: on Android the page talks
+  // to the wallet app over a local WebSocket, so production needs it too.
+  `connect-src 'self' https: wss: ws://localhost:*${rpcOrigins()}${isDev ? " ws: http://localhost:* http://127.0.0.1:*" : ""}`,
   "worker-src 'self' blob:",
   "frame-src 'none'",
   "frame-ancestors 'none'",

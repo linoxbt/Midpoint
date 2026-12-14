@@ -12,6 +12,7 @@
  * The seller must hold the token (6 decimals or fewer) and SOL; the buyer
  * must hold USDC and SOL.
  */
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 
@@ -124,8 +125,29 @@ async function takeViaBlink(deal) {
   const rules = await (await fetch(`${APP}/actions.json`)).json();
   expect(rules.rules?.[0]?.pathPattern === "/d/*" && rules.rules[0].apiPath === "/api/actions/deal/*", "actions.json maps /d/*");
 
-  const pre = await fetch(api, { method: "OPTIONS" });
-  expect(pre.status === 204 && pre.headers.get("access-control-allow-origin") === "*", `OPTIONS gave ${pre.status}`);
+  // The preflight goes through curl, not Node's fetch: behind some outbound proxies
+  // Node's bodiless OPTIONS gets a 502 from the proxy itself (no host headers),
+  // while the same request from curl or a browser reaches the app and gets 204.
+  const pre = execFileSync(
+    "curl",
+    [
+      "-s",
+      "-o",
+      "/dev/null",
+      "-D",
+      "-",
+      "-X",
+      "OPTIONS",
+      "-H",
+      "Origin: https://dial.to",
+      "-H",
+      "Access-Control-Request-Method: POST",
+      api,
+    ],
+    { encoding: "utf8" },
+  );
+  const preStatus = pre.match(/^HTTP\/\S+ (\d{3})(?![\s\S]*^HTTP\/)/m)?.[1];
+  expect(preStatus === "204" && /^access-control-allow-origin: \*\s*$/im.test(pre), `OPTIONS gave ${preStatus}`);
 
   const get = await fetch(api);
   const meta = await get.json();
