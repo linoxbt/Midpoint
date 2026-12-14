@@ -15,6 +15,7 @@ import "server-only";
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import { type DeployCluster } from "@midpoint/core/clusters";
 import { toDecimalString } from "@midpoint/core/decimal";
+import { FIXTURE_LABEL } from "@midpoint/core/fixture-market";
 import type { JupiterClient } from "@midpoint/core/jupiter";
 
 import { ApiError, errorBody, errorResult, retryAfter, type ServiceResult } from "../http";
@@ -64,7 +65,9 @@ export async function attestationRecord(deps: AttestationReadDeps, req: { digest
     if (blocked) return blocked;
     const record = await deps.log.findByDigest(digest);
     if (!record) throw new ApiError(404, "NotFound", "no signed attestation with this digest is in the log");
-    return { status: 200, body: record, headers: IMMUTABLE };
+    // A record signed in fixture mode is labelled like every other fixture-mode answer.
+    const label = record.mode === "fixture" ? { simulated: true, notice: FIXTURE_LABEL } : { simulated: false };
+    return { status: 200, body: { ...record, ...label }, headers: IMMUTABLE };
   } catch (e) {
     return errorResult(e, deps.logError);
   }
