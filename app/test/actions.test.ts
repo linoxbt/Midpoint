@@ -198,22 +198,34 @@ describe("POST /api/actions/deal/{deal}", () => {
 });
 
 describe("S7: Blink rate limits before RPC", () => {
-  it("GET reads each deal from RPC at most once per cache window, and limits misses per IP", async () => {
+  it("GET limits RPC reads per IP; an open deal is read afresh, a settled one is reused", async () => {
     const { deps, chain, addDeal } = harness({ blinkPerMinute: 2 });
-    for (let i = 0; i < 5; i++) expect((await actionGet(deps, { deal: NAMED, ip: "9" })).status).toBe(200);
-    expect(chain.reads).toBe(1);
-    // A second deal is the IP's second miss; the third is refused before any read.
-    expect((await actionGet(deps, { deal: addDeal(1007n), ip: "9" })).status).toBe(200);
+    // An open deal can change at any moment, so each GET reads it (and counts against the IP).
+    expect((await actionGet(deps, { deal: NAMED, ip: "9" })).status).toBe(200);
+    expect((await actionGet(deps, { deal: NAMED, ip: "9" })).status).toBe(200);
+    expect(chain.reads).toBe(2);
     const reads = chain.reads;
-    const limited = await actionGet(deps, { deal: addDeal(1008n), ip: "9" });
+    const limited = await actionGet(deps, { deal: NAMED, ip: "9" });
     expect(limited.status).toBe(429);
     expect(limited.headers?.["retry-after"]).toBeDefined();
     CORS(limited.headers);
     expect(Object.keys(bodyOf(limited))).toEqual(["message"]);
     expect(chain.reads).toBe(reads);
-    // Another IP is unaffected, and cached deals still answer.
-    expect((await actionGet(deps, { deal: addDeal(1008n), ip: "10" })).status).toBe(200);
-    expect((await actionGet(deps, { deal: NAMED, ip: "9" })).status).toBe(200);
+    // A settled deal never changes: read once, then answered from the cache without a read or an IP charge.
+    const settled = addDeal(1007n, { status: "Settled" });
+    expect((await actionGet(deps, { deal: settled, ip: "10" })).status).toBe(200);
+    const afterSettledRead = chain.reads;
+    for (let i = 0; i < 5; i++) expect(bodyOf(await actionGet(deps, { deal: settled, ip: "10" })).disabled).toBe(true);
+    expect(chain.reads).toBe(afterSettledRead);
+  });
+
+  it("GET reports a deal taken right after it was served as open", async () => {
+    const { deps, chain } = harness();
+    expect(bodyOf(await actionGet(deps, { deal: NAMED, ip: "1" })).disabled).toBeFalsy();
+    chain.set(NAMED, PROGRAM_ID, encodeDeal({ ...OPEN, status: "Settled" }));
+    const after = bodyOf(await actionGet(deps, { deal: NAMED, ip: "1" }));
+    expect(after.disabled).toBe(true);
+    expect(after.error?.message).toMatch(/already been taken/);
   });
 
   it("concurrent GETs for one deal share one RPC read", async () => {

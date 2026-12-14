@@ -163,7 +163,7 @@ allowed on mainnet.
 | Admin | `GPCFfBVrVFYruboQaRJb59DbVZZUNikddr5xAgkXLQPr` | |
 | USDC | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU` | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
 | IDL | published (`anchor idl fetch`) | |
-| Example settlement | [`63pmDbPA…`](https://explorer.solana.com/tx/63pmDbPAepuLK1TxJiCD1fPkWfcMF9ordeXZvZ2KvthfZRMiamB9PeKwrDXC1r2MZ1kRNixqahKtwHmcqF15bAMn?cluster=devnet) (simulated price) | |
+| Example settlement | [`T4aA7jyR…`](https://explorer.solana.com/tx/T4aA7jyRGLmxKv1r37Rm242ZxZC8QjkQymKi7MKvrBrbSix7Z2fQP3BkQtz2YKsPJnXkMBuAaXWfktSgXd386xZ?cluster=devnet) (simulated price), signed by the current attester after the upgrade: its [deal page](https://midpoint-fsd3.onrender.com/d/6fJHuEtCMzWiTW3XDV6PpMKWENcERjQz8NqX3zZi5ff3) shows "All seven checks passed" | |
 | App | <https://midpoint-fsd3.onrender.com> (free plan: the first load after 15 idle minutes takes about a minute) | |
 
 ## Security model and known limitations

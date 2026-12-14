@@ -59,9 +59,12 @@ const DEAL_CACHE_MS = 10_000;
 const DEAL_CACHE_MAX = 1_000;
 
 /**
- * Deal reads for GET metadata, reused briefly. Each requester that misses
- * passes its own IP limit first; the first one through starts the RPC read and
- * concurrent requesters join it, so a burst for one deal costs one read.
+ * Deal reads for GET metadata. Each requester that misses passes its own IP
+ * limit first; the first one through starts the RPC read and concurrent
+ * requesters join it, so a burst for one deal costs one read. Only a settled
+ * or cancelled deal is reused after its read finishes (it can never change
+ * again); an open deal is read afresh, so a Blink never offers a deal that
+ * was just taken or cancelled.
  */
 const dealReads = new Map<string, { at: number; read: Promise<DealAccount> | null }>();
 
@@ -88,9 +91,14 @@ async function cachedDeal(deps: ActionDeps, deal: string, ip: string): Promise<D
   if (!entry.read) {
     const read = readDeal(deps.attest, deal);
     entry.read = read;
-    read.catch(() => {
-      if (dealReads.get(key)?.read === read) dealReads.delete(key);
-    });
+    read.then(
+      (d) => {
+        if (d.status === "Open" && dealReads.get(key)?.read === read) dealReads.delete(key);
+      },
+      () => {
+        if (dealReads.get(key)?.read === read) dealReads.delete(key);
+      },
+    );
   }
   return entry.read;
 }
