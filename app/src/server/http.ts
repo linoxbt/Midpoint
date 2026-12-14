@@ -6,6 +6,8 @@ import { CodedError } from "@midpoint/core/errors";
 import { HttpError } from "@midpoint/core/http";
 import { RpcError } from "@midpoint/core/solana";
 
+import { logServerError } from "./observe";
+
 /** What a service returns; the route handler turns it into a Response. */
 export interface ServiceResult {
   status: number;
@@ -25,6 +27,25 @@ export class ApiError extends CodedError {
     this.name = "ApiError";
   }
 }
+
+/**
+ * A storage backend failed: the attestation log, the rate limiter or the
+ * short-lived store (Postgres or Upstash). Always answered 503 with a
+ * Retry-After, never 500: the request was fine and may be retried.
+ */
+export class StoreError extends Error {
+  constructor(
+    readonly store: "log" | "limits" | "kv",
+    message: string,
+    options?: { cause?: unknown },
+  ) {
+    super(message, options);
+    this.name = "StoreError";
+  }
+}
+
+/** Seconds a client should wait after a 503 from a store failure. */
+export const STORE_RETRY_SECS = 5;
 
 /** JSON with bigints as decimal strings and byte arrays as hex. */
 export function toJson(value: unknown): string {
@@ -47,13 +68,27 @@ export function errorBody(code: string, message: string): { error: { code: strin
 }
 
 /**
- * Maps a thrown error to a response. Upstream failures are 502; anything
- * unexpected is a 500 whose message never includes internal detail (an RPC
- * URL can hold a paid key).
+ * Maps a thrown error to a response. Store failures are 503 with
+ * Retry-After, upstream failures 502; anything unexpected is a 500 whose
+ * message never includes internal detail (an RPC URL can hold a paid key).
  */
-export function errorResult(error: unknown, log: (e: unknown) => void = console.error): ServiceResult {
+export function errorResult(error: unknown, log: (e: unknown) => void = logServerError): ServiceResult {
   if (error instanceof ApiError) {
     return { status: error.status, body: errorBody(error.code, messageOf(error)), headers: error.headers };
+  }
+  if (error instanceof StoreError) {
+    log(error);
+    return error.store === "log"
+      ? {
+          status: 503,
+          body: errorBody("LogUnavailable", "the attestation log is unavailable; nothing was signed; try again shortly"),
+          headers: retryAfter(STORE_RETRY_SECS),
+        }
+      : {
+          status: 503,
+          body: errorBody("StoreUnavailable", "the rate-limit store is unavailable; try again shortly"),
+          headers: retryAfter(STORE_RETRY_SECS),
+        };
   }
   if (error instanceof HttpError) {
     log(error);

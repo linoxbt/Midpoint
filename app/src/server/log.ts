@@ -16,7 +16,7 @@ import type { GuardReport } from "@midpoint/core/guards";
 
 import type { Sql } from "postgres";
 
-import { toJson } from "./http";
+import { StoreError, toJson } from "./http";
 
 export interface AttestationRecord {
   deal: string;
@@ -67,9 +67,10 @@ export interface AttestationLog {
 /** 64 lowercase hex characters. */
 export const DIGEST_HEX = /^[0-9a-f]{64}$/;
 
-export class LogError extends Error {
+/** The log could not be read or written: a StoreError, answered 503. */
+export class LogError extends StoreError {
   constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
+    super("log", message, options);
     this.name = "LogError";
   }
 }
@@ -193,6 +194,15 @@ async function read(exec: SqlExecutor, text: string, digestHex: string) {
   }
 }
 
+async function existingSigned(exec: SqlExecutor, digestHex: string): Promise<{ id: string; signatureHex: string } | null> {
+  const rows = await exec(
+    "select id::text as id, signature_hex from attestations where message_digest = $1 and decision = 'accepted'",
+    [digestHex],
+  );
+  const row = rows[0];
+  return row ? { id: String(row.id), signatureHex: String(row.signature_hex) } : null;
+}
+
 export function sqlLog(exec: SqlExecutor): AttestationLog {
   return {
     async findByDigest(digestHex) {
@@ -217,6 +227,11 @@ export function sqlLog(exec: SqlExecutor): AttestationLog {
       try {
         rows = await exec(INSERT_SQL, params);
       } catch (cause) {
+        // Two evaluations of one deal in the same second sign the same message
+        // (Ed25519 is deterministic) and the unique digest index refuses the
+        // second row. An identical signed record already logged is a success.
+        const existing = entry.signed ? await existingSigned(exec, entry.signed.digestHex).catch(() => null) : null;
+        if (existing && existing.signatureHex === entry.signed!.signatureHex) return existing.id;
         throw new LogError("could not write the attestation log", { cause });
       }
       const row = rows[0];
@@ -272,7 +287,11 @@ export function memoryLog(): AttestationLog & { readonly entries: readonly Attes
     },
     async record(entry) {
       insertParams(entry); // same validation as the SQL log
-      if (entry.signed && entries.some((e) => e.entry.signed?.digestHex === entry.signed!.digestHex)) {
+      const same = entry.signed ? entries.findIndex((e) => e.entry.signed?.digestHex === entry.signed!.digestHex) : -1;
+      if (same >= 0) {
+        // Ed25519 is deterministic: one message, one signature. The same signed
+        // message logged twice is the same record, not a conflict.
+        if (entries[same]!.entry.signed!.signatureHex === entry.signed!.signatureHex) return String(same + 1);
         throw new LogError("attestation log write failed: duplicate digest");
       }
       entries.push({ entry, loggedAt: new Date().toISOString() });

@@ -13,11 +13,12 @@ import { RATE_LIMITS } from "@midpoint/core/config";
 import { type EvaluateDeps, mintChecker } from "@midpoint/core/evaluate";
 import { fixtureCoinGecko } from "@midpoint/core/fixture-market";
 import { JupiterClient } from "@midpoint/core/jupiter";
-import { SolanaRpc } from "@midpoint/core/solana";
 
 import { getServerEnv, type ServerEnv } from "./env";
 import { attesterSecretKey } from "./env-schema";
 import {
+  guardKv,
+  guardLimiter,
   type KvStore,
   memoryKv,
   memoryRateLimiter,
@@ -29,6 +30,7 @@ import {
   upstashRedis,
 } from "./limits";
 import { type AttestationLog, memoryLog, postgresJsExecutor, type SqlExecutor, sqlLog } from "./log";
+import { ServerRpc } from "./rpc";
 import { type ActionDeps, BLINK_PER_IP_PER_MINUTE } from "./services/actions";
 import type { AttestDeps } from "./services/attest";
 import type { BidsDeps } from "./services/bids";
@@ -39,7 +41,7 @@ import { QUOTE_PER_IP_PER_MINUTE, type QuoteDeps } from "./services/quote";
 
 export interface ServerContext {
   env: ServerEnv;
-  rpc: SolanaRpc;
+  rpc: ServerRpc;
   signer: AttestationSigner;
   evaluator: EvaluateDeps;
   jupiter: JupiterClient;
@@ -59,7 +61,7 @@ export function getServerContext(): ServerContext {
 
 function buildContext(env: ServerEnv): ServerContext {
   const cluster = CLUSTER_INFO[env.SOLANA_CLUSTER];
-  const rpc = new SolanaRpc(env.RPC_URL);
+  const rpc = new ServerRpc(env.RPC_URL);
   const signer = keypairSigner(attesterSecretKey(env));
 
   const coingecko = env.ATTESTER_MODE === "fixture" ? fixtureCoinGecko() : new CoinGeckoClient({ apiKey: env.COINGECKO_API_KEY! });
@@ -121,6 +123,10 @@ function buildContext(env: ServerEnv): ServerContext {
       blink: memoryRateLimiter(BLINK_PER_IP_PER_MINUTE, 60_000),
     };
   }
+
+  // Store failures become StoreError: 503 with Retry-After, never a bare 500.
+  kv = guardKv(kv);
+  limiters = Object.fromEntries(Object.entries(limiters).map(([k, l]) => [k, guardLimiter(l)])) as ServerContext["limiters"];
 
   return {
     env,

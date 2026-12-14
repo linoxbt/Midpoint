@@ -223,10 +223,19 @@ for (const makeBackend of BACKENDS) {
     it("writes nothing when any part of the statement fails", async () => {
       const log = sqlLog(exec);
       await log.record(record("accepted", "ef".repeat(32)));
-      // Same digest again: the unique index fails the whole statement, sources included.
-      await expect(log.record(record("accepted", "ef".repeat(32)))).rejects.toThrow(LogError);
+      // Same digest, another signature: the unique index fails the whole statement, sources included.
+      const forged = record("accepted", "ef".repeat(32));
+      forged.signed = { ...forged.signed!, signatureHex: "22".repeat(64) };
+      await expect(log.record(forged)).rejects.toThrow(LogError);
       expect(await rows("select count(*)::int as n from attestations")).toEqual([{ n: 1 }]);
       expect(await rows("select count(*)::int as n from attestation_sources")).toEqual([{ n: 2 }]);
+    });
+
+    it("B11: logging the identical signed record twice succeeds once, with the same id", async () => {
+      const log = sqlLog(exec);
+      const first = await log.record(record("accepted", "fa".repeat(32)));
+      expect(await log.record(record("accepted", "fa".repeat(32)))).toBe(first);
+      expect(await rows("select count(*)::int as n from attestations")).toEqual([{ n: 1 }]);
     });
 
     it("ping fails before the migration has run", async () => {

@@ -40,6 +40,7 @@ function harness(opts: { blinkPerMinute?: number; attestPerMinute?: number } = {
     encodeConfig({ admin: STRANGER, attester: signer.publicKey, usdcMint: DEVNET.usdcMint, paused: false, bump: configPda(PROGRAM_ID)[1] }),
   );
   chain.set(NAMED, PROGRAM_ID, encodeDeal(OPEN));
+  chain.clockSecs = () => NOW;
   chain.accounts.set(OPEN.tokenMint, fixtureMint("classic-revoked").account);
   const log = memoryLog();
   const evaluator: EvaluateDeps = {

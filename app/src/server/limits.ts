@@ -5,6 +5,8 @@
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
 
+import { StoreError } from "./http";
+
 export interface LimitResult {
   ok: boolean;
   /** Seconds until a request would be allowed again; 0 when ok. */
@@ -22,6 +24,40 @@ export interface KvStore {
   /** Sets only when the key is absent; true when this call set it. */
   setIfAbsent(key: string, value: string, ttlMs: number): Promise<boolean>;
   del(key: string): Promise<void>;
+}
+
+/**
+ * Any failure of a limiter or store becomes a StoreError, which every route
+ * answers 503 with Retry-After instead of a bare 500.
+ */
+export function guardLimiter(limiter: RateLimiter): RateLimiter {
+  return {
+    async limit(key) {
+      try {
+        return await limiter.limit(key);
+      } catch (cause) {
+        throw new StoreError("limits", "rate limiter unavailable", { cause });
+      }
+    },
+  };
+}
+
+export function guardKv(kv: KvStore): KvStore {
+  const wrap =
+    <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      try {
+        return await f(...a);
+      } catch (cause) {
+        throw new StoreError("kv", "short-lived store unavailable", { cause });
+      }
+    };
+  return {
+    get: wrap((k: string) => kv.get(k)),
+    set: wrap((k: string, v: string, t: number) => kv.set(k, v, t)),
+    setIfAbsent: wrap((k: string, v: string, t: number) => kv.setIfAbsent(k, v, t)),
+    del: wrap((k: string) => kv.del(k)),
+  };
 }
 
 // ---------------------------------------------------------------------------
