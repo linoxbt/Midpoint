@@ -22,7 +22,10 @@ cluster = "localnet"
 wallet = "~/.config/solana/id.json"
 
 [scripts]
-# LiteSVM suites load target/deploy/midpoint.so: run `anchor build` first.
-test = "cargo test -p midpoint"
+# There is no default cluster feature: build with `anchor build -- --features
+# localnet` (or devnet / mainnet). The LiteSVM suites load
+# target/deploy/midpoint.so and need the localnet build; `pnpm program:build`
+# makes both test builds.
+test = "cargo test -p midpoint --features localnet"
 
 [hooks]

@@ -1,5 +1,6 @@
-//! Smoke test: the SBPF binary built by `anchor build` loads into LiteSVM and
-//! its dispatcher runs. Run `anchor build` before `cargo test`.
+//! Smoke test: the SBPF binary built by `anchor build -- --features localnet`
+//! loads into LiteSVM and its dispatcher runs. Build it before
+//! `cargo test -p midpoint --features localnet`.
 
 mod common;
 

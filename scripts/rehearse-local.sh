@@ -20,7 +20,7 @@ PROGRAM_ID="$(solana address -k "$ROOT/target/deploy/midpoint-keypair.json")"
 DEPLOYER="$(solana address -k "$KEYS/deployer.json")"
 USDC="4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"
 
-[ -f "$SO" ] || { echo "missing $SO: build with anchor build --no-default-features --features devnet first" >&2; exit 1; }
+[ -f "$SO" ] || { echo "missing $SO: build with anchor build -- --features devnet and copy target/deploy/midpoint.so there first" >&2; exit 1; }
 
 # The stand-in USDC mint: 6 decimals, mint authority = deployer, no freeze authority.
 USDC_JSON="$(mktemp -d)/usdc.json"
@@ -54,6 +54,7 @@ solana -u "$RPC" airdrop 10 "$DEPLOYER" >/dev/null
 pnpm --dir "$ROOT" --filter @midpoint/scripts init-config -- --local-validator --rpc "$RPC" --program-id "$PROGRAM_ID" \
   --authority "$KEYS/deployer.json" \
   --admin "$(solana address -k "$KEYS/admin.json")" \
+  --admin-keypair "$KEYS/admin.json" \
   --attester "$(solana address -k "$KEYS/attester.json")"
 
 echo "validator ready at $RPC (pid $VALIDATOR), program $PROGRAM_ID"

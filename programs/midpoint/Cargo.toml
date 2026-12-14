@@ -11,9 +11,10 @@ crate-type = ["cdylib", "lib"]
 name = "midpoint"
 
 [features]
-# Exactly one cluster feature must be enabled. Builds default to localnet;
-# deploy builds use `--no-default-features --features devnet|mainnet`.
-default = ["localnet"]
+# Exactly one cluster feature must be enabled, and there is no default: a
+# build that names none fails (lib.rs). Tests and local builds use
+# `--features localnet`; deploy builds `--features devnet` or `mainnet`.
+default = []
 mainnet = []
 devnet = []
 localnet = []

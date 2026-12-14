@@ -13,7 +13,8 @@
     "local-fund": "tsx src/local-fund.ts",
     "record-replay": "tsx src/record-replay.ts",
     "migrate": "tsx src/migrate.ts",
-    "set-config": "tsx src/set-config.ts"
+    "set-config": "tsx src/set-config.ts",
+    "migrate-config": "tsx src/set-config.ts --migrate"
   },
   "dependencies": {
     "@midpoint/core": "workspace:*",

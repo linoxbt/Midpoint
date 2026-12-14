@@ -52,10 +52,9 @@ for devkey in "$HOME/midpoint-keys/attester.json" "$HOME/midpoint-keys/deployer.
   fi
 done
 
-# Whatever happens next, put back the default (localnet) build the test
-# suites load.
-trap 'anchor build >/dev/null 2>&1 || echo "warning: run anchor build to restore the localnet build" >&2' EXIT
-anchor build -- --no-default-features --features "$FEATURES"
+# Whatever happens next, put back the localnet build the test suites load.
+trap 'anchor build -- --features localnet >/dev/null 2>&1 || echo "warning: run anchor build -- --features localnet to restore the localnet build" >&2' EXIT
+anchor build -- --features "$FEATURES"
 mkdir -p target/mainnet
 cp target/deploy/midpoint.so target/mainnet/midpoint.so
 SO_BYTES="$(stat -c %s target/mainnet/midpoint.so)"
@@ -102,7 +101,8 @@ pnpm --filter @midpoint/scripts init-config \
   --program-id "$PROGRAM_ID" \
   --authority "$KEYS/deployer.json" \
   --attester "$ATTESTER" \
-  --admin "$ADMIN"
+  --admin "$ADMIN" \
+  --admin-keypair "$KEYS/admin.json"
 
 echo
 echo "Set on the production host: SOLANA_CLUSTER=mainnet-beta, NEXT_PUBLIC_SOLANA_CLUSTER=mainnet-beta,"
