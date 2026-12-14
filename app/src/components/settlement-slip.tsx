@@ -46,12 +46,7 @@ export function SettlementSlip({
         </div>
         <div className="grid md:grid-cols-[1fr_auto_1fr]">
           <Side side={seller} />
-          <div className="relative flex flex-col items-center justify-center border-y border-dashed border-rule-strong px-7 py-6 text-center md:border-x md:border-y-0">
-            {/* A ticket notch where the perforation meets the bottom edge. */}
-            <span
-              aria-hidden
-              className="absolute -bottom-px left-1/2 hidden size-4 -translate-x-1/2 translate-y-1/2 rounded-full border border-rule-strong bg-paper md:block"
-            />
+          <div className="flex flex-col items-center justify-center border-y border-dashed border-rule-strong px-7 py-6 text-center md:border-x md:border-y-0">
             <span className="text-xs text-slate">{midpoint.label}</span>
             <span className="mt-1.5 font-mono text-2xl font-medium tracking-tight">{midpoint.value}</span>
             {midpoint.detail ? <span className="mt-1.5 max-w-48 text-xs text-slate">{midpoint.detail}</span> : null}
