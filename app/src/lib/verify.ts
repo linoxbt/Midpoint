@@ -1,25 +1,39 @@
 /**
  * Browser side of "Verify it yourself": gathers the public inputs and runs
- * @midpoint/core/settlement. Every chain read goes straight to the RPC node;
- * the Midpoint server supplies only the logged pool list, which step 6 checks
- * against the signed pools_hash, so the server cannot make a check pass.
+ * @midpoint/core/settlement. Every chain read goes straight to the RPC node.
+ * The Midpoint server supplies only the attestation log's record and the raw
+ * CoinGecko responses; the checks re-hash those responses and re-run the
+ * guards on them, so the server cannot make a check pass, and a check that
+ * cannot run is reported as not verified.
  */
 import { bytesToHex } from "@noble/hashes/utils.js";
 
-import { sha256Hex } from "@midpoint/core/http";
-import { poolEntriesFromReport } from "@midpoint/core/guards";
 import { configPda } from "@midpoint/core/pda";
-import type { PoolEntry } from "@midpoint/core/pools";
-import { findSettlementTransaction, type ParsedTransaction, verifySettlement, type VerifyResult } from "@midpoint/core/settlement";
-import { type DealAccount, decodeConfig, SolanaRpc } from "@midpoint/core/solana";
+import {
+  findSettlementTransaction,
+  type LoggedEvidence,
+  type ParsedTransaction,
+  type RawSource,
+  type SettledOrder,
+  verifySettlement,
+  type VerifyResult,
+} from "@midpoint/core/settlement";
+import { decodeConfig, SolanaRpc } from "@midpoint/core/solana";
 
-import { fetchAttestation, type LoggedAttestationBody, type SourcesBody } from "./api";
+import { fetchAttestation, fetchSources, type LoggedAttestationBody } from "./api";
 import type { PublicConfig } from "./public-config";
 
 export const METHODOLOGY =
-  "Volume-weighted candle-price estimate over thirty 1-minute candles, reserve-weighted across pools. " +
-  "Each pool's estimate is the volume-weighted average of (high + low + close) / 3; the reference price " +
-  "weights those estimates by pool reserves. It is not a trade-level VWAP: CoinGecko supplies candles, not trades.";
+  "Volume-weighted candle-price estimate over the last thirty completed 1-minute candles, reserve-weighted across pools. " +
+  "Each pool's estimate is the volume-weighted average of (high + low + close) / 3, with no single minute weighing more than " +
+  "three times the window's median volume; the reference price weights those estimates by pool reserves. It is not a trade-level " +
+  "VWAP: CoinGecko supplies candles, not trades.";
+
+/**
+ * Waits before giving up on a settlement transaction the node has not indexed
+ * yet (right after this browser sent it): about 10 seconds in all.
+ */
+export const INDEXING_RETRY_MS = [1_000, 2_000, 3_000, 4_000] as const;
 
 /** True for an RPC on this machine: a local validator running the devnet build (scripts/rehearse-local.sh). */
 export function isLoopbackRpc(url: string): boolean {
@@ -38,70 +52,76 @@ export type VerificationOutcome =
       tx: ParsedTransaction;
       result: VerifyResult;
       record: LoggedAttestationBody | null;
-      /** Why the log record was not used, when it exists but cannot be. */
+      /** Why the log's record or responses could not be used, when they could not. */
       recordProblem: string | null;
     };
 
-export async function runVerification(cfg: PublicConfig, dealAddress: string, deal: DealAccount): Promise<VerificationOutcome> {
+/** Today's config attester, or null when the account is missing or in a layout this page does not read. */
+async function currentAttester(rpc: SolanaRpc, programId: string): Promise<string | null> {
+  try {
+    const info = await rpc.getAccountInfo(configPda(programId)[0]);
+    if (!info || info.owner !== programId) return null;
+    return decodeConfig(info.data).attester;
+  } catch {
+    return null;
+  }
+}
+
+export function loggedEvidence(record: LoggedAttestationBody): LoggedEvidence {
+  return {
+    messageHex: record.messageHex,
+    attester: record.attester,
+    mode: record.mode,
+    report: record.report,
+    sourceHashes: record.sourceHashes,
+  };
+}
+
+/**
+ * Runs every check for a settled deal or filled buy request. `knownSignature`
+ * is the settlement this browser just sent, if any: it is read first, and
+ * the search retries briefly while the node catches up.
+ */
+export async function runVerification(
+  cfg: PublicConfig,
+  order: SettledOrder,
+  knownSignature: string | null = null,
+): Promise<VerificationOutcome> {
   const rpc = new SolanaRpc(cfg.rpcUrl, { timeoutMs: 15_000 });
   const local = isLoopbackRpc(cfg.rpcUrl);
-  const digestHex = bytesToHex(deal.attestationDigest);
+  const digestHex = bytesToHex(order.attestationDigest);
 
-  const [tx, configInfo, chainGenesis, recordRes] = await Promise.all([
-    findSettlementTransaction(rpc, cfg.programId, dealAddress),
-    rpc.getAccountInfo(configPda(cfg.programId)[0]),
+  const [tx, attester, chainGenesis, recordRes, sourcesRes] = await Promise.all([
+    findSettlementTransaction(rpc, cfg.programId, order.kind, order.address, {
+      knownSignature,
+      retryDelaysMs: INDEXING_RETRY_MS,
+    }),
+    currentAttester(rpc, cfg.programId),
     local ? Promise.resolve(null) : rpc.getGenesisHash(),
     fetchAttestation(digestHex),
+    fetchSources(digestHex),
   ]);
   if (!tx) return { state: "no-transaction" };
-  if (!configInfo || configInfo.owner !== cfg.programId) throw new Error("the program config account is missing");
-  const config = decodeConfig(configInfo.data);
 
   let record: LoggedAttestationBody | null = null;
   let recordProblem: string | null = null;
-  let loggedPools: PoolEntry[] | null = null;
-  if (recordRes.ok) {
-    record = recordRes.body;
-    try {
-      loggedPools = poolEntriesFromReport(record.report.pools);
-    } catch (e) {
-      // An unreadable list must fail step 6, not skip it: hash an empty list.
-      recordProblem = e instanceof Error ? e.message : "the logged pool list is malformed";
-      loggedPools = [];
-    }
-  } else if (recordRes.status !== 404) {
-    recordProblem = recordRes.error.message;
-  }
+  if (recordRes.ok) record = recordRes.body;
+  else if (recordRes.status !== 404) recordProblem = `the log could not be read: ${recordRes.error.message}`;
+
+  let sources: RawSource[] | null = null;
+  if (sourcesRes.ok) sources = sourcesRes.body.sources;
+  else if (record) recordProblem = `the logged responses could not be downloaded: ${sourcesRes.error.message}`;
 
   const result = verifySettlement({
     tx,
     programId: cfg.programId,
-    dealAddress,
-    deal,
-    config,
+    order,
+    usdcMint: cfg.info.usdcMint,
+    currentAttester: attester,
     expectedGenesisHash: cfg.info.genesisHash,
     chainGenesisHash: chainGenesis,
-    loggedPools,
+    logged: record ? loggedEvidence(record) : null,
+    sources,
   });
-  if (record && result.messageHex !== null && record.messageHex !== result.messageHex) {
-    recordProblem = "the logged message differs from the one in the transaction";
-  }
   return { state: "done", tx, result, record, recordProblem };
-}
-
-/** Re-hashes every downloaded body and compares it with the hash logged when it was fetched. */
-export function checkSourceHashes(
-  record: LoggedAttestationBody,
-  sources: SourcesBody,
-): { matched: number; total: number; mismatched: string[] } {
-  const mismatched: string[] = [];
-  let matched = 0;
-  const total = record.sourceHashes.length;
-  record.sourceHashes.forEach((expected, i) => {
-    const got = sources.sources[i];
-    if (got && got.url === expected.url && sha256Hex(got.body) === expected.sha256 && got.sha256 === expected.sha256) matched++;
-    else mismatched.push(expected.url);
-  });
-  if (sources.sources.length !== total) mismatched.push(`expected ${total} responses, received ${sources.sources.length}`);
-  return { matched, total, mismatched };
 }
