@@ -68,6 +68,8 @@ export function SettlementSlip({
 }
 
 const STAMP_TONES = {
+  /** Neutral: open is a state, not a result. */
+  open: "border-ink/30 text-ink",
   pass: "border-pass/40 bg-pass/10 text-pass",
   fail: "border-fail/40 bg-fail/10 text-fail",
   warn: "border-warn/40 bg-warn/10 text-warn",

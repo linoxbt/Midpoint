@@ -1,17 +1,17 @@
 "use client";
 
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import { UI_DEFAULTS } from "@midpoint/core/config";
 import { createBidTransactionInstructions } from "@midpoint/core/instructions";
-import { associatedTokenAddress, bidPda } from "@midpoint/core/pda";
+import { bidPda } from "@midpoint/core/pda";
 import { SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@midpoint/core/solana";
 
-import { Address, CopyButton } from "@/components/address";
+import { Address, CopyButton, shorten } from "@/components/address";
+import { UnknownBalance } from "@/components/balance-note";
 import { provenanceOf } from "@/components/data-badge";
 import { Input } from "@/components/field-input";
 import { GuardReportView } from "@/components/guard-report";
@@ -25,6 +25,8 @@ import { expectedPayment, randomDealId, suggestedBidMaximum } from "@/lib/deal-m
 import { describeFailure } from "@/lib/program-errors";
 import { DEFAULT_HOURS, expiryFromNow, type Field, field, parseDiscount, parseHours, parseWallet } from "@/lib/terms";
 import { logsOf, sendInstructions } from "@/lib/tx";
+import { useTokenBalance } from "@/lib/use-balance";
+import { useFreshForm } from "@/lib/use-fresh-form";
 
 interface Created {
   bid: string;
@@ -40,10 +42,39 @@ export function NewBidForm({ initialMint = "" }: { initialMint?: string }) {
       </p>
     );
   }
-  return <Form programId={cfg.programId} appUrl={cfg.appUrl} usdcMint={cfg.info.usdcMint} initialMint={initialMint} />;
+  return <FreshForm cfg={cfg} initialMint={initialMint} />;
 }
 
-function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string; appUrl: string; usdcMint: string; initialMint: string }) {
+function FreshForm({ cfg, initialMint }: { cfg: NonNullable<ReturnType<typeof usePublicConfig>>; initialMint: string }) {
+  const fresh = useFreshForm(initialMint);
+  return (
+    <Form
+      key={fresh.key}
+      programId={cfg.programId}
+      appUrl={cfg.appUrl}
+      usdcMint={cfg.info.usdcMint}
+      initialMint={fresh.initialMint}
+      onCreated={fresh.markCreated}
+      onAnother={fresh.reset}
+    />
+  );
+}
+
+function Form({
+  programId,
+  appUrl,
+  usdcMint,
+  initialMint,
+  onCreated,
+  onAnother,
+}: {
+  programId: string;
+  appUrl: string;
+  usdcMint: string;
+  initialMint: string;
+  onCreated: () => void;
+  onAnother: (mint: string) => void;
+}) {
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
 
@@ -57,12 +88,17 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
   const [sellerText, setSellerText] = useState("");
   const [maxText, setMaxText] = useState<string | null>(null);
 
-  const [usdcState, setUsdcState] = useState<{ key: string; value: bigint } | null>(null);
   const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  // Kept with the wallet that saw it, so switching wallets clears it.
+  const [sendError, setSendError] = useState<{ wallet: string; message: string } | null>(null);
   const [created, setCreated] = useState<Created | null>(null);
+  const wallet = publicKey?.toBase58() ?? null;
 
-  const body = preview?.ok ? preview.body : null;
+  const checked = preview?.ok ? preview.body : null;
+  // Editing the mint after a check hides that token's terms: nothing is placed for a mint the field no longer shows.
+  const stale = checked !== null && mintText.trim() !== checked.token.mint;
+  const body = stale ? null : checked;
   const token = body?.token ?? null;
   const decimals = token?.decimals ?? null;
   const tokenProgram =
@@ -84,24 +120,9 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
   const maxPayment = field(effectiveMaxText, (t) => parseUnits(t, 6));
 
   // The buyer's USDC, so the form can say when the escrow would be short.
-  const usdcKey = publicKey ? `${publicKey.toBase58()}:${usdcMint}` : null;
-  const usdc = usdcState && usdcState.key === usdcKey ? usdcState.value : null;
-  useEffect(() => {
-    if (!usdcKey) return;
-    const [owner, mint] = usdcKey.split(":") as [string, string];
-    let live = true;
-    const ata = new PublicKey(associatedTokenAddress(owner, mint, SPL_TOKEN_PROGRAM_ID));
-    const done = (value: bigint) => {
-      if (live) setUsdcState({ key: usdcKey, value });
-    };
-    connection
-      .getTokenAccountBalance(ata, "confirmed")
-      .then((r) => done(BigInt(r.value.amount)))
-      .catch(() => done(0n));
-    return () => {
-      live = false;
-    };
-  }, [connection, usdcKey, created]);
+  // Unknown (an RPC error) never blocks: the program refuses if it is short.
+  const held = useTokenBalance(wallet, usdcMint, SPL_TOKEN_PROGRAM_ID, created);
+  const usdc = held?.state === "known" ? held.value : null;
 
   useEffect(() => {
     const mint = initialMint.trim();
@@ -123,6 +144,7 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
     setCreated(null);
     setSendError(null);
     setMaxText(null);
+    setPreview(null);
     if (!isBase58Pubkey(mint)) {
       setPreview({ ok: false, status: 400, error: { code: "InvalidMint", message: "That is not a Solana mint address." } });
       return;
@@ -158,7 +180,8 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
     (usdc === null || usdc >= maxPayment.value);
 
   async function place() {
-    if (!ready || !publicKey || !token) return;
+    if (!ready || !publicKey || !token || inFlight.current) return;
+    inFlight.current = true;
     setSending(true);
     setSendError(null);
     const bidId = randomDealId();
@@ -179,14 +202,18 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
       });
       const { signature } = await sendInstructions(connection, publicKey, sendTransaction, instructions);
       setCreated({ bid: bidPda(programId, buyer, bidId)[0], signature });
+      onCreated();
     } catch (e) {
-      setSendError(describeFailure(e, logsOf(e)));
+      setSendError({ wallet: buyer, message: describeFailure(e, logsOf(e)) });
     } finally {
+      inFlight.current = false;
       setSending(false);
     }
   }
 
-  if (created) return <SharePanel created={created} appUrl={appUrl} />;
+  if (created) return <SharePanel created={created} appUrl={appUrl} onAnother={() => onAnother(token?.mint ?? "")} />;
+  const error = sendError && sendError.wallet === wallet ? sendError.message : null;
+  const mintError = preview && !preview.ok ? preview.error.message : null;
 
   return (
     <div className="space-y-8">
@@ -202,13 +229,23 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
             spellCheck={false}
             autoComplete="off"
             placeholder="Mint address"
+            aria-invalid={mintError ? true : undefined}
+            aria-describedby={mintError ? "mint-error" : stale ? "mint-stale" : undefined}
             className="min-w-0 flex-1 rounded-full border border-rule bg-surface px-4 py-2.5 font-mono text-sm"
           />
           <button type="submit" disabled={checking || !mintText.trim()} className="btn-primary h-11 px-5 text-sm whitespace-nowrap">
             {checking ? "Checking…" : "Check token"}
           </button>
         </div>
-        {preview && !preview.ok ? <p className="mt-2 text-sm text-fail">{preview.error.message}</p> : null}
+        {mintError ? (
+          <p id="mint-error" role="alert" className="mt-2 text-sm text-fail">
+            {mintError}
+          </p>
+        ) : stale ? (
+          <p id="mint-stale" className="mt-2 text-sm text-warn">
+            The mint changed. Check the token again to set terms for it.
+          </p>
+        ) : null}
       </form>
 
       {body ? (
@@ -218,7 +255,8 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
 
           <section aria-labelledby="terms" className="space-y-5">
             <h2 id="terms" className="text-xl font-semibold tracking-tight">
-              Your terms
+              Your terms for {token?.symbol ?? "the token"}{" "}
+              <span className="font-mono text-base font-normal text-slate">{shorten(body.token.mint)}</span>
             </h2>
             <div className="grid gap-5 sm:grid-cols-2">
               <Input
@@ -245,7 +283,7 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
                 value={hoursText}
                 onChange={setHoursText}
                 error={hours.ok ? null : hours.error}
-                hint="Up to 7 days. Cancel any time for a full refund."
+                hint="10 minutes to 7 days. Cancel any time for a full refund."
                 inputMode="decimal"
               />
               <Input
@@ -271,7 +309,13 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
                 inputMode="decimal"
               />
             </div>
-            {usdc !== null ? <p className="text-sm text-slate">You hold {formatUsdc(usdc)}.</p> : null}
+            {usdc !== null ? (
+              <p className="text-sm text-slate">You hold {formatUsdc(usdc)}.</p>
+            ) : held?.state === "unknown" ? (
+              <p className="text-sm text-slate">
+                <UnknownBalance retry={held.retry} />
+              </p>
+            ) : null}
           </section>
 
           {amount.ok && decimals !== null ? (
@@ -299,7 +343,7 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
             />
           ) : null}
 
-          <div className="space-y-3 border-t border-rule pt-6">
+          <div className="space-y-3 border-t border-rule pt-6" aria-live="polite">
             {blockers.length > 0 ? (
               <ul className="space-y-1 text-sm text-warn">
                 {blockers.map((b) => (
@@ -307,7 +351,11 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
                 ))}
               </ul>
             ) : null}
-            {sendError ? <p className="text-sm text-fail">{sendError}</p> : null}
+            {error ? (
+              <p role="alert" className="text-sm text-fail">
+                {error}
+              </p>
+            ) : null}
             {publicKey ? (
               <button type="button" onClick={() => void place()} disabled={!ready || sending} className="btn-primary px-5 py-2.5 text-sm">
                 {sending ? "Waiting for your wallet…" : "Escrow USDC and place request"}
@@ -324,7 +372,7 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
   );
 }
 
-function SharePanel({ created, appUrl }: { created: Created; appUrl: string }) {
+function SharePanel({ created, appUrl, onAnother }: { created: Created; appUrl: string; onAnother: () => void }) {
   const link = `${appUrl}/b/${created.bid}`;
   return (
     <section aria-labelledby="created" className="max-w-2xl space-y-5">
@@ -352,9 +400,14 @@ function SharePanel({ created, appUrl }: { created: Created; appUrl: string }) {
           </dd>
         </div>
       </dl>
-      <Link href={`/b/${created.bid}`} className="btn-primary px-5 py-2.5 text-sm">
-        Open the request page
-      </Link>
+      <div className="flex flex-wrap gap-2">
+        <Link href={`/b/${created.bid}`} className="btn-primary px-5 py-2.5 text-sm">
+          Open the request page
+        </Link>
+        <button type="button" onClick={onAnother} className="btn-ghost px-5 py-2.5 text-sm">
+          Place another request
+        </button>
+      </div>
     </section>
   );
 }

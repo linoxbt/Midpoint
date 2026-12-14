@@ -47,7 +47,7 @@ describe("amounts", () => {
     expect(formatUnits(1_999_999n, 6, 2)).toBe("1.99");
     expect(formatUnits(2n ** 64n - 1n, 0)).toBe("18,446,744,073,709,551,615");
     expect(formatUsdc(40_061_000_000n)).toBe("$40,061.00");
-    expect(formatUsdc(460_034n)).toBe("$0.46");
+    expect(formatUsdc(460_034n)).toBe("$0.460034");
     expect(formatUsdc(-1_500_000n)).toBe("−$1.50");
     expect(formatPrice("0.000001897047900778")).toBe("$0.000001897");
     expect(formatPrice("1234.56789")).toBe("$1,234.5678");

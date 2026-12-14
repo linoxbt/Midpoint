@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 /** A labelled text input with its hint or error, as the order forms use it. */
 export function Input({
   id,
@@ -14,7 +16,7 @@ export function Input({
   value: string;
   onChange: (v: string) => void;
   error: string | null;
-  hint?: string | null;
+  hint?: ReactNode;
   mono?: boolean;
   inputMode?: "decimal";
 }) {

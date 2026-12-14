@@ -1,18 +1,18 @@
 "use client";
 
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import type { DeployCluster } from "@midpoint/core/clusters";
 import { UI_DEFAULTS } from "@midpoint/core/config";
 import { createDealTransactionInstructions } from "@midpoint/core/instructions";
-import { associatedTokenAddress, dealPda } from "@midpoint/core/pda";
+import { dealPda } from "@midpoint/core/pda";
 import { SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@midpoint/core/solana";
 
-import { Address, CopyButton } from "@/components/address";
+import { Address, CopyButton, shorten } from "@/components/address";
+import { UnknownBalance } from "@/components/balance-note";
 import { provenanceOf } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { TokenCheck } from "@/components/token-check";
@@ -28,6 +28,8 @@ import { expectedPayment, randomDealId, suggestedMinProceeds } from "@/lib/deal-
 import { describeFailure } from "@/lib/program-errors";
 import { DEFAULT_HOURS, expiryFromNow, type Field, field, parseDiscount, parseHours, parseWallet } from "@/lib/terms";
 import { logsOf, sendInstructions } from "@/lib/tx";
+import { useTokenBalance } from "@/lib/use-balance";
+import { useFreshForm } from "@/lib/use-fresh-form";
 
 interface Created {
   deal: string;
@@ -43,8 +45,22 @@ export function NewDealForm({ initialMint = "" }: { initialMint?: string }) {
       </p>
     );
   }
+  return <FreshForm cfg={cfg} initialMint={initialMint} />;
+}
+
+function FreshForm({ cfg, initialMint }: { cfg: NonNullable<ReturnType<typeof usePublicConfig>>; initialMint: string }) {
+  const fresh = useFreshForm(initialMint);
   return (
-    <Form programId={cfg.programId} appUrl={cfg.appUrl} cluster={cfg.cluster} usdcMint={cfg.info.usdcMint} initialMint={initialMint} />
+    <Form
+      key={fresh.key}
+      programId={cfg.programId}
+      appUrl={cfg.appUrl}
+      cluster={cfg.cluster}
+      usdcMint={cfg.info.usdcMint}
+      initialMint={fresh.initialMint}
+      onCreated={fresh.markCreated}
+      onAnother={fresh.reset}
+    />
   );
 }
 
@@ -54,12 +70,16 @@ function Form({
   cluster,
   usdcMint,
   initialMint,
+  onCreated,
+  onAnother,
 }: {
   programId: string;
   appUrl: string;
   cluster: DeployCluster;
   usdcMint: string;
   initialMint: string;
+  onCreated: () => void;
+  onAnother: (mint: string) => void;
 }) {
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
@@ -75,15 +95,17 @@ function Form({
   const [buyerText, setBuyerText] = useState("");
   const [minText, setMinText] = useState<string | null>(null);
 
-  const [balanceState, setBalanceState] = useState<{
-    key: string;
-    value: bigint;
-  } | null>(null);
   const [sending, setSending] = useState(false);
-  const [sendError, setSendError] = useState<string | null>(null);
+  const inFlight = useRef(false);
+  // Kept with the wallet that saw it, so switching wallets clears it.
+  const [sendError, setSendError] = useState<{ wallet: string; message: string } | null>(null);
   const [created, setCreated] = useState<Created | null>(null);
+  const wallet = publicKey?.toBase58() ?? null;
 
-  const body = preview?.ok ? preview.body : null;
+  const checked = preview?.ok ? preview.body : null;
+  // Editing the mint after a check hides that token's terms: nothing is created for a mint the field no longer shows.
+  const stale = checked !== null && mintText.trim() !== checked.token.mint;
+  const body = stale ? null : checked;
   const token = body?.token ?? null;
   const decimals = token?.decimals ?? null;
   const tokenProgram =
@@ -110,25 +132,9 @@ function Form({
   const minProceeds = field(effectiveMinText, (t) => parseUnits(t, 6));
 
   // The seller's balance of this token, so the form can say when it is short.
-  // Keyed by wallet and mint so a stale answer is never shown for another token.
-  const balanceKey = publicKey && token?.mint && tokenProgram ? `${publicKey.toBase58()}:${token.mint}:${tokenProgram}` : null;
-  const balance = balanceState && balanceState.key === balanceKey ? balanceState.value : null;
-  useEffect(() => {
-    if (!balanceKey) return;
-    const [owner, mint, program] = balanceKey.split(":") as [string, string, string];
-    let live = true;
-    const ata = new PublicKey(associatedTokenAddress(owner, mint, program));
-    const done = (value: bigint) => {
-      if (live) setBalanceState({ key: balanceKey, value });
-    };
-    connection
-      .getTokenAccountBalance(ata, "confirmed")
-      .then((r) => done(BigInt(r.value.amount)))
-      .catch(() => done(0n));
-    return () => {
-      live = false;
-    };
-  }, [connection, balanceKey, created]);
+  // Unknown (an RPC error) never blocks: the program refuses if it is short.
+  const held = useTokenBalance(wallet, token?.mint ?? null, tokenProgram, created);
+  const balance = held?.state === "known" ? held.value : null;
 
   useEffect(() => {
     const mint = initialMint.trim();
@@ -149,6 +155,7 @@ function Form({
     const mint = mintText.trim();
     setCreated(null);
     setSendError(null);
+    setPreview(null);
     setMinText(null);
     if (!isBase58Pubkey(mint)) {
       setPreview({
@@ -191,7 +198,8 @@ function Form({
   // A minimum above the expected payment is allowed (the seller may expect a rise) but warned about.
 
   async function create() {
-    if (!ready || !publicKey || !token) return;
+    if (!ready || !publicKey || !token || inFlight.current) return;
+    inFlight.current = true;
     setSending(true);
     setSendError(null);
     const dealId = randomDealId();
@@ -213,14 +221,18 @@ function Form({
       });
       const { signature } = await sendInstructions(connection, publicKey, sendTransaction, instructions);
       setCreated({ deal: dealPda(programId, seller, dealId)[0], signature });
+      onCreated();
     } catch (e) {
-      setSendError(describeFailure(e, logsOf(e)));
+      setSendError({ wallet: seller, message: describeFailure(e, logsOf(e)) });
     } finally {
+      inFlight.current = false;
       setSending(false);
     }
   }
 
-  if (created) return <SharePanel created={created} appUrl={appUrl} cluster={cluster} />;
+  if (created) return <SharePanel created={created} appUrl={appUrl} cluster={cluster} onAnother={() => onAnother(token?.mint ?? "")} />;
+  const error = sendError && sendError.wallet === wallet ? sendError.message : null;
+  const mintError = preview && !preview.ok ? preview.error.message : null;
 
   return (
     <div className="space-y-8">
@@ -235,14 +247,24 @@ function Form({
             onChange={(e) => setMintText(e.target.value)}
             spellCheck={false}
             autoComplete="off"
-            placeholder="e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+            placeholder="Mint address"
+            aria-invalid={mintError ? true : undefined}
+            aria-describedby={mintError ? "mint-error" : stale ? "mint-stale" : undefined}
             className="min-w-0 flex-1 rounded-full border border-rule bg-surface px-4 py-2.5 font-mono text-sm"
           />
           <button type="submit" disabled={checking || !mintText.trim()} className="btn-primary h-11 px-5 text-sm whitespace-nowrap">
             {checking ? "Checking…" : "Check token"}
           </button>
         </div>
-        {preview && !preview.ok ? <p className="mt-2 text-sm text-fail">{preview.error.message}</p> : null}
+        {mintError ? (
+          <p id="mint-error" role="alert" className="mt-2 text-sm text-fail">
+            {mintError}
+          </p>
+        ) : stale ? (
+          <p id="mint-stale" className="mt-2 text-sm text-warn">
+            The mint changed. Check the token again to set terms for it.
+          </p>
+        ) : null}
       </form>
 
       {body ? (
@@ -252,7 +274,8 @@ function Form({
 
           <section aria-labelledby="terms" className="space-y-5">
             <h2 id="terms" className="text-xl font-semibold tracking-tight">
-              Your terms
+              Your terms for {token?.symbol ?? "the token"}{" "}
+              <span className="font-mono text-base font-normal text-slate">{shorten(body.token.mint)}</span>
             </h2>
             <div className="grid gap-5 sm:grid-cols-2">
               <Input
@@ -262,11 +285,13 @@ function Form({
                 onChange={setAmountText}
                 error={amount.ok ? null : amount.error}
                 hint={
-                  balance !== null
-                    ? `You hold ${formatUnits(balance, decimals ?? 0)}.`
-                    : publicKey
-                      ? null
-                      : "Connect a wallet to see your balance."
+                  balance !== null ? (
+                    `You hold ${formatUnits(balance, decimals ?? 0)}.`
+                  ) : held?.state === "unknown" ? (
+                    <UnknownBalance retry={held.retry} />
+                  ) : publicKey ? null : (
+                    "Connect a wallet to see your balance."
+                  )
                 }
                 inputMode="decimal"
               />
@@ -285,7 +310,7 @@ function Form({
                 value={hoursText}
                 onChange={setHoursText}
                 error={hours.ok ? null : hours.error}
-                hint="Up to 7 days. You can cancel at any time before it settles."
+                hint="10 minutes to 7 days. You can cancel at any time before it settles."
                 inputMode="decimal"
               />
               <Input
@@ -351,7 +376,7 @@ function Form({
             </>
           ) : null}
 
-          <div className="space-y-3 border-t border-rule pt-6">
+          <div className="space-y-3 border-t border-rule pt-6" aria-live="polite">
             {blockers.length > 0 ? (
               <ul className="space-y-1 text-sm text-warn">
                 {blockers.map((b) => (
@@ -359,7 +384,11 @@ function Form({
                 ))}
               </ul>
             ) : null}
-            {sendError ? <p className="text-sm text-fail">{sendError}</p> : null}
+            {error ? (
+              <p role="alert" className="text-sm text-fail">
+                {error}
+              </p>
+            ) : null}
             {publicKey ? (
               <button type="button" onClick={() => void create()} disabled={!ready || sending} className="btn-primary px-5 py-2.5 text-sm">
                 {sending ? "Waiting for your wallet…" : "Escrow tokens and create deal"}
@@ -376,7 +405,17 @@ function Form({
   );
 }
 
-function SharePanel({ created, appUrl, cluster }: { created: Created; appUrl: string; cluster: DeployCluster }) {
+function SharePanel({
+  created,
+  appUrl,
+  cluster,
+  onAnother,
+}: {
+  created: Created;
+  appUrl: string;
+  cluster: DeployCluster;
+  onAnother: () => void;
+}) {
   const link = `${appUrl}/d/${created.deal}`;
   const blink = blinkUrl(appUrl, created.deal, cluster);
   return (
@@ -416,9 +455,14 @@ function SharePanel({ created, appUrl, cluster }: { created: Created; appUrl: st
           </dd>
         </div>
       </dl>
-      <Link href={`/d/${created.deal}`} className="btn-primary px-5 py-2.5 text-sm">
-        Open the deal page
-      </Link>
+      <div className="flex flex-wrap gap-2">
+        <Link href={`/d/${created.deal}`} className="btn-primary px-5 py-2.5 text-sm">
+          Open the deal page
+        </Link>
+        <button type="button" onClick={onAnother} className="btn-ghost px-5 py-2.5 text-sm">
+          Create another deal
+        </button>
+      </div>
     </section>
   );
 }

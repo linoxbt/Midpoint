@@ -1,98 +1,71 @@
 "use client";
 
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
-import { PublicKey } from "@solana/web3.js";
-import { type ReactNode, useEffect, useState } from "react";
+import { useRef, useState } from "react";
 
 import { cancelBidTransactionInstructions } from "@midpoint/core/instructions";
-import { associatedTokenAddress } from "@midpoint/core/pda";
 import { type BidAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
-import { Address } from "@/components/address";
+import { Address, shorten } from "@/components/address";
+import { UnknownBalance } from "@/components/balance-note";
+import { Countdown } from "@/components/countdown";
 import { provenanceOf } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { SettlementSlip, Stamp, type StampTone } from "@/components/settlement-slip";
+import { Term } from "@/components/term";
 import { WalletButton } from "@/components/wallet-button";
-import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
-import { type AttestRejectedBody, fetchPreview, isRejected, type PreviewBody, requestAttestation } from "@/lib/api";
+import { formatBps, formatPrice, formatUnits, formatUsdc, formatUsdcExact, parseUnits } from "@/lib/amounts";
+import { type AttestRejectedBody, isRejected, requestAttestation } from "@/lib/api";
 import { defaultFillMinimum, expectedPayment } from "@/lib/deal-math";
 import { planFill } from "@/lib/fill";
+import { decimalE18, unixNow, utc } from "@/lib/order-format";
 import { describeFailure } from "@/lib/program-errors";
 import type { PublicConfig } from "@/lib/public-config";
+import { impostorWarning } from "@/lib/symbol-check";
 import { TakeCheckError } from "@/lib/take";
 import { logsOf, sendInstructions } from "@/lib/tx";
-import { useNow } from "@/lib/use-now";
+import { useTokenBalance } from "@/lib/use-balance";
+import { usePassed } from "@/lib/use-now";
+import { useLivePreview } from "@/lib/use-preview";
 
-function utc(secs: bigint | number): string {
-  return new Date(Number(secs) * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC";
+/** Per-wallet page state: switching wallets starts from a clean slate. */
+interface WalletScoped<T> {
+  wallet: string | null;
+  value: T;
 }
-
-function remaining(secs: number): string {
-  if (secs <= 0) return "expired";
-  const h = Math.floor(secs / 3600);
-  const m = Math.floor((secs % 3600) / 60);
-  return h >= 24 ? `${Math.floor(h / 24)}d ${h % 24}h left` : h > 0 ? `${h}h ${m}m left` : `${m}m ${secs % 60}s left`;
-}
-
-function decimalE18(v: bigint): string {
-  const s = v.toString().padStart(19, "0");
-  return `${s.slice(0, -18)}.${s.slice(-18)}`;
-}
-
-const unixNow = () => Math.floor(Date.now() / 1000);
 
 /**
  * A buy request: the buyer escrowed USDC for an amount of a token. A seller
  * fills it at a freshly signed price; the buyer can cancel it at any time.
  */
 export function BidView({ address, bid, cfg, reload }: { address: string; bid: BidAccount; cfg: PublicConfig; reload: () => void }) {
-  const now = useNow();
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
 
-  const [preview, setPreview] = useState<{ mint: string; body: PreviewBody | null; error: string | null } | null>(null);
-  const [held, setHeld] = useState<{ owner: string; value: bigint } | null>(null);
-  const [minText, setMinText] = useState<string | null>(null);
+  const [typedMin, setTypedMin] = useState<WalletScoped<string> | null>(null);
   const [busy, setBusy] = useState<"fill" | "cancel" | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<AttestRejectedBody | null>(null);
+  const inFlight = useRef(false);
+  const [failed, setFailed] = useState<WalletScoped<string> | null>(null);
+  const [refused, setRefused] = useState<WalletScoped<AttestRejectedBody> | null>(null);
   const [lastTx, setLastTx] = useState<string | null>(null);
 
   const open = bid.status === "Open";
-  const expired = now > 0 && BigInt(now) >= bid.expiresAt;
+  const expired = usePassed(bid.expiresAt) === true;
   const isBuyer = wallet === bid.buyer;
   const allowed = bid.allowedSeller === null || wallet === bid.allowedSeller;
+  const minText = typedMin?.wallet === wallet ? typedMin.value : null;
+  const failure = failed?.wallet === wallet ? failed.value : null;
+  const refusal = refused?.wallet === wallet ? refused.value : null;
 
-  useEffect(() => {
-    let live = true;
-    void fetchPreview(bid.tokenMint).then((r) => {
-      if (live) setPreview({ mint: bid.tokenMint, body: r.ok ? r.body : null, error: r.ok ? null : r.error.message });
-    });
-    return () => {
-      live = false;
-    };
-  }, [bid.tokenMint]);
-
+  // Re-run every 30 s while the page is visible and the request is open.
+  const preview = useLivePreview(bid.tokenMint, open);
   // The seller's balance of the wanted token, so the page can say when it is short.
-  useEffect(() => {
-    if (!wallet || !open || isBuyer) return;
-    let live = true;
-    const ata = new PublicKey(associatedTokenAddress(wallet, bid.tokenMint, bid.tokenProgram));
-    const done = (value: bigint) => {
-      if (live) setHeld({ owner: wallet, value });
-    };
-    connection
-      .getTokenAccountBalance(ata, "confirmed")
-      .then((r) => done(BigInt(r.value.amount)))
-      .catch(() => done(0n));
-    return () => {
-      live = false;
-    };
-  }, [connection, wallet, open, isBuyer, bid.tokenMint, bid.tokenProgram, lastTx]);
+  const held = useTokenBalance(open && !isBuyer ? wallet : null, bid.tokenMint, bid.tokenProgram, lastTx);
 
-  const body = preview?.mint === bid.tokenMint ? preview.body : null;
+  const body = preview.body;
   const symbol = body?.token.symbol ?? "tokens";
+  const impostor = impostorWarning(body?.token.symbol ?? null, bid.tokenMint, cfg.info.usdcMint);
   const priceE18 = body?.guardReport.decision === "accepted" && body.guardReport.priceUsdE18 ? BigInt(body.guardReport.priceUsdE18) : null;
   const payment =
     priceE18 === null
@@ -114,29 +87,33 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
       minError = e instanceof Error ? e.message : "invalid";
     }
   }
-  const balance = held && held.owner === wallet ? held.value : null;
+  const balance = held?.state === "known" ? held.value : null;
   const overMaximum = payment !== null && payment > bid.maxPaymentUsdc;
 
   async function fill() {
-    if (!publicKey || minProceeds === null) return;
+    if (!publicKey || minProceeds === null || inFlight.current) return;
+    inFlight.current = true;
+    const me = publicKey.toBase58();
     setBusy("fill");
-    setFailure(null);
-    setRefusal(null);
+    setFailed(null);
+    setRefused(null);
+    // The preview catches up with the price about to be signed.
+    preview.refresh();
     try {
       const res = await requestAttestation(address);
       if (!res.ok) {
-        setFailure(`Midpoint could not sign a price: ${res.error.message}.`);
+        setFailed({ wallet: me, value: `Midpoint could not sign a price: ${res.error.message}.` });
         return;
       }
       if (isRejected(res.body)) {
-        setRefusal(res.body);
+        setRefused({ wallet: me, value: res.body });
         return;
       }
       const plan = planFill({
         attestation: res.body,
         bid,
         bidAddress: address,
-        seller: publicKey.toBase58(),
+        seller: me,
         programId: cfg.programId,
         cluster: cfg.info,
         minProceedsUsdc: minProceeds,
@@ -146,16 +123,19 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
       setLastTx(signature);
       reload();
     } catch (e) {
-      setFailure(e instanceof TakeCheckError ? e.message : describeFailure(e, logsOf(e)));
+      setFailed({ wallet: me, value: e instanceof TakeCheckError ? e.message : describeFailure(e, logsOf(e)) });
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
 
   async function cancel() {
-    if (!publicKey) return;
+    if (!publicKey || inFlight.current) return;
+    inFlight.current = true;
+    const me = publicKey.toBase58();
     setBusy("cancel");
-    setFailure(null);
+    setFailed(null);
     try {
       // Recreates the buyer's USDC account first if they closed it after escrowing everything.
       const instructions = cancelBidTransactionInstructions({
@@ -168,14 +148,16 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
       setLastTx(signature);
       reload();
     } catch (e) {
-      setFailure(describeFailure(e, logsOf(e)));
+      setFailed({ wallet: me, value: describeFailure(e, logsOf(e)) });
     } finally {
+      inFlight.current = false;
       setBusy(null);
     }
   }
 
   const statusLabel = bid.status === "Settled" ? "Filled" : bid.status !== "Open" ? bid.status : expired ? "Expired" : "Open";
-  const statusTone: StampTone = statusLabel === "Open" || statusLabel === "Filled" ? "pass" : statusLabel === "Expired" ? "warn" : "slate";
+  const statusTone: StampTone =
+    statusLabel === "Open" ? "open" : statusLabel === "Filled" ? "pass" : statusLabel === "Expired" ? "warn" : "slate";
   const ticketId = `${address.slice(0, 4)}…${address.slice(-4)}`;
 
   return (
@@ -186,11 +168,19 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
           <h1 className="font-mono text-3xl font-medium tracking-tight">
             {formatUnits(bid.tokenAmount, bid.tokenDecimals)} {symbol}
           </h1>
+          <span className="font-mono text-sm text-slate" title={bid.tokenMint}>
+            mint {shorten(bid.tokenMint)}
+          </span>
           <Stamp label={statusLabel} tone={statusTone} />
         </div>
         <p className="text-sm text-slate">
           Request <Address value={address} /> by buyer <Address value={bid.buyer} />
         </p>
+        {impostor ? (
+          <p role="alert" className="max-w-2xl text-sm text-fail">
+            {impostor}
+          </p>
+        ) : null}
       </header>
 
       {bid.status === "Settled" ? (
@@ -214,7 +204,7 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
               primary: `${formatUnits(bid.tokenAmount, bid.tokenDecimals)} ${symbol}`,
               rows: [
                 { label: "Discount", value: formatBps(bid.discountBps) },
-                { label: "Closes", value: now === 0 ? utc(bid.expiresAt) : remaining(Number(bid.expiresAt) - now) },
+                { label: "Closes", value: <Countdown to={bid.expiresAt} /> },
               ],
             }}
             midpoint={{
@@ -251,8 +241,10 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
             />
           ) : body ? (
             <GuardReportView report={body.guardReport} provenance={provenanceOf(body)} notice={body.notice} title="Price check now" />
-          ) : preview?.error ? (
-            <p className="text-sm text-fail">The price check could not run: {preview.error}.</p>
+          ) : preview.error ? (
+            <p role="alert" className="text-sm text-fail">
+              The price check could not run: {preview.error}.
+            </p>
           ) : (
             <p className="text-sm text-slate">Running the price check…</p>
           )}
@@ -292,18 +284,29 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
                   <input
                     id="min"
                     value={minInput}
-                    onChange={(e) => setMinText(e.target.value)}
+                    onChange={(e) => setTypedMin({ wallet, value: e.target.value })}
                     inputMode="decimal"
                     autoComplete="off"
                     aria-invalid={minError ? true : undefined}
+                    aria-describedby="min-hint"
                     className={`mt-1.5 w-full rounded-md border bg-surface px-3 py-2 text-sm tabular-nums ${minError ? "border-fail" : "border-rule"}`}
                   />
-                  <p className={`mt-1 text-xs ${minError ? "text-fail" : "text-slate"}`}>
-                    {minError
-                      ? `${minError[0]!.toUpperCase()}${minError.slice(1)}.`
-                      : `Defaults to 1% under today's payment. If the signed price pays less, nothing happens.${
-                          balance !== null ? ` You hold ${formatUnits(balance, bid.tokenDecimals)} ${symbol}.` : ""
-                        }`}
+                  <p id="min-hint" className={`mt-1 text-xs ${minError ? "text-fail" : "text-slate"}`}>
+                    {minError ? (
+                      `${minError[0]!.toUpperCase()}${minError.slice(1)}.`
+                    ) : (
+                      <>
+                        Defaults to 1% under today&apos;s payment, following the price until you type. If the signed price pays less,
+                        nothing happens.
+                        {balance !== null ? ` You hold ${formatUnits(balance, bid.tokenDecimals)} ${symbol}.` : null}
+                        {held?.state === "unknown" ? (
+                          <>
+                            {" "}
+                            <UnknownBalance retry={held.retry} />
+                          </>
+                        ) : null}
+                      </>
+                    )}
                   </p>
                 </div>
                 {balance !== null && balance < bid.tokenAmount ? (
@@ -331,19 +334,17 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
                 </p>
               </div>
             )}
-            {failure ? <p className="text-sm text-fail">{failure}</p> : null}
+            <div aria-live="polite" className="sr-only">
+              {busy === "fill" ? "Signing price and settling." : busy === "cancel" ? "Waiting for your wallet." : ""}
+            </div>
+            {failure ? (
+              <p role="alert" className="text-sm text-fail">
+                {failure}
+              </p>
+            ) : null}
           </section>
         </>
       )}
-    </div>
-  );
-}
-
-function Term({ label, value }: { label: string; value: ReactNode }) {
-  return (
-    <div className="flex justify-between gap-4 border-b border-rule py-1.5">
-      <dt className="text-slate">{label}</dt>
-      <dd className="text-right">{value}</dd>
     </div>
   );
 }
@@ -374,7 +375,14 @@ function FilledSummary({ bid, ticketId, symbol }: { bid: BidAccount; ticketId: s
           primary: formatUsdc(bid.paymentUsdc),
           rows: [
             { label: "Escrowed", value: formatUsdc(bid.maxPaymentUsdc) },
-            { label: "Returned", value: formatUsdc(bid.maxPaymentUsdc - bid.paymentUsdc) },
+            {
+              label: "Returned",
+              value: (
+                <span title={formatUsdcExact(bid.maxPaymentUsdc - bid.paymentUsdc)}>
+                  {formatUsdc(bid.maxPaymentUsdc - bid.paymentUsdc)}
+                </span>
+              ),
+            },
           ],
         }}
       />

@@ -48,14 +48,20 @@ export function PriceCheck() {
             onChange={(e) => setMintText(e.target.value)}
             spellCheck={false}
             autoComplete="off"
-            placeholder="e.g. DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
+            placeholder="Mint address"
+            aria-invalid={result && !result.ok ? true : undefined}
+            aria-describedby={result && !result.ok ? "mint-error" : undefined}
             className="min-w-0 flex-1 rounded-full border border-rule bg-paper px-4 py-2.5 font-mono text-sm"
           />
           <button type="submit" disabled={checking || !mintText.trim()} className="btn-primary h-11 px-5 text-sm whitespace-nowrap">
             {checking ? "Checking…" : "Run checks"}
           </button>
         </div>
-        {result && !result.ok ? <p className="mt-2 text-sm text-fail">{result.error.message}</p> : null}
+        {result && !result.ok ? (
+          <p id="mint-error" role="alert" className="mt-2 text-sm text-fail">
+            {result.error.message}
+          </p>
+        ) : null}
       </form>
 
       {body ? (

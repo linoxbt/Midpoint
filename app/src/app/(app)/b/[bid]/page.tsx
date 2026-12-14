@@ -16,5 +16,5 @@ export default function BidPage({ params }: PageProps<"/b/[bid]">) {
 
 async function BidFromParams({ params }: { params: PageProps<"/b/[bid]">["params"] }) {
   const { bid } = await params;
-  return <DealView address={bid} />;
+  return <DealView address={bid} kind="bid" />;
 }
