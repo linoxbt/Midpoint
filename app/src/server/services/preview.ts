@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * GET /api/preview?mint=: runs every guard for a mint without signing. Feeds
  * the seller form (token check and reference price) and the buyer's live

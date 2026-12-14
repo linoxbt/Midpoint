@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * GET /api/quote?mint=&amount=&payment=: the savings meter's two indicative
  * Jupiter quotes, fetched server-side and cached 10 s per URL.

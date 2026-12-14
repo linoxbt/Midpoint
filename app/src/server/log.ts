@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * The attestation log (spec: "Attestation log"). Every decision the signer
  * makes is written here, with the raw upstream responses, before a

@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Read side of the attestation log, for the verification page.
  *

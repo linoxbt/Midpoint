@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Environment schema. Pure (no `server-only`) so it can be unit tested;
  * import `getServerEnv` from ./env in application code.

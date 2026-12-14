@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Solana Actions (Blinks) for a deal:
  *

@@ -6,8 +6,9 @@
  * builds keeps keys and URLs out of its message), plus a hash of an upstream
  * body when one was malformed.
  *
- * Framework-free so services and tests can use it; no `server-only` here
- * because tests capture its output through `setLogSink`.
+ * Framework-free and without `server-only`: instrumentation.ts imports it
+ * for both the Node and the Edge runtime, outside the React server layer.
+ * It holds nothing secret.
  */
 
 export type LogLevel = "info" | "warn" | "error";

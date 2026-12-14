@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * The server's RPC client: core's SolanaRpc plus getMultipleAccounts, so the
  * attest path reads config, deal and the Clock sysvar in one round trip, and

@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * GET /api/deals: the program's deal accounts, read from the chain.
  *

@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * POST /api/attest: signs a reference price for one existing, open deal or bid.
  *

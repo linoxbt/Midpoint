@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Response helpers shared by the route handlers and services. Framework-free,
  * so services can be unit tested without Next.js.

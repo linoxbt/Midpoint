@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * POST /api/replay { mint, pool, asOf }: the guard engine at a past moment,
  * on a recorded market (the Pump Test). Produces a guard report, never an

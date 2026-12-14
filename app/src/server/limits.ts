@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * Rate limits and the short-lived per-deal store: Upstash Redis or Postgres
  * in production, in-memory versions for development and tests.

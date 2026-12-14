@@ -1,3 +1,5 @@
+import "server-only";
+
 /**
  * GET /api/bids: the program's bid accounts (buy orders), read from the chain.
  *
