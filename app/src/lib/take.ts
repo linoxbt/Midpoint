@@ -9,6 +9,7 @@ import { base58Decode } from "@midpoint/core/base58";
 import type { ClusterInfo } from "@midpoint/core/clusters";
 import { type Instruction, takeTransactionInstructions } from "@midpoint/core/instructions";
 import { decodeMessage } from "@midpoint/core/message";
+import { MAX_ATTESTATION_AGE_SECS } from "@midpoint/core/onchain";
 import type { DealAccount } from "@midpoint/core/solana";
 
 import type { AttestOkBody } from "./api";
@@ -24,6 +25,7 @@ export class TakeCheckError extends Error {
       | "WrongToken"
       | "WrongCreatedAt"
       | "AttestationExpired"
+      | "AttestationTooOld"
       | "PaymentInvalid"
       | "MaxPaymentExceeded"
       | "MinProceedsNotMet",
@@ -39,6 +41,19 @@ export function fromBase64(b64: string): Uint8Array {
   const out = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
+}
+
+/**
+ * The program refuses a price that has expired or was signed more than
+ * MAX_ATTESTATION_AGE_SECS ago (AttestationTooOld), so a signed price cannot
+ * be held as a free option. Checked here with the browser clock before the
+ * wallet is asked to sign; the program checks again with the chain clock.
+ */
+export function checkFreshness(decoded: { issuedAt: bigint; expiresAt: bigint }, nowSecs: number, retry: string): void {
+  const now = BigInt(nowSecs);
+  if (decoded.expiresAt <= now) throw new TakeCheckError("AttestationExpired", `The signed price has expired. ${retry}`);
+  if (decoded.issuedAt < now - BigInt(MAX_ATTESTATION_AGE_SECS))
+    throw new TakeCheckError("AttestationTooOld", `The signed price is more than ${MAX_ATTESTATION_AGE_SECS} seconds old. ${retry}`);
 }
 
 export interface TakePlan {
@@ -72,8 +87,7 @@ export function planTake(p: {
   if (decoded.tokenMint !== p.deal.tokenMint) throw new TakeCheckError("WrongToken", "The price was signed for another token.");
   if (decoded.createdAt !== p.deal.createdAt)
     throw new TakeCheckError("WrongCreatedAt", "The price was signed for an earlier deal at this address.");
-  if (decoded.expiresAt <= BigInt(p.nowSecs))
-    throw new TakeCheckError("AttestationExpired", "The signed price has expired. Take the deal again for a fresh one.");
+  checkFreshness(decoded, p.nowSecs, "Take the deal again for a fresh one.");
 
   const payment = expectedPayment({
     tokenAmount: p.deal.tokenAmount,

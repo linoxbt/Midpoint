@@ -24,6 +24,8 @@ pub struct DealSettled {
     /// Token base units delivered: the vault's whole balance, at least the
     /// deal's `token_amount` (anything sent to the vault goes to the buyer).
     pub tokens_delivered: u64,
+    /// Appended after the original fields, so older decoders still read them.
+    pub seller: Pubkey,
 }
 
 #[event]
@@ -34,13 +36,29 @@ pub struct DealCancelled {
     pub token_amount: u64,
 }
 
-/// Emitted by `initialize_config` and `set_config` with the resulting state,
-/// so attester rotations and pauses are publicly auditable.
+/// Emitted by every config instruction with the resulting state, so
+/// attester rotations, admin handovers and pauses are publicly auditable.
 #[event]
 pub struct ConfigUpdated {
     pub admin: Pubkey,
+    /// The stored attester (the active one unless a rotation has matured
+    /// without a later config instruction promoting it).
     pub attester: Pubkey,
     pub paused: bool,
+    // Appended with scheduled rotation and two-step handover.
+    pub pending_attester: Pubkey,
+    pub attester_activates_at: i64,
+    pub pending_admin: Pubkey,
+}
+
+/// Emitted when `set_config` schedules a new attester. Until
+/// `activates_at` the current attester stays active; monitors should alert
+/// on this event, since a stolen admin key would show up here first.
+#[event]
+pub struct AttesterRotationScheduled {
+    pub attester: Pubkey,
+    pub pending_attester: Pubkey,
+    pub activates_at: i64,
 }
 
 #[event]
@@ -63,6 +81,11 @@ pub struct BidFilled {
     pub attestation_digest: [u8; 32],
     /// USDC base units returned to the buyer: the vault's balance minus the payment.
     pub refund_usdc: u64,
+    // Appended after the original fields, so older decoders still read them.
+    pub buyer: Pubkey,
+    pub token_mint: Pubkey,
+    /// Token base units delivered to the buyer: exactly the bid's `token_amount`.
+    pub tokens_delivered: u64,
 }
 
 #[event]

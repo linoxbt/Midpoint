@@ -174,7 +174,9 @@ def math_cases() -> list[dict]:
 
 # ---------------------------------------------------------------- price encoding
 
-PRICE_RE = re.compile(r"^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$")
+# ASCII digits only, like the TypeScript parser: Python's \d also matches
+# other Unicode digits (Arabic-Indic, fullwidth, ...).
+PRICE_RE = re.compile(r"^([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$")
 MAX_PRICE_INPUT_LEN = 128
 MAX_PRICE_EXPONENT = 1_000
 
@@ -229,6 +231,9 @@ PRICE_INPUTS = [
     ("empty", ""),
     ("hexadecimal", "0x10"),
     ("too long", "1." + "0" * 127),
+    ("Arabic-Indic digits", "\u0661\u0662"),
+    ("fullwidth digits", "\uff11.\uff15"),
+    ("Devanagari digit in the exponent", "1e\u0967"),
 ]
 
 
@@ -406,6 +411,76 @@ def decode_error_cases(valid_hex: str) -> list[dict]:
     ]
 
 
+# ---------------------------------------------------------------- PDAs and the buy-request message
+
+ED25519_P = 2**255 - 19
+ED25519_D = -121665 * pow(121666, -1, ED25519_P) % ED25519_P
+BID_SEED = b"bid"
+
+
+def is_on_curve(b: bytes) -> bool:
+    """Whether 32 bytes decompress to an Edwards point, like curve25519-dalek's
+    decompress (non-canonical y accepted): x^2 = (y^2 - 1) / (d y^2 + 1) must be a square."""
+    y = int.from_bytes(b, "little") & ((1 << 255) - 1)
+    u = (y * y - 1) % ED25519_P
+    v = (ED25519_D * y * y + 1) % ED25519_P
+    if v == 0:
+        return u == 0
+    r = u * pow(v, -1, ED25519_P) % ED25519_P
+    return r == 0 or pow(r, (ED25519_P - 1) // 2, ED25519_P) == 1
+
+
+def find_program_address(seeds: list[bytes], program_id: str) -> tuple[str, int]:
+    for bump in range(255, -1, -1):
+        h = hashlib.sha256(b"".join(seeds) + bytes([bump]) + key32(program_id) + b"ProgramDerivedAddress").digest()
+        if not is_on_curve(h):
+            return b58encode(h), bump
+    raise AssertionError("no viable bump")
+
+
+def bid_message_cases(rng: random.Random, pools: dict) -> list[dict]:
+    """A buy request's message: the same layout as a deal's, with the bid PDA
+    (seeds "bid", buyer, bid_id as u64 LE) in the deal field."""
+    three = pools["by_name"]["three pools, unsorted input"]
+    single = pools["by_name"]["single pool"]
+    cases = []
+    for name, cluster, bid_id, pset, flags in [
+        ("localnet buy request, three pools (Rust build_bid_message uses this)", "localnet", 1, three, 0),
+        ("devnet buy request, single pool flag", "devnet", 2**40 + 7, single, 1),
+    ]:
+        buyer = b58encode(rng.randbytes(32))
+        bid, bump = find_program_address([BID_SEED, key32(buyer), struct.pack("<Q", bid_id)], PROGRAM_ID)
+        issued = 1_765_600_000 + bid_id % 1_000
+        f = {
+            "genesis_hash": GENESIS[cluster],
+            "program_id": PROGRAM_ID,
+            "deal": bid,
+            "token_mint": b58encode(rng.randbytes(32)),
+            "created_at": str(issued - 3_600),
+            "price_usd_e18": str(rng.randint(1, MAX_PRICE_E18)),
+            "liquidity_usd_cents": str(rng.randint(5_000_000, 10**10)),
+            "pool_count": len(pset["pools"]),
+            "pools_hash": pset["expected"]["pools_hash"],
+            "method": 1,
+            "flags": flags,
+            "window_secs": 1_800,
+            "issued_at": str(issued),
+            "expires_at": str(issued + 60),
+        }
+        msg = encode_message(f)
+        cases.append(
+            {
+                "name": name,
+                "buyer": buyer,
+                "bid_id": str(bid_id),
+                "bump": bump,
+                "fields": f,
+                "expected": {"message_hex": msg.hex(), "digest_hex": hashlib.sha256(msg).hexdigest()},
+            }
+        )
+    return cases
+
+
 # ---------------------------------------------------------------- output
 
 
@@ -413,6 +488,7 @@ def build() -> dict[str, dict]:
     rng = random.Random(0x4D50)  # "MP"
     pools = pools_cases(rng)
     messages = message_cases(rng, pools)
+    bid_messages = bid_message_cases(rng, pools)
     header = {
         "generator": "scripts/gen_test_vectors.py",
         "note": "Generated. Do not edit by hand; rerun the generator. Integers wider than 32 bits are decimal strings.",
@@ -430,6 +506,7 @@ def build() -> dict[str, dict]:
             "messages": messages,
             "decode_errors": decode_error_cases(messages[0]["expected"]["message_hex"]),
             "pools_hash": pools["cases"],
+            "bid_messages": bid_messages,
         },
     }
 

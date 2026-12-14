@@ -16,3 +16,4 @@ export * from "./evaluate";
 export * from "./pda";
 export * from "./instructions";
 export * from "./settlement";
+export * from "./admin-instructions";

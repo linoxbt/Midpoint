@@ -204,8 +204,8 @@ describe("planTake", () => {
     method: 1,
     flags: 0,
     windowSecs: 1800,
-    issuedAt: 1_797_000_100n,
-    expiresAt: 1_797_000_280n,
+    issuedAt: 1_797_000_180n,
+    expiresAt: 1_797_000_240n,
   };
   const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
   const attestation = (m: AttestationMessage = message) => ({
@@ -268,6 +268,10 @@ describe("planTake", () => {
       return "no error";
     };
     expect(code(() => plan({ nowSecs: Number(message.expiresAt) }))).toBe("AttestationExpired");
+    // A price signed with a longer lifetime is still refused once it is over 60 s old.
+    const longLived = attestation({ ...message, expiresAt: message.issuedAt + 180n });
+    expect(code(() => plan({ attestation: longLived, nowSecs: Number(message.issuedAt) + 60 }))).toBe("no error");
+    expect(code(() => plan({ attestation: longLived, nowSecs: Number(message.issuedAt) + 61 }))).toBe("AttestationTooOld");
     expect(code(() => plan({ maxPaymentUsdc: payment - 1n }))).toBe("MaxPaymentExceeded");
     expect(code(() => plan({ deal: { ...deal, minProceedsUsdc: payment + 1n } }))).toBe("MinProceedsNotMet");
     expect(code(() => plan({ attestation: { ...attestation(), messageB64: "AAAA" } }))).toBe("MessageInvalid");
@@ -323,8 +327,8 @@ describe("planFill", () => {
     method: 1,
     flags: 0,
     windowSecs: 1800,
-    issuedAt: 1_797_000_100n,
-    expiresAt: 1_797_000_280n,
+    issuedAt: 1_797_000_180n,
+    expiresAt: 1_797_000_240n,
   };
   const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
   const attestation = (m: AttestationMessage = message) => ({
@@ -376,6 +380,9 @@ describe("planFill", () => {
 
   it("checks expiry, the escrowed maximum and the seller's minimum", () => {
     expect(code(() => plan({ nowSecs: Number(message.expiresAt) }))).toBe("AttestationExpired");
+    const longLived = attestation({ ...message, expiresAt: message.issuedAt + 180n });
+    expect(code(() => plan({ attestation: longLived, nowSecs: Number(message.issuedAt) + 60 }))).toBe("no error");
+    expect(code(() => plan({ attestation: longLived, nowSecs: Number(message.issuedAt) + 61 }))).toBe("AttestationTooOld");
     expect(code(() => plan({ bid: { ...bid, maxPaymentUsdc: payment - 1n } }))).toBe("MaxPaymentExceeded");
     expect(code(() => plan({ minProceedsUsdc: payment + 1n }))).toBe("MinProceedsNotMet");
   });

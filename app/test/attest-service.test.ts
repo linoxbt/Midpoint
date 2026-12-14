@@ -192,8 +192,8 @@ describe("POST /api/attest", () => {
     expect(m.tokenMint).toBe(OPEN.tokenMint);
     expect(m.createdAt).toBe(OPEN.createdAt);
     expect(m.issuedAt).toBe(BigInt(NOW));
-    expect(m.expiresAt).toBe(BigInt(NOW + 180));
-    expect(body.expiresAt).toBe(NOW + 180);
+    expect(m.expiresAt).toBe(BigInt(NOW + 60));
+    expect(body.expiresAt).toBe(NOW + 60);
     expect(m.priceUsdE18.toString()).toBe(body.guardReport.priceUsdE18);
     expect(body.args.priceUsdE18).toBe(m.priceUsdE18.toString());
     expect(body.args.poolsHashHex).toBe(body.guardReport.poolsHashHex);

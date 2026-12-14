@@ -20,8 +20,8 @@ import { CLUSTER_INFO } from "@midpoint/core/clusters";
 import { createAssociatedTokenAccountIdempotent, createDeal, takeTransactionInstructions } from "@midpoint/core/instructions";
 import { paymentUsdc } from "@midpoint/core/math";
 import { decodeMessage } from "@midpoint/core/message";
-import { associatedTokenAddress, dealPda } from "@midpoint/core/pda";
-import { decodeDeal, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
+import { associatedTokenAddress, configPda, dealPda } from "@midpoint/core/pda";
+import { activeAttester, decodeConfig, decodeDeal, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
 import { connect, explorerTx, loadKeypair, main, parseArgs, required, send } from "./lib";
 
@@ -106,8 +106,15 @@ main(async () => {
   const m = decodeMessage(message);
   const account = await connection.getAccountInfo(new PublicKey(deal));
   const onchain = decodeDeal(account!.data);
+  // The key to trust is the program's active attester, read from chain, not
+  // the one the app reports about itself.
+  const configAccount = await connection.getAccountInfo(new PublicKey(configPda(programId)[0]));
+  if (!configAccount) throw new Error(`program config not found for ${programId}`);
+  const chainNow = (await connection.getBlockTime(await connection.getSlot("confirmed"))) ?? Math.floor(Date.now() / 1000);
+  const attester = activeAttester(decodeConfig(configAccount.data), chainNow);
   const checks: [string, boolean][] = [
-    ["signature verifies against attester", ed25519.verify(signature, message, base58Decode(body.attesterPubkey))],
+    ["app's key is the on-chain active attester", body.attesterPubkey === attester],
+    ["signature verifies against the active attester", ed25519.verify(signature, message, base58Decode(attester))],
     ["genesis hash is devnet", m.genesisHash === CLUSTER_INFO.devnet.genesisHash],
     ["program id", m.programId === programId],
     ["deal address", m.deal === deal],
@@ -140,7 +147,7 @@ main(async () => {
       usdcMint,
       maxPaymentUsdc,
       args: m,
-      attesterPubkey: base58Decode(body.attesterPubkey),
+      attesterPubkey: base58Decode(attester),
       signature,
       message,
     }),

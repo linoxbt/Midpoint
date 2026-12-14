@@ -1,10 +1,11 @@
 //! `fill_bid`: a seller fills a bid at the attested reference price.
 //!
 //! Order of operations (all must pass, or the whole transaction reverts):
-//! 1. not paused; bid Open; bid not expired
+//! 1. not paused; bid Open (else `BidNotOpen`); bid not expired (else `BidExpired`)
 //! 2. the named seller, if any, is the signer
-//! 3. the Ed25519 instruction before `fill_bid` signs exactly the rebuilt message
-//! 4. attestation timing, method, window and pool count
+//! 3. the Ed25519 instruction before `fill_bid` carries the active attester's
+//!    signature over exactly the rebuilt message
+//! 4. attestation timing and sanity rules (`attestation::check_terms`)
 //! 5. payment > 0, >= seller minimum, <= the bid's escrowed maximum
 //! 6. tokens: seller to buyer, exactly `token_amount`
 //! 7. USDC: vault to seller (the payment)
@@ -18,9 +19,8 @@ use anchor_spl::token_interface::{
 };
 
 use super::vault::vault_balance;
-use crate::attestation::{build_bid_message, check_terms, message_digest, AttestationArgs};
+use crate::attestation::{build_bid_message, check_attestation, message_digest, AttestationArgs};
 use crate::constants::{BID_SEED, BID_VAULT_SEED, CONFIG_SEED};
-use crate::ed25519::verify_attestation_ix;
 use crate::errors::MidpointError;
 use crate::events::BidFilled;
 use crate::math::payment_usdc;
@@ -51,7 +51,7 @@ pub struct FillBid<'info> {
 
     /// CHECK: the bid's USDC vault PDA (seeds). Read in the handler by
     /// `vault_balance`, after the status check: a filled or cancelled bid's
-    /// vault is closed, and replays must fail with `DealNotOpen`.
+    /// vault is closed, and replays must fail with `BidNotOpen`.
     #[account(mut, seeds = [BID_VAULT_SEED, bid.key().as_ref()], bump = bid.vault_bump)]
     pub vault: UncheckedAccount<'info>,
 
@@ -111,8 +111,8 @@ pub fn handle_fill_bid(
 
     // 1.
     require!(!ctx.accounts.config.paused, MidpointError::Paused);
-    require!(bid.status == DealStatus::Open, MidpointError::DealNotOpen);
-    require!(now < bid.expires_at, MidpointError::DealExpired);
+    require!(bid.status == DealStatus::Open, MidpointError::BidNotOpen);
+    require!(now < bid.expires_at, MidpointError::BidExpired);
 
     // 2.
     if let Some(allowed) = bid.allowed_seller {
@@ -123,16 +123,15 @@ pub fn handle_fill_bid(
         );
     }
 
-    // 3.
+    // 3 and 4.
     let message = build_bid_message(&bid.key(), bid, &args);
-    verify_attestation_ix(
+    check_attestation(
         &ctx.accounts.instructions.to_account_info(),
-        &ctx.accounts.config.attester,
+        &ctx.accounts.config,
+        now,
         &message,
+        &args,
     )?;
-
-    // 4.
-    check_terms(now, &args)?;
 
     // 5.
     let usdc_decimals = ctx.accounts.usdc_mint.decimals;
@@ -181,9 +180,11 @@ pub fn handle_fill_bid(
         &ctx.accounts.usdc_mint.key(),
         &bid_key,
     )?;
+    // Unreachable: the vault held max_payment_usdc from creation, it can
+    // only grow, and payment <= max_payment_usdc was checked above.
     let refund = held
         .checked_sub(payment)
-        .ok_or(MidpointError::VaultAmountMismatch)?;
+        .ok_or(MidpointError::VaultUnderfunded)?;
     vault_usdc_out(
         ctx.accounts,
         signer,
@@ -225,6 +226,9 @@ pub fn handle_fill_bid(
         price_usd_e18: args.price_usd_e18,
         attestation_digest: digest,
         refund_usdc: refund,
+        buyer,
+        token_mint: bid.token_mint,
+        tokens_delivered: bid.token_amount,
     });
     Ok(())
 }

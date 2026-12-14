@@ -50,7 +50,7 @@ pub struct CancelBid<'info> {
 
 pub fn handle_cancel_bid(ctx: Context<CancelBid>) -> Result<()> {
     let bid = &ctx.accounts.bid;
-    require!(bid.status == DealStatus::Open, MidpointError::DealNotOpen);
+    require!(bid.status == DealStatus::Open, MidpointError::BidNotOpen);
 
     let buyer = bid.buyer;
     let bid_id = bid.bid_id.to_le_bytes();

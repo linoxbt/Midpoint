@@ -334,12 +334,14 @@ describe("Midpoint instructions match the IDL", () => {
 
   it("covers every instruction in the IDL", () => {
     expect(idl.instructions.map((i) => i.name).sort()).toEqual([
+      "accept_admin",
       "cancel",
       "cancel_bid",
       "create_bid",
       "create_deal",
       "fill_bid",
       "initialize_config",
+      "migrate_config",
       "set_config",
       "take",
     ]);

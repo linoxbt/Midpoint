@@ -162,7 +162,32 @@ fn expiry_limits() {
 #[test]
 fn seller_without_enough_tokens_cannot_create() {
     let res = create_with(|p, _| p.token_amount = AMOUNT + 1);
-    assert!(res.is_err());
+    assert_code(&res, SPL_INSUFFICIENT_FUNDS, "InsufficientFunds");
+}
+
+#[test]
+fn named_buyer_cannot_be_the_zero_address() {
+    assert_err(
+        &create_with(|p, _| p.allowed_buyer = Some(Pubkey::default())),
+        MidpointError::ZeroAddress,
+    );
+}
+
+#[test]
+fn vault_address_holding_data_or_owned_elsewhere_is_refused() {
+    // Only a plain system account with lamports can be adopted as the vault.
+    for (owner, data) in [
+        (anchor_lang::system_program::ID, vec![0u8; 1]),
+        (Pubkey::new_unique(), vec![]),
+    ] {
+        let mut env = Env::new();
+        let d = env.seller_with(MintSpec::classic(6), AMOUNT);
+        let p = DealParams::new(env.now(), AMOUNT, USDC);
+        let deal = deal_pda(&d.seller.pubkey(), p.deal_id);
+        env.write_account(vault_pda(&deal), owner, data);
+        assert_err(&env.create_deal(&d, &p), MidpointError::VaultAccountInvalid);
+        assert_eq!(env.token_balance(&d.seller_tokens), AMOUNT);
+    }
 }
 
 #[test]
@@ -171,11 +196,19 @@ fn deal_id_cannot_be_reused() {
     let d = env.seller_with(MintSpec::classic(6), 2 * AMOUNT);
     let p = DealParams::new(env.now(), AMOUNT, USDC);
     assert_ok(&env.create_deal(&d, &p));
-    assert!(env.create_deal(&d, &p).is_err());
+    assert_code(
+        &env.create_deal(&d, &p),
+        SYSTEM_ACCOUNT_IN_USE,
+        "AccountAlreadyInUse",
+    );
     // Even after cancelling: deals are never closed.
     let deal = deal_pda(&d.seller.pubkey(), p.deal_id);
     assert_ok(&env.cancel(&d, &deal));
-    assert!(env.create_deal(&d, &p).is_err());
+    assert_code(
+        &env.create_deal(&d, &p),
+        SYSTEM_ACCOUNT_IN_USE,
+        "AccountAlreadyInUse",
+    );
 }
 
 #[test]
@@ -478,7 +511,11 @@ fn initialize_config_rejects_zero_attester() {
 fn initialize_config_runs_once() {
     let mut env = Env::new();
     let attester = env.attester.pubkey();
-    assert!(env.initialize_config(attester, USDC_MINT).is_err());
+    assert_code(
+        &env.initialize_config(attester, USDC_MINT),
+        SYSTEM_ACCOUNT_IN_USE,
+        "AccountAlreadyInUse",
+    );
 }
 
 #[test]
@@ -489,32 +526,6 @@ fn set_config_requires_the_admin() {
         &env.set_config(&stranger, None, Some(true), None),
         MidpointError::Unauthorized,
     );
-    assert!(!env.config().paused);
-}
-
-#[test]
-fn set_config_updates_and_hands_over_admin() {
-    let mut env = Env::new();
-    let admin = env.admin.insecure_clone();
-    let new_admin = env.funded();
-    let new_attester = Pubkey::new_unique();
-    assert_ok(&env.set_config(
-        &admin,
-        Some(new_attester),
-        Some(true),
-        Some(new_admin.pubkey()),
-    ));
-    let c = env.config();
-    assert_eq!(c.attester, new_attester);
-    assert!(c.paused);
-    assert_eq!(c.admin, new_admin.pubkey());
-
-    // The old admin is out; the new one is in.
-    assert_err(
-        &env.set_config(&admin, None, Some(false), None),
-        MidpointError::Unauthorized,
-    );
-    assert_ok(&env.set_config(&new_admin, None, Some(false), None));
     assert!(!env.config().paused);
 }
 

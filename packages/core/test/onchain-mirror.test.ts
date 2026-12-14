@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CLUSTER_INFO, LOCALNET_GENESIS_HASH_ASCII } from "../src/clusters";
+import { ATTESTATION, GUARDS } from "../src/config";
 import * as onchain from "../src/onchain";
 
 const CONSTANTS_RS = fileURLToPath(
@@ -33,6 +34,9 @@ describe("constants.rs mirror", () => {
   const integers = [
     "MAX_ATTESTATION_TTL_SECS",
     "MAX_FUTURE_SKEW_SECS",
+    "MAX_ATTESTATION_AGE_SECS",
+    "MIN_LIQUIDITY_USD_CENTS",
+    "ATTESTER_ROTATION_DELAY_SECS",
     "MAX_DISCOUNT_BPS",
     "MAX_DEAL_DURATION_SECS",
     "MAX_TOKEN_DECIMALS",
@@ -47,6 +51,15 @@ describe("constants.rs mirror", () => {
 
   it.each(integers)("%s matches", (name) => {
     expect(BigInt(onchain[name])).toBe(rustInt(name));
+  });
+
+  it("the on-chain liquidity floor is the signer's liquidity guard", () => {
+    expect(onchain.MIN_LIQUIDITY_USD_CENTS).toBe(GUARDS.MIN_TOTAL_LIQUIDITY_USD * 100);
+  });
+
+  it("the signer's attestation lifetime fits the on-chain limits", () => {
+    expect(ATTESTATION.TTL_SECS).toBeLessThanOrEqual(onchain.MAX_ATTESTATION_TTL_SECS);
+    expect(ATTESTATION.TTL_SECS).toBeLessThanOrEqual(onchain.MAX_ATTESTATION_AGE_SECS);
   });
 
   it("domain tag matches", () => {

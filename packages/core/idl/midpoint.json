@@ -8,6 +8,51 @@
   },
   "instructions": [
     {
+      "name": "accept_admin",
+      "docs": [
+        "The admin proposed by `set_config` takes over."
+      ],
+      "discriminator": [
+        112,
+        42,
+        45,
+        90,
+        116,
+        181,
+        13,
+        170
+      ],
+      "accounts": [
+        {
+          "name": "new_admin",
+          "docs": [
+            "The key `set_config` proposed. Becomes the admin."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "cancel",
       "docs": [
         "The seller recovers the escrowed tokens. Allowed while paused and after expiry."
@@ -574,7 +619,7 @@
           "name": "vault",
           "docs": [
             "`vault_balance`, after the status check: a filled or cancelled bid's",
-            "vault is closed, and replays must fail with `DealNotOpen`."
+            "vault is closed, and replays must fail with `BidNotOpen`."
           ],
           "writable": true,
           "pda": {
@@ -716,9 +761,66 @@
       ]
     },
     {
+      "name": "migrate_config",
+      "docs": [
+        "Admin only: grows a Config written by an earlier version to the",
+        "current layout. Idempotent."
+      ],
+      "discriminator": [
+        92,
+        131,
+        58,
+        105,
+        210,
+        154,
+        224,
+        193
+      ],
+      "accounts": [
+        {
+          "name": "admin",
+          "docs": [
+            "The config's admin. Pays the rent for the larger account."
+          ],
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "config",
+          "docs": [
+            "which `Account<Config>` cannot load, so the handler checks the owner,",
+            "discriminator, length and admin by hand."
+          ],
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
       "name": "set_config",
       "docs": [
-        "Admin only: rotate the attester, pause or unpause, hand over the admin role."
+        "Admin only: schedule an attester rotation (active after",
+        "`ATTESTER_ROTATION_DELAY_SECS`), pause or unpause at once, propose a",
+        "new admin (who must `accept_admin`)."
       ],
       "discriminator": [
         108,
@@ -973,6 +1075,19 @@
   ],
   "events": [
     {
+      "name": "AttesterRotationScheduled",
+      "discriminator": [
+        52,
+        21,
+        11,
+        253,
+        85,
+        216,
+        61,
+        73
+      ]
+    },
+    {
       "name": "BidCancelled",
       "discriminator": [
         175,
@@ -1219,6 +1334,46 @@
       "code": 6030,
       "name": "SellerNotAllowed",
       "msg": "Signer is not the seller this bid allows"
+    },
+    {
+      "code": 6031,
+      "name": "AttestationTooOld",
+      "msg": "Attestation was issued too long ago"
+    },
+    {
+      "code": 6032,
+      "name": "AttestationWindowInvalid",
+      "msg": "Attestation expires before it is issued"
+    },
+    {
+      "code": 6033,
+      "name": "InvalidAttestationFlags",
+      "msg": "Attestation flags do not match its pool count"
+    },
+    {
+      "code": 6034,
+      "name": "LiquidityTooLow",
+      "msg": "Attested liquidity is below the minimum"
+    },
+    {
+      "code": 6035,
+      "name": "VaultAccountInvalid",
+      "msg": "The vault address holds data or belongs to another program"
+    },
+    {
+      "code": 6036,
+      "name": "VaultUnderfunded",
+      "msg": "The bid vault holds less than the payment"
+    },
+    {
+      "code": 6037,
+      "name": "BidNotOpen",
+      "msg": "The buy request is not open"
+    },
+    {
+      "code": 6038,
+      "name": "BidExpired",
+      "msg": "The buy request has expired"
     }
   ],
   "types": [
@@ -1285,6 +1440,31 @@
           },
           {
             "name": "expires_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "AttesterRotationScheduled",
+      "docs": [
+        "Emitted when `set_config` schedules a new attester. Until",
+        "`activates_at` the current attester stays active; monitors should alert",
+        "on this event, since a stolen admin key would show up here first."
+      ],
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "attester",
+            "type": "pubkey"
+          },
+          {
+            "name": "pending_attester",
+            "type": "pubkey"
+          },
+          {
+            "name": "activates_at",
             "type": "i64"
           }
         ]
@@ -1514,6 +1694,21 @@
               "USDC base units returned to the buyer: the vault's balance minus the payment."
             ],
             "type": "u64"
+          },
+          {
+            "name": "buyer",
+            "type": "pubkey"
+          },
+          {
+            "name": "token_mint",
+            "type": "pubkey"
+          },
+          {
+            "name": "tokens_delivered",
+            "docs": [
+              "Token base units delivered to the buyer: exactly the bid's `token_amount`."
+            ],
+            "type": "u64"
           }
         ]
       }
@@ -1521,7 +1716,11 @@
     {
       "name": "Config",
       "docs": [
-        "Global configuration. PDA seeds: [b\"config\"]."
+        "Global configuration. PDA seeds: [b\"config\"].",
+        "",
+        "The first five fields are the original (98-byte) layout; the rotation",
+        "fields after `bump` were appended, so a decoder of the old layout still",
+        "reads the prefix. `migrate_config` grows an old account in place."
       ],
       "type": {
         "kind": "struct",
@@ -1529,15 +1728,16 @@
           {
             "name": "admin",
             "docs": [
-              "Can pause the program and rotate the attester. Cannot move funds."
+              "Can pause the program and schedule attester rotations. Cannot move funds."
             ],
             "type": "pubkey"
           },
           {
             "name": "attester",
             "docs": [
-              "Ed25519 key whose signatures `take` and `fill_bid` accept. Only ever compared",
-              "against signed bytes; never an authority over any account."
+              "Ed25519 key whose signatures `take` and `fill_bid` accept, until a",
+              "scheduled rotation activates (see `active_attester`). Only ever",
+              "compared against signed bytes; never an authority over any account."
             ],
             "type": "pubkey"
           },
@@ -1555,6 +1755,30 @@
           {
             "name": "bump",
             "type": "u8"
+          },
+          {
+            "name": "pending_attester",
+            "docs": [
+              "Attester that takes over at `attester_activates_at`; the default",
+              "(all-zero) key when no rotation is scheduled."
+            ],
+            "type": "pubkey"
+          },
+          {
+            "name": "attester_activates_at",
+            "docs": [
+              "Clock::unix_timestamp from which `pending_attester` is the active",
+              "attester; 0 when no rotation is scheduled."
+            ],
+            "type": "i64"
+          },
+          {
+            "name": "pending_admin",
+            "docs": [
+              "Key that may complete an admin handover with `accept_admin`; the",
+              "default key when none is proposed."
+            ],
+            "type": "pubkey"
           }
         ]
       }
@@ -1562,8 +1786,8 @@
     {
       "name": "ConfigUpdated",
       "docs": [
-        "Emitted by `initialize_config` and `set_config` with the resulting state,",
-        "so attester rotations and pauses are publicly auditable."
+        "Emitted by every config instruction with the resulting state, so",
+        "attester rotations, admin handovers and pauses are publicly auditable."
       ],
       "type": {
         "kind": "struct",
@@ -1574,11 +1798,27 @@
           },
           {
             "name": "attester",
+            "docs": [
+              "The stored attester (the active one unless a rotation has matured",
+              "without a later config instruction promoting it)."
+            ],
             "type": "pubkey"
           },
           {
             "name": "paused",
             "type": "bool"
+          },
+          {
+            "name": "pending_attester",
+            "type": "pubkey"
+          },
+          {
+            "name": "attester_activates_at",
+            "type": "i64"
+          },
+          {
+            "name": "pending_admin",
+            "type": "pubkey"
           }
         ]
       }
@@ -1807,6 +2047,13 @@
               "deal's `token_amount` (anything sent to the vault goes to the buyer)."
             ],
             "type": "u64"
+          },
+          {
+            "name": "seller",
+            "docs": [
+              "Appended after the original fields, so older decoders still read them."
+            ],
+            "type": "pubkey"
           }
         ]
       }

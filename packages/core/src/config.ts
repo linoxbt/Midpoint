@@ -32,8 +32,12 @@ export const GUARDS = {
 } as const satisfies Record<string, number | DecimalString>;
 
 export const ATTESTATION = {
-  /** Lifetime of a signed price. Must not exceed the on-chain maximum, MAX_ATTESTATION_TTL_SECS in ./onchain.ts (checked when signing). */
-  TTL_SECS: 180,
+  /**
+   * Lifetime of a signed price. The program refuses one older than 60 s or
+   * living longer than 60 s (MAX_ATTESTATION_TTL_SECS in ./onchain.ts), so a
+   * signed price is not a long free option.
+   */
+  TTL_SECS: 60,
   /** Method id written into the message: 1 = volume-weighted candle estimate, 30 x 1-minute. */
   METHOD_CANDLE_ESTIMATE: 1,
 } as const;

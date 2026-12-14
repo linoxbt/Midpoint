@@ -13,7 +13,7 @@ import type { BidAccount } from "@midpoint/core/solana";
 
 import type { AttestOkBody } from "./api";
 import { expectedPayment } from "./deal-math";
-import { fromBase64, TakeCheckError } from "./take";
+import { checkFreshness, fromBase64, TakeCheckError } from "./take";
 
 export interface FillPlan {
   instructions: Instruction[];
@@ -48,8 +48,7 @@ export function planFill(p: {
   if (decoded.tokenMint !== p.bid.tokenMint) throw new TakeCheckError("WrongToken", "The price was signed for another token.");
   if (decoded.createdAt !== p.bid.createdAt)
     throw new TakeCheckError("WrongCreatedAt", "The price was signed for an earlier request at this address.");
-  if (decoded.expiresAt <= BigInt(p.nowSecs))
-    throw new TakeCheckError("AttestationExpired", "The signed price has expired. Fill the request again for a fresh one.");
+  checkFreshness(decoded, p.nowSecs, "Fill the request again for a fresh one.");
 
   const payment = expectedPayment({
     tokenAmount: p.bid.tokenAmount,

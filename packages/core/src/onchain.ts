@@ -6,9 +6,15 @@
  */
 
 /** Maximum lifetime of an attestation (expires_at - issued_at). */
-export const MAX_ATTESTATION_TTL_SECS = 180;
+export const MAX_ATTESTATION_TTL_SECS = 60;
 /** How far issued_at may sit in the future of the on-chain clock. */
 export const MAX_FUTURE_SKEW_SECS = 30;
+/** How far issued_at may sit in the past of the on-chain clock. */
+export const MAX_ATTESTATION_AGE_SECS = 60;
+/** Minimum attested total liquidity, in USD cents ($50,000). */
+export const MIN_LIQUIDITY_USD_CENTS = 5_000_000;
+/** Delay before a newly scheduled attester key becomes the active one. */
+export const ATTESTER_ROTATION_DELAY_SECS = 3_600;
 /** Maximum seller discount to the reference price, in basis points. */
 export const MAX_DISCOUNT_BPS = 5_000;
 /** Maximum lifetime of a deal (7 days). */

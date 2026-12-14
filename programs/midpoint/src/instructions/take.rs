@@ -3,8 +3,9 @@
 //! Order of operations (all must pass, or the whole transaction reverts):
 //! 1. not paused; deal Open; deal not expired
 //! 2. the named buyer, if any, is the signer
-//! 3. the Ed25519 instruction before `take` signs exactly the rebuilt message
-//! 4. attestation timing, method, window and pool count
+//! 3. the Ed25519 instruction before `take` carries the active attester's
+//!    signature over exactly the rebuilt message
+//! 4. attestation timing and sanity rules (`attestation::check_terms`)
 //! 5. payment > 0, >= seller minimum, <= buyer maximum
 //! 6. USDC: buyer to seller
 //! 7. tokens: vault to buyer (the vault's whole balance)
@@ -18,9 +19,8 @@ use anchor_spl::token_interface::{
 };
 
 use super::vault::vault_balance;
-use crate::attestation::{build_message, check_terms, message_digest, AttestationArgs};
+use crate::attestation::{build_message, check_attestation, message_digest, AttestationArgs};
 use crate::constants::{CONFIG_SEED, DEAL_SEED, VAULT_SEED};
-use crate::ed25519::verify_attestation_ix;
 use crate::errors::MidpointError;
 use crate::events::DealSettled;
 use crate::math::payment_usdc;
@@ -111,16 +111,15 @@ pub fn handle_take(ctx: Context<Take>, max_payment_usdc: u64, args: AttestationA
         );
     }
 
-    // 3.
+    // 3 and 4.
     let message = build_message(&deal.key(), deal, &args);
-    verify_attestation_ix(
+    check_attestation(
         &ctx.accounts.instructions.to_account_info(),
-        &ctx.accounts.config.attester,
+        &ctx.accounts.config,
+        now,
         &message,
+        &args,
     )?;
-
-    // 4.
-    check_terms(now, &args)?;
 
     // 5.
     let payment = payment_usdc(
@@ -209,6 +208,7 @@ pub fn handle_take(ctx: Context<Take>, max_payment_usdc: u64, args: AttestationA
         price_usd_e18: args.price_usd_e18,
         attestation_digest: digest,
         tokens_delivered: delivered,
+        seller,
     });
     Ok(())
 }

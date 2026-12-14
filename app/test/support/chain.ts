@@ -47,14 +47,33 @@ class Writer {
 const DEAL_LEN = Buffer.from(accounts.deals[0]!.dataBase64, "base64").length;
 const STATUS = { Open: 0, Settled: 1, Cancelled: 2 } as const;
 
-export function encodeConfig(c: { admin: string; attester: string; usdcMint: string; paused: boolean; bump: number }): Uint8Array {
-  return new Writer()
+/**
+ * A Config account. Without attesterActivatesAt it has the layout written
+ * before migrate_config (no pending fields); with it, the current layout.
+ */
+export function encodeConfig(c: {
+  admin: string;
+  attester: string;
+  usdcMint: string;
+  paused: boolean;
+  bump: number;
+  pendingAttester?: string | null;
+  attesterActivatesAt?: bigint | string;
+  pendingAdmin?: string | null;
+}): Uint8Array {
+  const w = new Writer()
     .bytes(accountDiscriminator("Config"))
     .key(c.admin)
     .key(c.attester)
     .key(c.usdcMint)
     .u8(c.paused ? 1 : 0)
-    .u8(c.bump)
+    .u8(c.bump);
+  if (c.attesterActivatesAt === undefined) return w.done();
+  const zero = "11111111111111111111111111111111";
+  return w
+    .key(c.pendingAttester ?? zero)
+    .i64(BigInt(c.attesterActivatesAt))
+    .key(c.pendingAdmin ?? zero)
     .done();
 }
 

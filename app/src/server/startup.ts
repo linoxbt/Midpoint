@@ -3,7 +3,7 @@ import "server-only";
 import { CLUSTER_INFO, assertClusterMatches } from "@midpoint/core/clusters";
 import { USDC_DECIMALS } from "@midpoint/core/onchain";
 import { configPda } from "@midpoint/core/pda";
-import { checkMintRules, decodeConfig, parseMint, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
+import { activeAttester, checkMintRules, decodeConfig, parseMint, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
 import { getServerContext } from "./context";
 
@@ -13,7 +13,7 @@ import { getServerContext } from "./context";
  * 2. RPC_URL serves the genesis hash of SOLANA_CLUSTER;
  * 3. the cluster's USDC mint exists there, owned by SPL Token, with 6 decimals;
  * 4. NEXT_PUBLIC_PROGRAM_ID is a deployed, executable program there;
- * 5. the program config exists, names this server's attester key and the cluster's USDC;
+ * 5. the program config exists, names this server's key as the active (or scheduled) attester and the cluster's USDC;
  * 6. the attestation log is reachable and migrated (when DATABASE_URL is set);
  * 7. the rate-limit store answers (its tables exist, when it is Postgres).
  * Returns notes for the startup report.
@@ -49,10 +49,20 @@ export async function runStartupChecks(): Promise<string[]> {
     throw new Error(`program config ${configAddress} is not initialized (run scripts/init-config.ts)`);
   }
   const config = decodeConfig(configAccount.data);
-  if (config.attester !== ctx.signer.publicKey) {
+  const nowSecs = Math.floor(Date.now() / 1000);
+  const active = activeAttester(config, nowSecs);
+  const rotation =
+    config.pendingAttester !== null && active !== config.pendingAttester
+      ? `attester rotation to ${config.pendingAttester} activates at ${new Date(Number(config.attesterActivatesAt) * 1000).toISOString()}`
+      : null;
+  if (active !== ctx.signer.publicKey && config.pendingAttester !== ctx.signer.publicKey) {
     throw new Error(
-      `this server's attester key is ${ctx.signer.publicKey}, but the program config's attester is ${config.attester} (run set-config --attester)`,
+      `this server's attester key is ${ctx.signer.publicKey}, but the program config's active attester is ${active} (run set-config --attester)`,
     );
+  }
+  if (rotation) {
+    const effect = active === ctx.signer.publicKey ? "this server's key stops being accepted then" : "until then /api/attest refuses";
+    console.warn(`[midpoint] ${rotation}; ${effect}`);
   }
   if (config.usdcMint !== cluster.usdcMint) {
     throw new Error(`program config USDC mint ${config.usdcMint} is not ${cluster.cluster} USDC`);

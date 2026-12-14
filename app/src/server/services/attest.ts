@@ -22,6 +22,7 @@ import { FIXTURE_LABEL, FIXTURE_MARKET } from "@midpoint/core/fixture-market";
 import { bidPda, configPda, dealPda } from "@midpoint/core/pda";
 import {
   type AccountData,
+  activeAttester,
   BID_DISCRIMINATOR,
   type BidAccount,
   type ConfigAccount,
@@ -138,8 +139,8 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
   const cluster = CLUSTER_INFO[deps.cluster];
   const config = await readConfig(deps);
   if (config.paused) throw new ApiError(503, "Paused", "the program is paused; no prices are being signed");
-  if (config.attester !== deps.signer.publicKey) {
-    throw new ApiError(503, "SignerMismatch", "this server's signing key is not the program's configured attester");
+  if (activeAttester(config, deps.nowSecs()) !== deps.signer.publicKey) {
+    throw new ApiError(503, "SignerMismatch", "this server's signing key is not the program's active attester");
   }
   if (config.usdcMint !== cluster.usdcMint) {
     throw new ApiError(503, "ConfigMismatch", "program config USDC mint does not match this cluster");

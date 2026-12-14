@@ -14,8 +14,8 @@
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
     "dev": "pnpm --filter @midpoint/app dev",
-    "program:build": "anchor build",
-    "program:test": "cargo test -p midpoint",
+    "program:build": "anchor build -- --features localnet,token2022 && cp target/deploy/midpoint.so target/deploy/midpoint-token2022.so && anchor build -- --features localnet",
+    "program:test": "cargo test -p midpoint --features localnet && cargo test -p midpoint --features localnet,token2022",
     "secrets:scan": "gitleaks git --redact --no-banner --config .gitleaks.toml"
   }
 }

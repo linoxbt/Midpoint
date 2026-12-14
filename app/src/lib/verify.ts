@@ -18,7 +18,7 @@ import {
   verifySettlement,
   type VerifyResult,
 } from "@midpoint/core/settlement";
-import { decodeConfig, SolanaRpc } from "@midpoint/core/solana";
+import { activeAttester, decodeConfig, SolanaRpc } from "@midpoint/core/solana";
 
 import { fetchAttestation, fetchSources, type LoggedAttestationBody } from "./api";
 import type { PublicConfig } from "./public-config";
@@ -56,12 +56,15 @@ export type VerificationOutcome =
       recordProblem: string | null;
     };
 
-/** Today's config attester, or null when the account is missing or in a layout this page does not read. */
+/**
+ * The attester the program accepts right now (a scheduled rotation counts once
+ * its delay has passed), or null when the config is missing or unreadable.
+ */
 async function currentAttester(rpc: SolanaRpc, programId: string): Promise<string | null> {
   try {
     const info = await rpc.getAccountInfo(configPda(programId)[0]);
     if (!info || info.owner !== programId) return null;
-    return decodeConfig(info.data).attester;
+    return activeAttester(decodeConfig(info.data), Math.floor(Date.now() / 1000));
   } catch {
     return null;
   }

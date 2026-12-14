@@ -84,6 +84,9 @@ pub fn handle_create_deal(
         now < expires_at && expires_at <= latest_expiry,
         MidpointError::InvalidExpiry
     );
+    if let Some(buyer) = allowed_buyer {
+        require_keys_neq!(buyer, Pubkey::default(), MidpointError::ZeroAddress);
+    }
     require_keys_neq!(
         ctx.accounts.token_mint.key(),
         config.usdc_mint,
@@ -183,7 +186,7 @@ fn create_vault(ctx: &Context<CreateDeal>, facts: &MintFacts) -> Result<()> {
     } else {
         require!(
             vault.data_is_empty() && *vault.owner == system,
-            MidpointError::VaultAmountMismatch
+            MidpointError::VaultAccountInvalid
         );
         let top_up = rent.saturating_sub(vault.lamports());
         if top_up > 0 {

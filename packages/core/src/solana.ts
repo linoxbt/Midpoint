@@ -556,14 +556,53 @@ export function decodeBid(data: Uint8Array): BidAccount {
 
 export interface ConfigAccount {
   admin: string;
+  /** The attester key before any scheduled rotation; use activeAttester() to verify signatures. */
   attester: string;
   usdcMint: string;
   paused: boolean;
   bump: number;
+  // decodeConfig always sets the three fields below; they are optional only so
+  // hand-built configs (tests, older callers) without a rotation still type-check.
+  /** Attester key scheduled by set_config, or null when no rotation is pending. */
+  pendingAttester?: string | null;
+  /** Unix time from which pendingAttester is the active attester. 0 when none is pending. */
+  attesterActivatesAt?: bigint;
+  /** Admin proposed by set_config, who still has to call accept_admin; null when none. */
+  pendingAdmin?: string | null;
 }
 
-export function decodeConfig(data: Uint8Array): ConfigAccount {
+/** Size of a Config account before migrate_config: discriminator + admin, attester, usdc_mint, paused, bump. */
+export const CONFIG_V1_LEN = 8 + 32 * 3 + 1 + 1;
+/** Size of a current Config account. */
+export const CONFIG_LEN = CONFIG_V1_LEN + 32 + 8 + 32;
+
+const ZERO_PUBKEY = "11111111111111111111111111111111";
+
+/**
+ * Decodes a Config account. A Config created before migrate_config is
+ * CONFIG_V1_LEN bytes long and has no pending fields: it decodes with
+ * nothing pending, which is what the program does once it is migrated.
+ */
+export function decodeConfig(data: Uint8Array): Required<ConfigAccount> {
   checkDiscriminator(data, CONFIG_DISCRIMINATOR, "Config");
   const r = new Reader(data.subarray(8));
-  return { admin: r.pubkey(), attester: r.pubkey(), usdcMint: r.pubkey(), paused: r.bool(), bump: r.u8() };
+  const base = { admin: r.pubkey(), attester: r.pubkey(), usdcMint: r.pubkey(), paused: r.bool(), bump: r.u8() };
+  if (data.length < CONFIG_LEN) {
+    return { ...base, pendingAttester: null, attesterActivatesAt: 0n, pendingAdmin: null };
+  }
+  const nonZero = (key: string): string | null => (key === ZERO_PUBKEY ? null : key);
+  const pendingAttester = nonZero(r.pubkey());
+  const attesterActivatesAt = r.i64();
+  return { ...base, pendingAttester, attesterActivatesAt, pendingAdmin: nonZero(r.pubkey()) };
+}
+
+/**
+ * The attester whose signature take and fill_bid accept at `nowSecs` (the
+ * on-chain clock): the scheduled key once its activation time has come,
+ * the current one before. Mirrors Config::active_attester in state.rs.
+ */
+export function activeAttester(config: ConfigAccount, nowSecs: bigint | number): string {
+  const pending = config.pendingAttester ?? null;
+  if (pending !== null && BigInt(nowSecs) >= (config.attesterActivatesAt ?? 0n)) return pending;
+  return config.attester;
 }

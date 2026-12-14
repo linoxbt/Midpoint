@@ -31,11 +31,13 @@
 use anchor_lang::prelude::*;
 
 use crate::constants::{
-    DOMAIN_TAG, GENESIS_HASH, MAX_ATTESTATION_TTL_SECS, MAX_FUTURE_SKEW_SECS, MESSAGE_LEN,
-    MESSAGE_VERSION, METHOD_CANDLE_ESTIMATE, WINDOW_SECS,
+    DOMAIN_TAG, GENESIS_HASH, MAX_ATTESTATION_AGE_SECS, MAX_ATTESTATION_TTL_SECS,
+    MAX_FUTURE_SKEW_SECS, MESSAGE_LEN, MESSAGE_VERSION, METHOD_CANDLE_ESTIMATE,
+    MIN_LIQUIDITY_USD_CENTS, WINDOW_SECS,
 };
+use crate::ed25519::verify_attestation_ix;
 use crate::errors::MidpointError;
-use crate::state::{Bid, Deal};
+use crate::state::{Bid, Config, Deal};
 
 /// What the attester vouches for. Passed to `take` alongside the Ed25519
 /// verify instruction that signs the message built from it.
@@ -162,8 +164,35 @@ pub fn build_bid_message(bid_key: &Pubkey, bid: &Bid, args: &AttestationArgs) ->
     )
 }
 
-/// Timing, method, window and pool-count rules every settlement applies to
-/// a verified attestation (`take` step 4, `fill_bid` step 4).
+/// Steps 3 and 4 of `take` and `fill_bid`: the Ed25519 instruction before
+/// this one carries the active attester's signature over exactly `message`
+/// (see `ed25519.rs`), and the signed terms pass `check_terms`.
+pub fn check_attestation(
+    instructions: &AccountInfo,
+    config: &Config,
+    now: i64,
+    message: &[u8; MESSAGE_LEN],
+    args: &AttestationArgs,
+) -> Result<()> {
+    verify_attestation_ix(instructions, &config.active_attester(now), message)?;
+    check_terms(now, args)
+}
+
+/// Rules every settlement applies to a verified attestation, in this order:
+///
+/// | Rule                                                    | Error                    |
+/// |---------------------------------------------------------|--------------------------|
+/// | issued_at <= now + MAX_FUTURE_SKEW_SECS                 | AttestationFromFuture    |
+/// | issued_at >= now - MAX_ATTESTATION_AGE_SECS             | AttestationTooOld        |
+/// | now < expires_at                                        | AttestationExpired       |
+/// | issued_at < expires_at                                  | AttestationWindowInvalid |
+/// | expires_at - issued_at <= MAX_ATTESTATION_TTL_SECS      | AttestationTtlTooLong    |
+/// | method 1, window 1800 s, pool_count >= 1                | UnsupportedMethod        |
+/// | flags only bit 0, set exactly when pool_count == 1      | InvalidAttestationFlags  |
+/// | liquidity_usd_cents >= MIN_LIQUIDITY_USD_CENTS          | LiquidityTooLow          |
+///
+/// The last two are sanity checks on values the signer computes: a
+/// signer that passed its own guards always satisfies them.
 pub fn check_terms(now: i64, args: &AttestationArgs) -> Result<()> {
     let latest_issue = now
         .checked_add(MAX_FUTURE_SKEW_SECS)
@@ -172,7 +201,18 @@ pub fn check_terms(now: i64, args: &AttestationArgs) -> Result<()> {
         args.issued_at <= latest_issue,
         MidpointError::AttestationFromFuture
     );
+    let earliest_issue = now
+        .checked_sub(MAX_ATTESTATION_AGE_SECS)
+        .ok_or(MidpointError::AttestationTooOld)?;
+    require!(
+        args.issued_at >= earliest_issue,
+        MidpointError::AttestationTooOld
+    );
     require!(now < args.expires_at, MidpointError::AttestationExpired);
+    require!(
+        args.issued_at < args.expires_at,
+        MidpointError::AttestationWindowInvalid
+    );
     let ttl = args
         .expires_at
         .checked_sub(args.issued_at)
@@ -186,6 +226,15 @@ pub fn check_terms(now: i64, args: &AttestationArgs) -> Result<()> {
             && args.window_secs == WINDOW_SECS
             && args.pool_count >= 1,
         MidpointError::UnsupportedMethod
+    );
+    let single_pool = args.flags & FLAG_SINGLE_POOL != 0;
+    require!(
+        args.flags & !FLAG_SINGLE_POOL == 0 && single_pool == (args.pool_count == 1),
+        MidpointError::InvalidAttestationFlags
+    );
+    require!(
+        args.liquidity_usd_cents >= MIN_LIQUIDITY_USD_CENTS,
+        MidpointError::LiquidityTooLow
     );
     Ok(())
 }
@@ -275,5 +324,86 @@ mod tests {
             change(&mut a);
             assert_ne!(encode(&a), reference);
         }
+    }
+
+    const NOW: i64 = 1_000_000;
+
+    /// Terms that pass every rule at `NOW`.
+    fn valid() -> AttestationArgs {
+        AttestationArgs {
+            price_usd_e18: 1,
+            liquidity_usd_cents: MIN_LIQUIDITY_USD_CENTS,
+            pool_count: 2,
+            pools_hash: [0; 32],
+            method: METHOD_CANDLE_ESTIMATE,
+            flags: 0,
+            window_secs: WINDOW_SECS,
+            issued_at: NOW,
+            expires_at: NOW + MAX_ATTESTATION_TTL_SECS,
+        }
+    }
+
+    fn rejects(change: impl Fn(&mut AttestationArgs), expected: MidpointError) {
+        let mut a = valid();
+        change(&mut a);
+        assert_eq!(check_terms(NOW, &a).unwrap_err(), expected.into());
+    }
+
+    #[test]
+    fn check_terms_accepts_the_boundaries() {
+        assert!(check_terms(NOW, &valid()).is_ok());
+        let mut a = valid();
+        a.pool_count = 1;
+        a.flags = FLAG_SINGLE_POOL;
+        assert!(check_terms(NOW, &a).is_ok());
+        // Issued as long ago as the TTL allows, one second left.
+        a.issued_at = NOW + 1 - MAX_ATTESTATION_TTL_SECS;
+        a.expires_at = NOW + 1;
+        assert!(check_terms(NOW, &a).is_ok());
+        a.issued_at = NOW + MAX_FUTURE_SKEW_SECS;
+        a.expires_at = a.issued_at + MAX_ATTESTATION_TTL_SECS;
+        assert!(check_terms(NOW, &a).is_ok());
+    }
+
+    #[test]
+    fn check_terms_rejects_each_rule() {
+        use MidpointError::*;
+        rejects(
+            |a| a.issued_at = NOW + MAX_FUTURE_SKEW_SECS + 1,
+            AttestationFromFuture,
+        );
+        rejects(
+            |a| a.issued_at = NOW - MAX_ATTESTATION_AGE_SECS - 1,
+            AttestationTooOld,
+        );
+        rejects(|a| a.expires_at = NOW, AttestationExpired);
+        rejects(
+            |a| {
+                a.issued_at = NOW + 20;
+                a.expires_at = NOW + 10;
+            },
+            AttestationWindowInvalid,
+        );
+        rejects(
+            |a| {
+                a.issued_at = NOW + 20;
+                a.expires_at = NOW + 20;
+            },
+            AttestationWindowInvalid,
+        );
+        rejects(
+            |a| a.expires_at = NOW + MAX_ATTESTATION_TTL_SECS + 1,
+            AttestationTtlTooLong,
+        );
+        rejects(|a| a.method = 2, UnsupportedMethod);
+        rejects(|a| a.window_secs = 900, UnsupportedMethod);
+        rejects(|a| a.pool_count = 0, UnsupportedMethod);
+        rejects(|a| a.flags = 2, InvalidAttestationFlags);
+        rejects(|a| a.flags = FLAG_SINGLE_POOL, InvalidAttestationFlags);
+        rejects(|a| a.pool_count = 1, InvalidAttestationFlags);
+        rejects(
+            |a| a.liquidity_usd_cents = MIN_LIQUIDITY_USD_CENTS - 1,
+            LiquidityTooLow,
+        );
     }
 }

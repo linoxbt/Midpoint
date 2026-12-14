@@ -100,6 +100,9 @@ pub fn handle_create_bid(
         now < expires_at && expires_at <= latest_expiry,
         MidpointError::InvalidExpiry
     );
+    if let Some(seller) = allowed_seller {
+        require_keys_neq!(seller, Pubkey::default(), MidpointError::ZeroAddress);
+    }
     require_keys_neq!(
         ctx.accounts.token_mint.key(),
         config.usdc_mint,
