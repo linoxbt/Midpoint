@@ -7,9 +7,9 @@ import { type FormEvent, useEffect, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import { UI_DEFAULTS } from "@midpoint/core/config";
-import { createBid } from "@midpoint/core/instructions";
+import { createBidTransactionInstructions } from "@midpoint/core/instructions";
 import { associatedTokenAddress, bidPda } from "@midpoint/core/pda";
-import { SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
+import { SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@midpoint/core/solana";
 
 import { Address, CopyButton } from "@/components/address";
 import { provenanceOf } from "@/components/data-badge";
@@ -65,6 +65,8 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
   const body = preview?.ok ? preview.body : null;
   const token = body?.token ?? null;
   const decimals = token?.decimals ?? null;
+  const tokenProgram =
+    token?.program === "token-2022" ? TOKEN_2022_PROGRAM_ID : token?.program === "spl-token" ? SPL_TOKEN_PROGRAM_ID : null;
   const symbol = token?.symbol ?? "tokens";
   const priceE18 = body?.guardReport.decision === "accepted" && body.guardReport.priceUsdE18 ? BigInt(body.guardReport.priceUsdE18) : null;
 
@@ -142,6 +144,7 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
 
   const ready =
     body !== null &&
+    tokenProgram !== null &&
     priceE18 !== null &&
     body.token.rulesOk &&
     body.token.mint !== usdcMint &&
@@ -161,7 +164,7 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
     const bidId = randomDealId();
     const buyer = publicKey.toBase58();
     try {
-      const ix = createBid({
+      const instructions = createBidTransactionInstructions({
         programId,
         buyer,
         bidId,
@@ -172,8 +175,9 @@ function Form({ programId, appUrl, usdcMint, initialMint }: { programId: string;
         discountBps: discount.value,
         expiresAt: expiryFromNow(hours.value),
         allowedSeller: seller.value,
+        tokenProgram: tokenProgram!,
       });
-      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, [ix]);
+      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, instructions);
       setCreated({ bid: bidPda(programId, buyer, bidId)[0], signature });
     } catch (e) {
       setSendError(describeFailure(e, logsOf(e)));

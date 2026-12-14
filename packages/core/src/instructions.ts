@@ -131,13 +131,7 @@ export function programDataAddress(programId: string): string {
 export function initializeConfig(p: { programId: string; authority: string; attester: string; usdcMint: string }): Instruction {
   return {
     programId: p.programId,
-    keys: [
-      signer(p.authority),
-      w(configPda(p.programId)[0]),
-      r(p.programId),
-      r(programDataAddress(p.programId)),
-      r(SYSTEM_PROGRAM_ID),
-    ],
+    keys: [signer(p.authority), w(configPda(p.programId)[0]), r(p.programId), r(programDataAddress(p.programId)), r(SYSTEM_PROGRAM_ID)],
     data: ix("initialize_config").pubkey(p.attester).pubkey(p.usdcMint).done(),
   };
 }
@@ -173,12 +167,7 @@ export interface CreateDealParams {
 
 export function createDeal(p: CreateDealParams): Instruction {
   const [deal] = dealPda(p.programId, p.seller, p.dealId);
-  const d = ix("create_deal")
-    .u64(p.dealId)
-    .u64(p.tokenAmount)
-    .u64(p.minProceedsUsdc)
-    .u16(p.discountBps)
-    .i64(p.expiresAt);
+  const d = ix("create_deal").u64(p.dealId).u64(p.tokenAmount).u64(p.minProceedsUsdc).u16(p.discountBps).i64(p.expiresAt);
   d.option(p.allowedBuyer, (v) => d.pubkey(v));
   return {
     programId: p.programId,
@@ -280,12 +269,7 @@ export interface CreateBidParams {
 
 export function createBid(p: CreateBidParams): Instruction {
   const [bid] = bidPda(p.programId, p.buyer, p.bidId);
-  const d = ix("create_bid")
-    .u64(p.bidId)
-    .u64(p.tokenAmount)
-    .u64(p.maxPaymentUsdc)
-    .u16(p.discountBps)
-    .i64(p.expiresAt);
+  const d = ix("create_bid").u64(p.bidId).u64(p.tokenAmount).u64(p.maxPaymentUsdc).u16(p.discountBps).i64(p.expiresAt);
   d.option(p.allowedSeller, (v) => d.pubkey(v));
   return {
     programId: p.programId,
@@ -453,4 +437,95 @@ export function fillBidTransactionInstructions(
     ed25519Verify(p.attesterPubkey, p.signature, p.message),
     fillBid(p),
   ];
+}
+
+/**
+ * The `cancel` transaction: recreate the seller's token account if they
+ * closed it after escrowing their whole balance (wallets offer to close empty
+ * accounts), then cancel. The program needs that account to return the tokens.
+ */
+export function cancelTransactionInstructions(p: Parameters<typeof cancel>[0]): Instruction[] {
+  return [
+    createAssociatedTokenAccountIdempotent({ payer: p.seller, owner: p.seller, mint: p.tokenMint, tokenProgram: p.tokenProgram }),
+    cancel(p),
+  ];
+}
+
+/** The `cancel_bid` transaction: recreate the buyer's USDC account if it was closed, then cancel. */
+export function cancelBidTransactionInstructions(p: Parameters<typeof cancelBid>[0]): Instruction[] {
+  return [
+    createAssociatedTokenAccountIdempotent({ payer: p.buyer, owner: p.buyer, mint: p.usdcMint, tokenProgram: SPL_TOKEN_PROGRAM_ID }),
+    cancelBid(p),
+  ];
+}
+
+/**
+ * The `create_deal` transaction. It also creates the seller's USDC account
+ * (idempotent, paid by the seller, who needs it to be paid): the take
+ * transaction then usually skips that creation and stays further from the
+ * size limit.
+ */
+export function createDealTransactionInstructions(p: CreateDealParams & { usdcMint: string }): Instruction[] {
+  return [
+    createAssociatedTokenAccountIdempotent({ payer: p.seller, owner: p.seller, mint: p.usdcMint, tokenProgram: SPL_TOKEN_PROGRAM_ID }),
+    createDeal(p),
+  ];
+}
+
+/**
+ * The `create_bid` transaction. It also creates the buyer's account for the
+ * token they are buying (idempotent, paid by the buyer, who receives into it),
+ * so the fill transaction, the largest Midpoint sends, usually skips it.
+ */
+export function createBidTransactionInstructions(p: CreateBidParams & { tokenProgram: string }): Instruction[] {
+  return [
+    createAssociatedTokenAccountIdempotent({ payer: p.buyer, owner: p.buyer, mint: p.tokenMint, tokenProgram: p.tokenProgram }),
+    createBid(p),
+  ];
+}
+
+/** The account an idempotent ATA creation would create, or null for any other instruction. */
+export function createdAssociatedAccount(i: Instruction): string | null {
+  return i.programId === ASSOCIATED_TOKEN_PROGRAM_ID && i.data.length === 1 && i.data[0] === 1 ? (i.keys[1]?.pubkey ?? null) : null;
+}
+
+/**
+ * Drops idempotent ATA creations for accounts that already exist: they would
+ * do nothing, and each costs transaction bytes (the fill transaction is near
+ * the 1,232-byte limit). If an account is closed between the check and the
+ * send, the transaction fails as a whole and a retry recreates it.
+ */
+export function withoutExistingAccountCreations(instructions: readonly Instruction[], exists: (address: string) => boolean): Instruction[] {
+  return instructions.filter((i) => {
+    const created = createdAssociatedAccount(i);
+    return created === null || !exists(created);
+  });
+}
+
+/** Most bytes a serialized transaction may take (the network's packet limit). */
+export const MAX_TRANSACTION_BYTES = 1232;
+
+const compactLength = (n: number) => (n < 0x80 ? 1 : n < 0x4000 ? 2 : 3);
+
+/**
+ * Bytes of a signed legacy transaction holding these instructions, with
+ * `feePayer` paying: signatures, header, account keys, blockhash and the
+ * compiled instructions, as web3.js `Transaction.serialize` lays them out.
+ */
+export function legacyTransactionSize(instructions: readonly Instruction[], feePayer: string): number {
+  const keys = new Map<string, { signer: boolean }>([[feePayer, { signer: true }]]);
+  for (const i of instructions) {
+    for (const k of i.keys) {
+      const seen = keys.get(k.pubkey);
+      keys.set(k.pubkey, { signer: (seen?.signer ?? false) || k.isSigner });
+    }
+    if (!keys.has(i.programId)) keys.set(i.programId, { signer: false });
+  }
+  const signers = [...keys.values()].filter((k) => k.signer).length;
+  let size =
+    compactLength(signers) + 64 * signers + 3 + compactLength(keys.size) + 32 * keys.size + 32 + compactLength(instructions.length);
+  for (const i of instructions) {
+    size += 1 + compactLength(i.keys.length) + i.keys.length + compactLength(i.data.length) + i.data.length;
+  }
+  return size;
 }

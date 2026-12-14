@@ -6,7 +6,7 @@ import Link from "next/link";
 import { type ReactNode, useEffect, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
-import { cancel } from "@midpoint/core/instructions";
+import { cancelTransactionInstructions } from "@midpoint/core/instructions";
 import { associatedTokenAddress } from "@midpoint/core/pda";
 import { BID_DISCRIMINATOR, type BidAccount, type DealAccount, decodeBid, decodeDeal, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
@@ -233,14 +233,15 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
     setBusy("cancel");
     setFailure(null);
     try {
-      const ix = cancel({
+      // Recreates the seller's token account first if they closed it after escrowing everything.
+      const instructions = cancelTransactionInstructions({
         programId: cfg.programId,
         seller: publicKey.toBase58(),
         deal: address,
         tokenMint: deal.tokenMint,
         tokenProgram: deal.tokenProgram,
       });
-      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, [ix]);
+      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, instructions);
       setLastTx(signature);
       reload();
     } catch (e) {

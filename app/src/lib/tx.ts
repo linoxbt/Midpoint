@@ -10,7 +10,13 @@ import {
   type TransactionSignature,
 } from "@solana/web3.js";
 
-import type { Instruction } from "@midpoint/core/instructions";
+import {
+  createdAssociatedAccount,
+  type Instruction,
+  legacyTransactionSize,
+  MAX_TRANSACTION_BYTES,
+  withoutExistingAccountCreations,
+} from "@midpoint/core/instructions";
 
 export function toWeb3(ix: Instruction): TransactionInstruction {
   return new TransactionInstruction({
@@ -31,6 +37,26 @@ export interface Sent {
 }
 
 /**
+ * Leaves out idempotent account creations for accounts that already exist, so
+ * the transaction is as small as it can be (the fill transaction is close to
+ * the size limit with all three). If the lookup fails, every creation stays.
+ */
+export async function pruneAccountCreations(connection: Connection, instructions: readonly Instruction[]): Promise<Instruction[]> {
+  const created = [...new Set(instructions.map(createdAssociatedAccount).filter((a): a is string => a !== null))];
+  if (created.length === 0) return [...instructions];
+  try {
+    const infos = await connection.getMultipleAccountsInfo(
+      created.map((a) => new PublicKey(a)),
+      "confirmed",
+    );
+    const existing = new Set(created.filter((_, i) => infos[i] !== null));
+    return withoutExistingAccountCreations(instructions, (a) => existing.has(a));
+  } catch {
+    return [...instructions];
+  }
+}
+
+/**
  * Builds a legacy transaction (fee payer = the wallet), lets the wallet sign
  * and send it, and waits for confirmation. Preflight stays on, so a program
  * error fails before anything is broadcast.
@@ -39,8 +65,13 @@ export async function sendInstructions(
   connection: Connection,
   feePayer: PublicKey,
   send: WalletSend,
-  instructions: readonly Instruction[],
+  all: readonly Instruction[],
 ): Promise<Sent> {
+  const instructions = await pruneAccountCreations(connection, all);
+  const size = legacyTransactionSize(instructions, feePayer.toBase58());
+  if (size > MAX_TRANSACTION_BYTES) {
+    throw new Error(`The transaction would be ${size} bytes, over Solana's ${MAX_TRANSACTION_BYTES}-byte limit.`);
+  }
   const latest = await connection.getLatestBlockhash("confirmed");
   const tx = new Transaction({
     feePayer,
@@ -63,7 +94,7 @@ export async function sendInstructions(
   return { signature };
 }
 
-export class TransactionFailed extends Error {
+class TransactionFailed extends Error {
   constructor(
     readonly signature: string,
     readonly detail: string,

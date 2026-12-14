@@ -4,7 +4,7 @@ import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import { type ReactNode, useEffect, useState } from "react";
 
-import { cancelBid } from "@midpoint/core/instructions";
+import { cancelBidTransactionInstructions } from "@midpoint/core/instructions";
 import { associatedTokenAddress } from "@midpoint/core/pda";
 import { type BidAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
@@ -157,8 +157,14 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
     setBusy("cancel");
     setFailure(null);
     try {
-      const ix = cancelBid({ programId: cfg.programId, buyer: publicKey.toBase58(), bid: address, usdcMint: cfg.info.usdcMint });
-      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, [ix]);
+      // Recreates the buyer's USDC account first if they closed it after escrowing everything.
+      const instructions = cancelBidTransactionInstructions({
+        programId: cfg.programId,
+        buyer: publicKey.toBase58(),
+        bid: address,
+        usdcMint: cfg.info.usdcMint,
+      });
+      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, instructions);
       setLastTx(signature);
       reload();
     } catch (e) {

@@ -13,7 +13,12 @@ import { base58Decode, base58Encode } from "../src/base58";
 import {
   cancel,
   cancelBid,
+  cancelBidTransactionInstructions,
+  cancelTransactionInstructions,
   createBid,
+  createBidTransactionInstructions,
+  createDealTransactionInstructions,
+  createdAssociatedAccount,
   fillBid,
   fillBidTransactionInstructions,
   createAssociatedTokenAccountIdempotent,
@@ -22,11 +27,14 @@ import {
   ed25519Verify,
   initializeConfig,
   type Instruction,
+  legacyTransactionSize,
+  MAX_TRANSACTION_BYTES,
   programDataAddress,
   setComputeUnitLimit,
   setConfig,
   take,
   takeTransactionInstructions,
+  withoutExistingAccountCreations,
 } from "../src/instructions";
 import type { AttestationArgs } from "../src/message";
 import { associatedTokenAddress, bidPda, bidVaultPda, configPda, createProgramAddress, dealPda, isOnCurve, vaultPda } from "../src/pda";
@@ -145,10 +153,16 @@ describe("PDAs", () => {
 
   it("matches addresses computed by the Solana CLIs", () => {
     // spl-token address --verbose --owner 7xKX…gAsU --token EPjF…Dt1v
-    expect(associatedTokenAddress("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", SPL_TOKEN_PROGRAM_ID)).toBe(
-      "C4PRXFV6Gf5mytVZb6RoeLsG8CjcFWzR2EJ3dvwPTUJH",
+    expect(
+      associatedTokenAddress(
+        "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
+        "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+        SPL_TOKEN_PROGRAM_ID,
+      ),
+    ).toBe("C4PRXFV6Gf5mytVZb6RoeLsG8CjcFWzR2EJ3dvwPTUJH");
+    expect(associatedTokenAddress(ADDR(1), ADDR(2), SPL_TOKEN_PROGRAM_ID)).not.toBe(
+      associatedTokenAddress(ADDR(1), ADDR(2), TOKEN_2022_PROGRAM_ID),
     );
-    expect(associatedTokenAddress(ADDR(1), ADDR(2), SPL_TOKEN_PROGRAM_ID)).not.toBe(associatedTokenAddress(ADDR(1), ADDR(2), TOKEN_2022_PROGRAM_ID));
     // solana find-program-derived-address BPFLoaderUpgradeab1e… pubkey:<program id>
     expect(programDataAddress(PROGRAM)).toBe("23QdrYtXfnNC46pUgZ1e6vakkj5guNpXMtGvPNLXyegL");
   });
@@ -374,8 +388,181 @@ describe("Ed25519 verify and the take transaction", () => {
       PROGRAM,
     ]);
     expect([...setComputeUnitLimit(120_000).data]).toEqual([2, 0xc0, 0xd4, 0x01, 0x00]);
-    const ata = createAssociatedTokenAccountIdempotent({ payer: ADDR(1), owner: ADDR(3), mint: ADDR(5), tokenProgram: SPL_TOKEN_PROGRAM_ID });
+    const ata = createAssociatedTokenAccountIdempotent({
+      payer: ADDR(1),
+      owner: ADDR(3),
+      mint: ADDR(5),
+      tokenProgram: SPL_TOKEN_PROGRAM_ID,
+    });
     expect([...ata.data]).toEqual([1]);
     expect(ata.keys[1]!.pubkey).toBe(associatedTokenAddress(ADDR(3), ADDR(5), SPL_TOKEN_PROGRAM_ID));
+  });
+});
+
+describe("cancel transactions recreate a closed account first", () => {
+  it("cancel: the seller's token account for the deal's mint and token program, paid by the seller", () => {
+    for (const tokenProgram of [SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
+      const p = { programId: PROGRAM, seller: ADDR(1), deal: ADDR(2), tokenMint: ADDR(4), tokenProgram };
+      const list = cancelTransactionInstructions(p);
+      expect(list.map((i) => i.programId)).toEqual(["ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", PROGRAM]);
+      expect(list[0]).toEqual(createAssociatedTokenAccountIdempotent({ payer: ADDR(1), owner: ADDR(1), mint: ADDR(4), tokenProgram }));
+      expect(list[0]!.keys[5]!.pubkey).toBe(tokenProgram);
+      // The account it creates is the one cancel pays into.
+      expect(createdAssociatedAccount(list[0]!)).toBe(list[1]!.keys[4]!.pubkey);
+      expect(list[1]).toEqual(cancel(p));
+    }
+  });
+
+  it("cancel_bid: the buyer's USDC account under the classic token program, paid by the buyer", () => {
+    const p = { programId: PROGRAM, buyer: ADDR(1), bid: ADDR(2), usdcMint: ADDR(5) };
+    const list = cancelBidTransactionInstructions(p);
+    expect(list[0]).toEqual(
+      createAssociatedTokenAccountIdempotent({ payer: ADDR(1), owner: ADDR(1), mint: ADDR(5), tokenProgram: SPL_TOKEN_PROGRAM_ID }),
+    );
+    expect(createdAssociatedAccount(list[0]!)).toBe(list[1]!.keys[5]!.pubkey);
+    expect(list[1]).toEqual(cancelBid(p));
+  });
+
+  it("drops creations only for accounts that exist, never another instruction", () => {
+    const list = cancelTransactionInstructions({
+      programId: PROGRAM,
+      seller: ADDR(1),
+      deal: ADDR(2),
+      tokenMint: ADDR(4),
+      tokenProgram: SPL_TOKEN_PROGRAM_ID,
+    });
+    const ata = createdAssociatedAccount(list[0]!)!;
+    expect(withoutExistingAccountCreations(list, (a) => a === ata)).toEqual([list[1]]);
+    expect(withoutExistingAccountCreations(list, () => false)).toEqual(list);
+    // Every account of cancel itself "exists": nothing but the creation may go.
+    expect(withoutExistingAccountCreations(list, () => true)).toEqual([list[1]]);
+    expect(createdAssociatedAccount(setComputeUnitLimit(1))).toBeNull();
+  });
+});
+
+describe("create transactions open the account the other side will pay into", () => {
+  it("create_deal: the seller's USDC account, then the deal", () => {
+    const p = {
+      programId: PROGRAM,
+      seller: ADDR(1),
+      dealId: 7n,
+      tokenMint: ADDR(4),
+      tokenProgram: TOKEN_2022_PROGRAM_ID,
+      tokenAmount: 1n,
+      minProceedsUsdc: 1n,
+      discountBps: 300,
+      expiresAt: 1n,
+      allowedBuyer: null,
+      usdcMint: ADDR(5),
+    };
+    const list = createDealTransactionInstructions(p);
+    expect(list[0]).toEqual(
+      createAssociatedTokenAccountIdempotent({ payer: ADDR(1), owner: ADDR(1), mint: ADDR(5), tokenProgram: SPL_TOKEN_PROGRAM_ID }),
+    );
+    expect(list[1]).toEqual(createDeal(p));
+  });
+
+  it("create_bid: the buyer's account for the token, under its token program, then the bid", () => {
+    const p = {
+      programId: PROGRAM,
+      buyer: ADDR(1),
+      bidId: 7n,
+      tokenMint: ADDR(4),
+      tokenProgram: TOKEN_2022_PROGRAM_ID,
+      usdcMint: ADDR(5),
+      tokenAmount: 1n,
+      maxPaymentUsdc: 1n,
+      discountBps: 300,
+      expiresAt: 1n,
+      allowedSeller: null,
+    };
+    const list = createBidTransactionInstructions(p);
+    expect(createdAssociatedAccount(list[0]!)).toBe(associatedTokenAddress(ADDR(1), ADDR(4), TOKEN_2022_PROGRAM_ID));
+    expect(list[0]!.keys[5]!.pubkey).toBe(TOKEN_2022_PROGRAM_ID);
+    expect(list[1]).toEqual(createBid(p));
+  });
+});
+
+describe("transaction sizes stay under the 1,232-byte limit", () => {
+  // Distinct, realistic 32-byte keys for every party and account.
+  const key = (n: number) => base58Encode(ed25519.getPublicKey(new Uint8Array(32).fill(n)));
+  const [seller, buyer, deal, bid, mint, usdc] = [11, 12, 13, 14, 15, 16].map(key) as [string, string, string, string, string, string];
+  const sig = { attesterPubkey: new Uint8Array(32).fill(1), signature: new Uint8Array(64), message: new Uint8Array(232) };
+  const ataOf = (owner: string, m: string, program: string) => associatedTokenAddress(owner, m, program);
+
+  const cases = (tokenProgram: string) => {
+    const fill = fillBidTransactionInstructions({
+      programId: PROGRAM,
+      seller,
+      bid,
+      buyer,
+      tokenMint: mint,
+      tokenProgram,
+      usdcMint: usdc,
+      minProceedsUsdc: 1n,
+      args: attestation,
+      ...sig,
+    });
+    const take = takeTransactionInstructions({
+      programId: PROGRAM,
+      buyer,
+      deal,
+      seller,
+      tokenMint: mint,
+      tokenProgram,
+      usdcMint: usdc,
+      maxPaymentUsdc: 1n,
+      args: attestation,
+      ...sig,
+    });
+    return {
+      fill: legacyTransactionSize(fill, seller),
+      // The buyer closed the token account placing the request opened; both USDC accounts exist.
+      fillTokenAccountMissing: legacyTransactionSize(
+        withoutExistingAccountCreations(fill, (a) => a !== ataOf(buyer, mint, tokenProgram)),
+        seller,
+      ),
+      // The usual fill: placing the request opened the buyer's token account.
+      fillAllExist: legacyTransactionSize(
+        withoutExistingAccountCreations(fill, () => true),
+        seller,
+      ),
+      take: legacyTransactionSize(take, buyer),
+      // The usual take: creating the deal opened the seller's USDC account; the buyer has no token account yet.
+      takeUsual: legacyTransactionSize(
+        withoutExistingAccountCreations(take, (a) => a !== ataOf(buyer, mint, tokenProgram)),
+        buyer,
+      ),
+      cancel: legacyTransactionSize(
+        cancelTransactionInstructions({ programId: PROGRAM, seller, deal, tokenMint: mint, tokenProgram }),
+        seller,
+      ),
+      cancelBid: legacyTransactionSize(cancelBidTransactionInstructions({ programId: PROGRAM, buyer, bid, usdcMint: usdc }), buyer),
+    };
+  };
+
+  it("measures every transaction the app sends, for classic and Token-2022 mints", () => {
+    // Exact sizes, so a change that grows a transaction shows up here.
+    expect(cases(SPL_TOKEN_PROGRAM_ID)).toEqual({
+      fill: 1176,
+      fillTokenAccountMissing: 1156,
+      fillAllExist: 1082,
+      take: 1133,
+      takeUsual: 1123,
+      cancel: 417,
+      cancelBid: 450,
+    });
+    expect(cases(TOKEN_2022_PROGRAM_ID)).toEqual({
+      fill: 1208,
+      fillTokenAccountMissing: 1188,
+      fillAllExist: 1114,
+      take: 1165,
+      takeUsual: 1155,
+      cancel: 417,
+      cancelBid: 450,
+    });
+    for (const program of [SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
+      for (const size of Object.values(cases(program))) expect(size).toBeLessThanOrEqual(MAX_TRANSACTION_BYTES);
+    }
   });
 });

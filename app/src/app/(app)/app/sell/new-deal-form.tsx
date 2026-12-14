@@ -8,7 +8,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import type { DeployCluster } from "@midpoint/core/clusters";
 import { UI_DEFAULTS } from "@midpoint/core/config";
-import { createDeal } from "@midpoint/core/instructions";
+import { createDealTransactionInstructions } from "@midpoint/core/instructions";
 import { associatedTokenAddress, dealPda } from "@midpoint/core/pda";
 import { SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID } from "@midpoint/core/solana";
 
@@ -43,18 +43,22 @@ export function NewDealForm({ initialMint = "" }: { initialMint?: string }) {
       </p>
     );
   }
-  return <Form programId={cfg.programId} appUrl={cfg.appUrl} cluster={cfg.cluster} initialMint={initialMint} />;
+  return (
+    <Form programId={cfg.programId} appUrl={cfg.appUrl} cluster={cfg.cluster} usdcMint={cfg.info.usdcMint} initialMint={initialMint} />
+  );
 }
 
 function Form({
   programId,
   appUrl,
   cluster,
+  usdcMint,
   initialMint,
 }: {
   programId: string;
   appUrl: string;
   cluster: DeployCluster;
+  usdcMint: string;
   initialMint: string;
 }) {
   const { connection } = useConnection();
@@ -194,7 +198,7 @@ function Form({
     const seller = publicKey.toBase58();
     const expiresAt = expiryFromNow(hours.value);
     try {
-      const ix = createDeal({
+      const instructions = createDealTransactionInstructions({
         programId,
         seller,
         dealId,
@@ -205,8 +209,9 @@ function Form({
         discountBps: discount.value,
         expiresAt,
         allowedBuyer: buyer.value,
+        usdcMint,
       });
-      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, [ix]);
+      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, instructions);
       setCreated({ deal: dealPda(programId, seller, dealId)[0], signature });
     } catch (e) {
       setSendError(describeFailure(e, logsOf(e)));
