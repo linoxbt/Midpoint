@@ -1,17 +1,17 @@
 "use client";
 
 import { bytesToHex } from "@noble/hashes/utils.js";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import type { DealAccount } from "@midpoint/core/solana";
-import type { StepStatus } from "@midpoint/core/settlement";
+import type { BidAccount, DealAccount } from "@midpoint/core/solana";
+import { settledBid, settledDeal, type SettledOrder, type StepStatus, type VerifyResult } from "@midpoint/core/settlement";
 
 import { Address } from "@/components/address";
 import { GuardReportView } from "@/components/guard-report";
 import { formatBps, formatPrice, formatUnits, formatUsdc } from "@/lib/amounts";
-import { fetchSecondPrice, fetchSources, type SecondPriceBody, sourcesUrl } from "@/lib/api";
+import { fetchSecondPrice, type SecondPriceBody, sourcesUrl } from "@/lib/api";
 import type { PublicConfig } from "@/lib/public-config";
-import { checkSourceHashes, METHODOLOGY, runVerification, type VerificationOutcome } from "@/lib/verify";
+import { METHODOLOGY, runVerification, type VerificationOutcome } from "@/lib/verify";
 
 type Run = { key: string; outcome: VerificationOutcome } | { key: string; error: string };
 
@@ -30,30 +30,61 @@ function decimalE18(v: bigint): string {
   return `${s.slice(0, -18)}.${s.slice(-18)}`;
 }
 
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven"];
+
+/** The one-line verdict: verified only when every check ran and passed. */
+function summary(result: VerifyResult): { text: string; className: string } {
+  const steps = result.steps;
+  if (result.verdict === "verified") return { text: `All ${NUMBER_WORDS[steps.length] ?? steps.length} checks passed.`, className: "text-pass" };
+  if (result.verdict === "partial") {
+    const passed = steps.filter((s) => s.status === "pass").length;
+    const skipped = steps.map((s, i) => (s.status === "skipped" ? i + 1 : null)).filter((n) => n !== null);
+    return {
+      text:
+        `Partially verified: checks 1 to ${passed} passed; ${skipped.length === 1 ? "check" : "checks"} ${skipped.join(" and ")} ` +
+        `could not run, so the price evidence is not verified.`,
+      className: "text-warn",
+    };
+  }
+  return {
+    text: `Check ${steps.findIndex((s) => s.status === "fail") + 1} failed. Do not rely on this settlement.`,
+    className: "text-fail",
+  };
+}
+
+type OrderProps = { address: string; deal: DealAccount; bid?: undefined } | { address: string; bid: BidAccount; deal?: undefined };
+
 /**
- * The verification page for a settled deal: the settlement record, the
- * price check as signed, and "Verify it yourself", which re-runs every check
- * in this browser against the RPC node.
+ * The verification page for a settled deal or filled buy request: "Verify it
+ * yourself", which re-runs every check in this browser against the RPC node
+ * and the logged responses, the settlement record, and the price check as
+ * signed. `knownSignature` is the settlement this browser just sent, if any.
  */
-export function Verification({ address, deal, cfg }: { address: string; deal: DealAccount; cfg: PublicConfig }) {
+export function Verification(props: OrderProps & { cfg: PublicConfig; knownSignature?: string | null }) {
+  const { address, deal, bid, cfg } = props;
+  const knownSignature = props.knownSignature ?? null;
+  const order = useMemo(() => (deal ? settledDeal(address, deal) : settledBid(address, bid!)), [address, deal, bid]);
   const [attempt, setAttempt] = useState(0);
   const [run, setRun] = useState<Run | null>(null);
-  const key = `${address}:${attempt}`;
+  const key = `${order.kind}:${address}:${knownSignature ?? ""}:${attempt}`;
 
   useEffect(() => {
     let live = true;
-    runVerification(cfg, address, deal)
+    runVerification(cfg, order, knownSignature)
       .then((outcome) => live && setRun({ key, outcome }))
       .catch((e: unknown) => live && setRun({ key, error: e instanceof Error ? e.message : String(e) }));
     return () => {
       live = false;
     };
-  }, [cfg, address, deal, key]);
+  }, [cfg, order, knownSignature, key]);
 
   const current = run?.key === key ? run : null;
   const outcome = current && "outcome" in current ? current.outcome : null;
   const done = outcome?.state === "done" ? outcome : null;
   const record = done?.record ?? null;
+  const verdict = done ? summary(done.result) : null;
+  const instruction = order.kind === "deal" ? "take" : "fill_bid";
+  const noun = order.kind === "deal" ? "deal" : "buy request";
 
   return (
     <div className="space-y-8">
@@ -62,7 +93,7 @@ export function Verification({ address, deal, cfg }: { address: string; deal: De
           <h2 id="verify-heading" className="font-semibold">
             Verify it yourself
           </h2>
-          <p className="text-sm text-slate">Checked in your browser against the Solana network, not the Midpoint server.</p>
+          <p className="text-sm text-slate">Checked in your browser against the Solana network and the logged CoinGecko responses.</p>
           <button
             type="button"
             onClick={() => setAttempt((a) => a + 1)}
@@ -79,16 +110,13 @@ export function Verification({ address, deal, cfg }: { address: string; deal: De
             <p className="text-sm text-fail">The checks could not run: {current.error}. The network may be busy; run them again.</p>
           ) : outcome?.state === "no-transaction" ? (
             <p className="text-sm text-fail">
-              No successful take transaction for this deal was found on {cfg.cluster}, so there is nothing to check yet.
+              No successful {instruction} transaction for this {noun} was found on {cfg.cluster}, so nothing could be checked. If it settled
+              moments ago, the network may not have indexed it yet: run the checks again shortly.
             </p>
-          ) : done ? (
+          ) : done && verdict ? (
             <>
-              <p role="status" className={`mb-4 font-medium ${done.result.ok ? "text-pass" : "text-fail"}`}>
-                {done.result.ok
-                  ? done.result.steps.every((s) => s.status === "pass")
-                    ? "All six checks passed."
-                    : "Checks 1 to 5 passed. The pool list could not be checked."
-                  : `Check ${done.result.steps.findIndex((s) => s.status === "fail") + 1} failed. Do not rely on this settlement.`}
+              <p role="status" className={`mb-4 font-medium ${verdict.className}`}>
+                {verdict.text}
               </p>
               <ol className="space-y-3">
                 {done.result.steps.map((step, i) => {
@@ -99,8 +127,9 @@ export function Verification({ address, deal, cfg }: { address: string; deal: De
                         {mark.glyph}
                       </span>
                       <div className="min-w-0">
-                        <p className={step.status === "fail" ? "text-fail" : ""}>
+                        <p className={step.status === "fail" ? "text-fail" : step.status === "skipped" ? "text-slate" : ""}>
                           {i + 1}. {step.label}
+                          {step.status === "skipped" ? " (not verified)" : ""}
                         </p>
                         <p className="text-sm text-slate [overflow-wrap:anywhere]">{step.detail}</p>
                       </div>
@@ -114,7 +143,7 @@ export function Verification({ address, deal, cfg }: { address: string; deal: De
         </div>
       </section>
 
-      <SettlementRecord address={address} deal={deal} done={done} />
+      <SettlementRecord order={order} done={done} />
 
       {record ? (
         <>
@@ -138,53 +167,68 @@ export function Verification({ address, deal, cfg }: { address: string; deal: De
         </>
       ) : done ? (
         <p className="max-w-3xl text-sm text-slate">
-          The attestation log has no record of this signature, so the pool-by-pool price check is not available. The checks above use chain
-          data only.
+          The attestation log has no record of this signature, so the pool-by-pool price check is not available and the price evidence is not
+          verified. The checks above use chain data only.
         </p>
       ) : null}
 
-      <SecondSource cfg={cfg} mint={deal.tokenMint} settledPrice={deal.priceUsdE18} />
+      <SecondSource cfg={cfg} mint={order.tokenMint} settledPrice={order.priceUsdE18} />
     </div>
   );
 }
 
-function SettlementRecord({
-  address,
-  deal,
-  done,
-}: {
-  address: string;
-  deal: DealAccount;
-  done: Extract<VerificationOutcome, { state: "done" }> | null;
-}) {
+function SettlementRecord({ order, done }: { order: SettledOrder; done: Extract<VerificationOutcome, { state: "done" }> | null }) {
   const record = done?.record ?? null;
+  const result = done?.result ?? null;
+  const account = order.kind === "deal" ? "Deal account" : "Buy request account";
+  const fromTx = (v: bigint | null | undefined) => (v != null ? formatUsdc(v) : "…");
+  const today =
+    result?.attesterIsCurrent === true
+      ? "Same key"
+      : result?.attesterIsCurrent === false
+        ? "Rotated since (not a failure: the program accepted this key at settlement)"
+        : result
+          ? "Could not be read"
+          : "…";
   const rows: { label: string; value: React.ReactNode; source: string }[] = [
-    { label: "Token mint", value: <Address value={deal.tokenMint} />, source: "Deal account" },
-    { label: "Amount", value: formatUnits(deal.tokenAmount, deal.tokenDecimals), source: "Deal account" },
-    { label: "Discount", value: formatBps(deal.discountBps), source: "Deal account" },
-    { label: "Seller minimum", value: formatUsdc(deal.minProceedsUsdc), source: "Deal account" },
+    { label: "Token mint", value: <Address value={order.tokenMint} />, source: account },
+    { label: "Amount", value: formatUnits(order.tokenAmount, order.tokenDecimals), source: account },
+    { label: "Discount", value: formatBps(order.discountBps), source: account },
+    order.kind === "deal"
+      ? { label: "Seller minimum", value: formatUsdc(order.minProceedsUsdc!), source: account }
+      : { label: "Seller minimum", value: fromTx(result?.minProceedsUsdc), source: "Settlement transaction" },
+    order.kind === "deal"
+      ? { label: "Buyer maximum", value: fromTx(result?.maxPaymentUsdc), source: "Settlement transaction" }
+      : { label: "Buyer maximum (escrowed)", value: formatUsdc(order.maxPaymentUsdc!), source: account },
+    { label: "Payment", value: formatUsdc(order.paymentUsdc), source: account },
+  ];
+  if (order.kind === "bid") {
+    rows.push({ label: "Refund to buyer", value: formatUsdc(order.maxPaymentUsdc! - order.paymentUsdc), source: account });
+  }
+  rows.push(
     {
-      label: "Buyer maximum",
-      value: done?.result.maxPaymentUsdc != null ? formatUsdc(done.result.maxPaymentUsdc) : "…",
+      label: "Tokens received by buyer",
+      value: result?.tokensReceived != null ? formatUnits(result.tokensReceived, order.tokenDecimals) : "…",
       source: "Settlement transaction",
     },
-    { label: "Payment", value: formatUsdc(deal.paymentUsdc), source: "Deal account" },
-    { label: "Reference price", value: formatPrice(decimalE18(deal.priceUsdE18)), source: "Deal account" },
-    { label: "Buyer", value: <Address value={deal.buyer} />, source: "Deal account" },
-    { label: "Settled", value: utc(deal.settledAt), source: "Deal account" },
+    { label: "Reference price", value: formatPrice(decimalE18(order.priceUsdE18)), source: account },
+    { label: "Seller", value: <Address value={order.seller} />, source: account },
+    { label: "Buyer", value: <Address value={order.buyer} />, source: account },
+    { label: "Settled", value: utc(order.settledAt), source: account },
     {
       label: "Attestation digest",
-      value: <span className="font-mono text-[0.92em] break-all">{bytesToHex(deal.attestationDigest)}</span>,
-      source: "Deal account",
+      value: <span className="font-mono text-[0.92em] break-all">{bytesToHex(order.attestationDigest)}</span>,
+      source: account,
     },
     {
       label: "Signer",
-      value: done?.result.attester ? <Address value={done.result.attester} /> : "…",
-      source: "Settlement transaction, checked against config.attester",
+      value: result?.attester ? <Address value={result.attester} /> : "…",
+      source: "Settlement transaction: the attester the program accepted",
     },
+    { label: "Attester today", value: today, source: "Program config, for information" },
     {
       label: "Signed / expires",
-      value: done?.result.message ? `${utc(done.result.message.issuedAt)} / ${utc(done.result.message.expiresAt)}` : "…",
+      value: result?.message ? `${utc(result.message.issuedAt)} / ${utc(result.message.expiresAt)}` : "…",
       source: "Signed message",
     },
     {
@@ -192,7 +236,7 @@ function SettlementRecord({
       value: done ? <Address value={done.tx.signature} kind="tx" /> : "…",
       source: "Solana",
     },
-  ];
+  );
   if (record) rows.push({ label: "Logged", value: record.loggedAt.replace("T", " ").slice(0, 19) + " UTC", source: "Attestation log" });
 
   return (
@@ -202,7 +246,7 @@ function SettlementRecord({
           Settlement record
         </h2>
         <p className="text-sm text-slate">
-          Deal <Address value={address} />. Each value names where it comes from.
+          {order.kind === "deal" ? "Deal" : "Buy request"} <Address value={order.address} />. Each value names where it comes from.
         </p>
       </header>
       <dl className="divide-y divide-rule">
@@ -225,30 +269,14 @@ function RawSources({
   digestHex: string;
   record: NonNullable<Extract<VerificationOutcome, { state: "done" }>["record"]>;
 }) {
-  const [check, setCheck] = useState<{ state: "idle" | "running" } | { state: "done"; text: string; ok: boolean }>({ state: "idle" });
-
-  async function verifyHashes() {
-    setCheck({ state: "running" });
-    const res = await fetchSources(digestHex);
-    if (!res.ok) {
-      setCheck({ state: "done", ok: false, text: `Could not download the responses: ${res.error.message}.` });
-      return;
-    }
-    const { matched, total, mismatched } = checkSourceHashes(record, res.body);
-    setCheck(
-      mismatched.length === 0
-        ? { state: "done", ok: true, text: `All ${total} responses hash to the values logged when they were fetched.` }
-        : { state: "done", ok: false, text: `${matched} of ${total} match. Mismatched: ${mismatched.join(", ")}.` },
-    );
-  }
-
   return (
     <section aria-labelledby="raw-heading" className="max-w-3xl space-y-3">
       <h2 id="raw-heading" className="font-semibold">
         Raw CoinGecko responses
       </h2>
       <p className="text-sm text-slate">
-        The {record.sourceHashes.length} responses the signer evaluated, unmodified, with the SHA-256 of each recorded at fetch time.
+        The {record.sourceHashes.length} responses the signer evaluated, unmodified, with the SHA-256 of each recorded at fetch time. Check 7
+        above re-hashes them and re-runs the guards on them in this browser.
       </p>
       <ul className="space-y-1 text-sm">
         {record.sourceHashes.map((s) => (
@@ -258,20 +286,9 @@ function RawSources({
           </li>
         ))}
       </ul>
-      <div className="flex flex-wrap items-center gap-3">
-        <a href={sourcesUrl(digestHex)} className="rounded-md border border-rule px-2.5 py-1 text-sm hover:border-rule-strong" download>
-          Download responses
-        </a>
-        <button
-          type="button"
-          onClick={() => void verifyHashes()}
-          disabled={check.state === "running"}
-          className="rounded-md border border-rule px-2.5 py-1 text-sm hover:border-rule-strong disabled:opacity-50"
-        >
-          {check.state === "running" ? "Hashing…" : "Check the hashes here"}
-        </button>
-      </div>
-      {check.state === "done" ? <p className={`text-sm ${check.ok ? "text-pass" : "text-fail"}`}>{check.text}</p> : null}
+      <a href={sourcesUrl(digestHex)} className="inline-block rounded-md border border-rule px-2.5 py-1 text-sm hover:border-rule-strong" download>
+        Download responses
+      </a>
     </section>
   );
 }

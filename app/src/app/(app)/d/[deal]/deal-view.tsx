@@ -272,7 +272,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
       {deal.status === "Settled" ? (
         <>
           <SettledSummary deal={deal} ticketId={ticketId} />
-          <Verification address={address} deal={deal} cfg={cfg} />
+          <Verification address={address} deal={deal} cfg={cfg} knownSignature={lastTx} />
         </>
       ) : deal.status === "Cancelled" ? (
         <div className="max-w-2xl space-y-2">

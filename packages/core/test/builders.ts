@@ -37,10 +37,12 @@ export interface PoolSpec {
   /** Price of the other token. */
   otherPrice?: string;
   dex?: string;
+  /** volume_usd.h24; omitted when absent. */
+  volume24h?: string;
 }
 
 /** GET /onchain/networks/solana/tokens/{mint}?include=top_pools. */
-export function tokenDoc(mint: string, pools: PoolSpec[], now = NOW): string {
+export function tokenDoc(mint: string, pools: PoolSpec[], now = NOW, decimals: number | null = 6): string {
   const included = pools.map((p) => {
     const side = p.side ?? "base";
     const other = side === "quote" ? SOL : USDC;
@@ -58,7 +60,7 @@ export function tokenDoc(mint: string, pools: PoolSpec[], now = NOW): string {
         quote_token_price_usd: side === "quote" ? p.live : otherPrice,
         reserve_in_usd: p.reserve,
         pool_created_at: created,
-        volume_usd: { m5: "100.0" },
+        volume_usd: { m5: "100.0", ...(p.volume24h === undefined ? {} : { h24: p.volume24h }) },
       },
       relationships: {
         base_token: { data: { id: `solana_${base}`, type: "token" } },
@@ -71,7 +73,7 @@ export function tokenDoc(mint: string, pools: PoolSpec[], now = NOW): string {
     data: {
       id: `solana_${mint}`,
       type: "token",
-      attributes: { address: mint, name: "Simulated", symbol: "SIM", decimals: 6, price_usd: "1.0" },
+      attributes: { address: mint, name: "Simulated", symbol: "SIM", decimals, price_usd: "1.0" },
       relationships: { top_pools: { data: pools.map((p) => ({ id: `solana_${p.address}`, type: "pool" })) } },
     },
     included,
@@ -134,12 +136,16 @@ export interface Market {
   /** Mint fixture name for guard 4; defaults to a clean, revoked mint. */
   mintFixture?: string;
   mint?: string;
+  /** CoinGecko's decimals for the token; defaults to 6, the classic mint fixtures'. */
+  decimals?: number | null;
 }
 
 /** Deps wired to a fake upstream; `fetch.calls` records every request. */
 export function marketDeps(market: Market) {
   const mint = market.mint ?? MINT;
-  const routes: Record<string, string> = { [`/tokens/${mint}?include=top_pools`]: tokenDoc(mint, market.pools) };
+  const routes: Record<string, string> = {
+    [`/tokens/${mint}?include=top_pools`]: tokenDoc(mint, market.pools, NOW, market.decimals === undefined ? 6 : market.decimals),
+  };
   for (const [pool, rows] of Object.entries(market.candles)) routes[`/pools/${pool}/ohlcv/minute`] = ohlcvDoc(rows);
   const fetch = fakeFetch(routes);
   const coingecko = new CoinGeckoClient({ apiKey: "test-key", fetch, nowMs: () => NOW * 1000 });

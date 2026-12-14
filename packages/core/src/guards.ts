@@ -5,12 +5,16 @@
  * (evaluate.ts) fetches the inputs; attest.ts signs an accepted result. Every
  * step follows the spec's "Guard pipeline" section, in its order:
  *
- *  1. Guard 4, token rules (mint account, checked by solana.ts).
+ *  1. Guard 4, token rules (mint account, checked by solana.ts), and the
+ *     mint's on-chain decimals must equal CoinGecko's.
  *  2. Candidates: the mint is base or quote, reserve >= $10k, age >= 30 min;
- *     at most the 5 largest by reserve.
- *  3. Per-pool estimate from 1-minute candles in [now - 1800, now); at least
- *     5 candles with volume above zero.
- *  4. R = sum(typical x volume) / sum(volume), typical = (high + low + close) / 3.
+ *     at most 5, picked alternately by reserve and by 24-hour volume.
+ *  3. Per-pool estimate from the completed 1-minute candles in
+ *     [end - 1800, end), end = now rounded down to the minute; at least 5
+ *     candles with volume above zero. The data must be fresh: the newest
+ *     completed candle of some candidate ended at most 3 minutes before end.
+ *  4. R = sum(typical x w) / sum(w), typical = (high + low + close) / 3,
+ *     w = min(volume, 3 x the window's median candle volume).
  *  5. Guard 2: exclude a pool whose live price is more than 8% from R; reject
  *     when excluded pools held more than 50% of the step-3 reserves.
  *  6. Guard 1: remaining reserves must total at least $50k.
@@ -28,6 +32,7 @@ import { ATTESTATION, GUARDS } from "./config";
 import {
   abs,
   add,
+  cmp,
   div,
   floorScaled,
   fromInt,
@@ -57,6 +62,52 @@ export const CANDLE_SECS = 60;
  * fields of the message once summed.
  */
 export const MAX_POOL_RESERVE_USD = 1_000_000_000_000;
+/**
+ * Step 4: a candle's weight in R is its USD volume, capped at this multiple
+ * of the median volume of the window's traded candles.
+ *
+ * Why a cap, and why the median: R is volume-weighted, so a pumper's own
+ * volume in the spike minute pulls R toward the pumped price and shrinks the
+ * gap guard 2 measures (on the Pump Test pool, an uncapped R that includes
+ * the spike minute cuts the gap from 210.6% to 53.4%). Capping at a share of
+ * the window total would not help, because the attacker's volume raises the
+ * total too; the median does not move unless the attacker trades in more than
+ * half of the window's minutes, which is the sustained 30-minute
+ * manipulation the README already lists as out of reach of any candle guard.
+ * With the cap, one minute carries at most 3 medians of weight against the
+ * other minutes' volume, so moving R by x% through one minute takes moving
+ * its price by several times x%, which guard 2 then sees.
+ *
+ * The cost is responsiveness: a genuine repricing on heavy volume enters R
+ * more slowly, so for a few minutes guard 2 is more likely to refuse. That
+ * errs towards not signing, never towards a wrong price. 3 keeps every
+ * recorded honest market unchanged in outcome (fixtures/bonk-market and the
+ * Pump Test's calm run).
+ */
+export const MAX_CANDLE_WEIGHT_MEDIANS = 3;
+/**
+ * Freshness (step 3): refuse when the newest completed candle of every
+ * candidate pool ended more than this long before the window end. Catches a
+ * stalled upstream feed; a token nobody has traded for this long is refused
+ * as well, which errs towards not signing.
+ */
+export const MAX_CANDLE_AGE_SECS = 180;
+/** Freshness, live only: the token snapshot (pool reserves and live prices) must be at most this old. */
+export const MAX_SNAPSHOT_AGE_SECS = 60;
+
+/**
+ * Guard engine version, recorded in every report so a logged decision can be
+ * recomputed with the rules it was made under. 1: the window ended at `now`,
+ * candle weights were uncapped and candidates ranked by reserve only, without
+ * the decimals and freshness checks. 2: the current rules.
+ */
+export const GUARD_ENGINE = 2;
+export type GuardEngine = 1 | 2;
+
+/** The end of the estimate window for an evaluation at `now`: the start of the current, unfinished minute. */
+function windowEndFor(now: number, engine: GuardEngine = GUARD_ENGINE): number {
+  return engine === 1 ? now : Math.floor(now / CANDLE_SECS) * CANDLE_SECS;
+}
 
 const T = {
   minReserve: fromInt(GUARDS.MIN_POOL_RESERVE_USD),
@@ -83,6 +134,7 @@ export type PoolReason =
   | "beyond_pool_cap"
   | "too_few_candles"
   | "zero_estimate"
+  | "candles_unavailable"
   | "no_live_price"
   | "deviation";
 
@@ -109,7 +161,17 @@ export interface PoolReport {
   reason: PoolReason | null;
 }
 
-export type RejectReason = "guard4_token_rules" | "guard2_excluded_share" | "guard1_liquidity" | "guard3_spread" | "price_out_of_range";
+export type RejectReason =
+  | "guard4_token_rules"
+  | "decimals_mismatch"
+  | "stale_data"
+  | "guard2_excluded_share"
+  | "guard1_liquidity"
+  | "guard3_spread"
+  | "price_out_of_range";
+
+/** live: CoinGecko now. fixture: the recorded devnet stand-in market. replay: a past minute, never signed. */
+export type EvaluationMode = "live" | "fixture" | "replay";
 
 export type GuardStatus = "pass" | "fail" | "skipped";
 
@@ -120,8 +182,8 @@ export interface GuardResult {
 
 export interface GuardReport {
   mint: string;
-  mode: "live" | "replay";
-  /** The `now` of the evaluation: wall clock when live, asOf in replay. */
+  mode: EvaluationMode;
+  /** The `now` of the evaluation: wall clock when live; in replay, the close of the replayed minute. */
   evaluatedAt: number;
   windowStart: number;
   windowEnd: number;
@@ -135,6 +197,8 @@ export interface GuardReport {
     guard2Deviation: GuardResult;
     guard3Agreement: GuardResult;
     guard4TokenRules: GuardResult;
+    /** Upstream data freshness. Absent in reports logged before it existed. */
+    dataFreshness?: GuardResult;
   };
   pools: PoolReport[];
   /** The volume-weighted candle-price estimate P, accepted results only. */
@@ -147,6 +211,8 @@ export interface GuardReport {
   /** "Cross-pool verification unavailable: one qualifying pool." when flags bit 0 is set. */
   notes: string[];
   thresholds: typeof GUARDS;
+  /** GUARD_ENGINE when the report was made; absent in reports from engine 1. */
+  engine?: number;
 }
 
 /** Attestation fields fixed by the evaluation; issued_at and expires_at are added when signing. */
@@ -218,18 +284,25 @@ function eligibility(pool: PoolSnapshot, side: WorkingPool["side"], now: number)
 }
 
 export interface CandidateSelection {
-  /** Pools to fetch candles for: eligible, largest reserve first, at most MAX_POOLS. */
+  /** Pools to fetch candles for: eligible, at most MAX_POOLS, picked alternately by reserve and by 24-hour volume. */
   candidates: PoolSnapshot[];
   /** Every pool CoinGecko returned, with its reason when not a candidate. */
   all: { pool: PoolSnapshot; reason: PoolReason | null }[];
 }
 
 /**
- * Step 2. Ties in reserve keep CoinGecko's order (stable sort), so the same
+ * Step 2. The candidate cap exists for the API budget (one candle call per
+ * pool). Ranking by reserve alone let anyone push the real pools out of the
+ * top five with pools whose reserve_in_usd is inflated (a pool against a
+ * token whose own price they control). Candidates are therefore taken
+ * alternately from two rankings, reserve and CoinGecko's 24-hour USD volume
+ * (volume_usd.h24): to keep a real pool out, an attacker must beat it on both
+ * at once, and a real pool that makes the set is cross-checked against the
+ * others by guard 3. Ties keep CoinGecko's order (stable sorts), so the same
  * snapshot always yields the same candidates. Duplicate pool entries are
  * dropped after the first.
  */
-export function selectCandidates(token: TokenSnapshot, mint: string, now: number): CandidateSelection {
+export function selectCandidates(token: TokenSnapshot, mint: string, now: number, engine: GuardEngine = GUARD_ENGINE): CandidateSelection {
   const seen = new Set<string>();
   const all: CandidateSelection["all"] = [];
   for (const pool of token.pools) {
@@ -237,15 +310,22 @@ export function selectCandidates(token: TokenSnapshot, mint: string, now: number
     seen.add(pool.address);
     all.push({ pool, reason: eligibility(pool, sideOf(pool, mint), now) });
   }
-  const eligible = all.filter((e) => e.reason === null).sort((x, y) => -cmpReserve(x.pool, y.pool));
-  eligible.slice(GUARDS.MAX_POOLS).forEach((e) => (e.reason = "beyond_pool_cap"));
-  return { candidates: eligible.slice(0, GUARDS.MAX_POOLS).map((e) => e.pool), all };
+  const eligible = all.filter((e) => e.reason === null);
+  const byReserve = [...eligible].sort((x, y) => -cmp(x.pool.reserveUsd ?? ZERO, y.pool.reserveUsd ?? ZERO));
+  const byVolume = engine === 1 ? byReserve : [...eligible].sort((x, y) => -cmp(volume24h(x.pool), volume24h(y.pool)));
+  const picked = new Set<(typeof eligible)[number]>();
+  for (let i = 0; i < eligible.length && picked.size < GUARDS.MAX_POOLS; i++) {
+    for (const ranking of [byReserve, byVolume]) {
+      const next = ranking.find((e) => !picked.has(e));
+      if (next && picked.size < GUARDS.MAX_POOLS) picked.add(next);
+    }
+  }
+  for (const e of eligible) if (!picked.has(e)) e.reason = "beyond_pool_cap";
+  return { candidates: [...picked].map((e) => e.pool), all };
 }
 
-function cmpReserve(a: PoolSnapshot, b: PoolSnapshot): number {
-  const x = a.reserveUsd ?? ZERO;
-  const y = b.reserveUsd ?? ZERO;
-  return lt(x, y) ? -1 : gt(x, y) ? 1 : 0;
+function volume24h(pool: PoolSnapshot): Ratio {
+  return pool.volumeUsd.h24 ?? ZERO;
 }
 
 // ---------------------------------------------------------------------------
@@ -257,43 +337,68 @@ export interface PoolEstimate {
   estimate: Ratio | null;
   /** Traded candles (volume > 0, positive prices) inside the window. */
   candleCount: number;
+  /** Candles whose weight was capped at MAX_CANDLE_WEIGHT_MEDIANS x the median volume. */
+  cappedCount: number;
+  /** End (timestamp + 60) of the newest candle in the window, or null when there is none. */
+  lastCandleEnd: number | null;
 }
 
-/** The candles used for the estimate: in [now - WINDOW_SECS, now), traded, one per minute. */
-export function windowCandles(candles: readonly Candle[], now: number): Candle[] {
-  const start = now - GUARDS.WINDOW_SECS;
+/**
+ * The candles used for the estimate: completed minutes only, in
+ * [end - WINDOW_SECS, end) with end = windowEndFor(now), traded, one per
+ * minute. The minute still in progress at `now` never counts: its volume is
+ * partial and, during a pump, mostly the pumper's own.
+ */
+function windowCandles(candles: readonly Candle[], now: number, engine: GuardEngine = GUARD_ENGINE): Candle[] {
+  const end = windowEndFor(now, engine);
+  const start = end - GUARDS.WINDOW_SECS;
   const byMinute = new Map<number, Candle>();
   for (const c of candles) {
-    if (c.timestamp < start || c.timestamp >= now) continue;
+    if (c.timestamp < start || (engine === 1 ? c.timestamp >= end : c.timestamp + CANDLE_SECS > end)) continue;
     if (!isPositive(c.volume) || !isPositive(c.high) || !isPositive(c.low) || !isPositive(c.close)) continue;
     if (!byMinute.has(c.timestamp)) byMinute.set(c.timestamp, c);
   }
   return [...byMinute.values()].sort((a, b) => a.timestamp - b.timestamp);
 }
 
-/** Steps 3 and 4: R = sum(typical x volume) / sum(volume) over the window. */
-export function estimatePool(candles: readonly Candle[], now: number): PoolEstimate {
-  const used = windowCandles(candles, now);
-  if (used.length < GUARDS.MIN_CANDLES) return { estimate: null, candleCount: used.length };
+/** The median of non-empty values; the mean of the two middle values when the count is even. */
+export function median(values: readonly Ratio[]): Ratio {
+  if (values.length === 0) throw new RangeError("median of no values");
+  const sorted = [...values].sort(cmp);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid]! : div(add(sorted[mid - 1]!, sorted[mid]!), fromInt(2));
+}
+
+/** Steps 3 and 4: R = sum(typical x w) / sum(w) over the window, w = min(volume, cap). */
+export function estimatePool(candles: readonly Candle[], now: number, engine: GuardEngine = GUARD_ENGINE): PoolEstimate {
+  const used = windowCandles(candles, now, engine);
+  const lastCandleEnd = used.length === 0 ? null : used[used.length - 1]!.timestamp + CANDLE_SECS;
+  if (used.length < GUARDS.MIN_CANDLES) return { estimate: null, candleCount: used.length, cappedCount: 0, lastCandleEnd };
+  const cap = mul(median(used.map((c) => c.volume)), fromInt(MAX_CANDLE_WEIGHT_MEDIANS));
   let weighted = ZERO;
-  let volume = ZERO;
+  let total = ZERO;
+  let cappedCount = 0;
   for (const c of used) {
     const typical = div(add(add(c.high, c.low), c.close), T.three);
-    weighted = add(weighted, mul(typical, c.volume));
-    volume = add(volume, c.volume);
+    const weight = engine !== 1 && gt(c.volume, cap) ? cap : c.volume;
+    if (weight !== c.volume) cappedCount++;
+    weighted = add(weighted, mul(typical, weight));
+    total = add(total, weight);
   }
-  return { estimate: div(weighted, volume), candleCount: used.length };
+  return { estimate: div(weighted, total), candleCount: used.length, cappedCount, lastCandleEnd };
 }
 
 /**
- * Replay: the live price C is the close of the candle containing asOf, or of
- * the latest earlier candle when no trade happened in that minute. Candles
- * older than the window do not count.
+ * Replay: the moment a replay evaluates is the close of the replayed minute
+ * (see evaluate.ts), and the live price C at that moment is the close of the
+ * newest traded candle that had completed by then: the last trade a live
+ * signer could have seen. Candles older than the window do not count.
  */
-export function replayLivePrice(candles: readonly Candle[], asOf: number): Ratio | null {
+export function replayLivePrice(candles: readonly Candle[], at: number): Ratio | null {
+  const end = windowEndFor(at);
   let best: Candle | null = null;
   for (const c of candles) {
-    if (c.timestamp > asOf || c.timestamp < asOf - GUARDS.WINDOW_SECS) continue;
+    if (c.timestamp + CANDLE_SECS > end || c.timestamp < end - GUARDS.WINDOW_SECS) continue;
     if (!isPositive(c.close) || !isPositive(c.volume)) continue;
     if (best === null || c.timestamp > best.timestamp) best = c;
   }
@@ -306,8 +411,8 @@ export function replayLivePrice(candles: readonly Candle[], asOf: number): Ratio
 
 export interface GuardInput {
   mint: string;
-  mode: "live" | "replay";
-  /** Unix seconds: wall clock when live, asOf in replay. */
+  mode: EvaluationMode;
+  /** Unix seconds: wall clock when live, the close of the replayed minute in replay. */
   now: number;
   /** Guard 4 result from checkMintRules. */
   mintCheck: MintCheck;
@@ -315,23 +420,46 @@ export interface GuardInput {
   token: TokenSnapshot | null;
   /** Candles per candidate pool address. A candidate with no entry has no candles. */
   candles: ReadonlyMap<string, readonly Candle[]>;
+  /**
+   * Candidates whose candle response could not be fetched or parsed. They are
+   * excluded, and their reserves count as excluded in guard 2.
+   */
+  unavailable?: ReadonlySet<string>;
   /** Replay only: C per pool, replacing the snapshot's live prices. */
   livePrices?: ReadonlyMap<string, Ratio | null>;
+  /** Live only: when the token snapshot was fetched (unix seconds). */
+  snapshotFetchedAt?: number;
+  /** Rules to apply; GUARD_ENGINE unless recomputing a decision logged under older rules. */
+  engine?: GuardEngine;
 }
 
 const fmt = (r: Ratio | null, digits = 18): string | null => (r === null ? null : toDecimalString(r, digits));
 const pct = (r: Ratio): string => `${toDecimalString(mul(r, fromInt(100)), 4)}%`;
-const usd = (r: Ratio): string => `$${toDecimalString(r, 2)}`;
+
+/** US dollars for report text: thousands separators, cents only when there are any ("$240,278.09", "$50,000"). */
+function formatUsd(r: Ratio): string {
+  const text = toDecimalString(r, 2);
+  const negative = text.startsWith("-");
+  const [whole = "0", frac] = (negative ? text.slice(1) : text).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const cents = frac === undefined ? "" : `.${frac.padEnd(2, "0")}`;
+  return `${negative ? "-" : ""}$${grouped}${cents}`;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /** Runs steps 1 to 8 over already-fetched data. Deterministic for a given input. */
 export function runGuards(input: GuardInput): Evaluation {
   const { mint, now } = input;
+  const engine: GuardEngine = input.engine ?? GUARD_ENGINE;
+  const windowEnd = windowEndFor(now, engine);
   const skipped: GuardResult = { status: "skipped", detail: "not reached" };
   const guards: GuardReport["guards"] = {
     guard1Liquidity: skipped,
     guard2Deviation: skipped,
     guard3Agreement: skipped,
     guard4TokenRules: skipped,
+    dataFreshness: skipped,
   };
   let pools: WorkingPool[] = [];
 
@@ -347,8 +475,8 @@ export function runGuards(input: GuardInput): Evaluation {
       mint,
       mode: input.mode,
       evaluatedAt: now,
-      windowStart: now - GUARDS.WINDOW_SECS,
-      windowEnd: now,
+      windowStart: windowEnd - GUARDS.WINDOW_SECS,
+      windowEnd,
       decision,
       reason,
       code: null,
@@ -363,6 +491,7 @@ export function runGuards(input: GuardInput): Evaluation {
       poolsHashHex: null,
       notes: [],
       thresholds: GUARDS,
+      ...(engine === 1 ? {} : { engine }),
       ...extra,
     },
     args,
@@ -374,14 +503,46 @@ export function runGuards(input: GuardInput): Evaluation {
     guards.guard4TokenRules = { status: "fail", detail: `${input.mintCheck.code}: ${input.mintCheck.message}` };
     return finish("rejected", "guard4_token_rules", input.mintCheck.message, { code: input.mintCheck.code });
   }
-  guards.guard4TokenRules = { status: "pass", detail: "mint and freeze authorities revoked, program and extensions allowed" };
+  const rulesDetail = "mint and freeze authorities revoked, program and extensions allowed";
+  guards.guard4TokenRules = { status: "pass", detail: rulesDetail };
 
   const token = input.token;
   if (token === null) throw new RangeError("token snapshot is required once guard 4 passes");
   if (token.mint !== mint) throw new RangeError(`token snapshot is for ${token.mint}, not ${mint}`);
 
+  // Step 1, continued: CoinGecko must describe the token the chain does. A
+  // fixture stands in for another token, so its decimals are not compared.
+  const chainDecimals = input.mintCheck.mint.decimals;
+  if (engine === 1) {
+    guards.guard4TokenRules = { status: "pass", detail: rulesDetail };
+  } else if (input.mode === "fixture") {
+    guards.guard4TokenRules = { status: "pass", detail: `${rulesDetail}; decimals not compared (recorded stand-in market)` };
+  } else if (token.decimals === null) {
+    guards.guard4TokenRules = { status: "pass", detail: `${rulesDetail}; CoinGecko reports no decimals to compare` };
+  } else if (token.decimals !== chainDecimals) {
+    guards.guard4TokenRules = {
+      status: "fail",
+      detail: `CoinGecko reports ${token.decimals} decimals, the mint account has ${chainDecimals}`,
+    };
+    return finish("rejected", "decimals_mismatch", "CoinGecko's data does not match this token's on-chain decimals.");
+  } else {
+    guards.guard4TokenRules = { status: "pass", detail: `${rulesDetail}; ${chainDecimals} decimals on chain and at CoinGecko` };
+  }
+
+  // Freshness of the snapshot (live only: a replay or a fixture has no wall clock to compare with).
+  if (input.snapshotFetchedAt !== undefined && engine !== 1) {
+    const age = now - input.snapshotFetchedAt;
+    if (Math.abs(age) > MAX_SNAPSHOT_AGE_SECS) {
+      guards.dataFreshness = {
+        status: "fail",
+        detail: `pool data fetched ${age} s before the evaluation (limit ${MAX_SNAPSHOT_AGE_SECS} s)`,
+      };
+      return finish("rejected", "stale_data", "The pool data is too old to price from.");
+    }
+  }
+
   // Step 2: candidates.
-  const selection = selectCandidates(token, mint, now);
+  const selection = selectCandidates(token, mint, now, engine);
   pools = selection.all.map(({ pool, reason }) => {
     const w = working(pool, mint);
     w.reason = reason;
@@ -393,10 +554,19 @@ export function runGuards(input: GuardInput): Evaluation {
 
   // Steps 3 and 4: estimates for candidates.
   const passedStep3: WorkingPool[] = [];
+  const unavailable: WorkingPool[] = [];
+  let newestCandleEnd: number | null = null;
   for (const w of pools) {
     if (w.reason !== null) continue;
-    const { estimate, candleCount } = estimatePool(input.candles.get(w.snapshot.address) ?? [], now);
+    if (input.unavailable?.has(w.snapshot.address)) {
+      w.status = "excluded";
+      w.reason = "candles_unavailable";
+      unavailable.push(w);
+      continue;
+    }
+    const { estimate, candleCount, lastCandleEnd } = estimatePool(input.candles.get(w.snapshot.address) ?? [], now, engine);
     w.candleCount = candleCount;
+    if (lastCandleEnd !== null && (newestCandleEnd === null || lastCandleEnd > newestCandleEnd)) newestCandleEnd = lastCandleEnd;
     if (estimate === null) {
       w.reason = "too_few_candles";
       continue;
@@ -408,6 +578,21 @@ export function runGuards(input: GuardInput): Evaluation {
       continue;
     }
     passedStep3.push(w);
+  }
+
+  // Freshness of the candles: some candidate traded within MAX_CANDLE_AGE_SECS of the window end.
+  if (engine === 1) {
+    delete guards.dataFreshness;
+  } else if (newestCandleEnd === null) {
+    guards.dataFreshness = { status: "skipped", detail: "no candidate pool has a candle in the window" };
+  } else {
+    const age = windowEnd - newestCandleEnd;
+    const detail = `newest completed candle ended ${age} s before the window end (limit ${MAX_CANDLE_AGE_SECS} s)`;
+    if (age > MAX_CANDLE_AGE_SECS) {
+      guards.dataFreshness = { status: "fail", detail };
+      return finish("rejected", "stale_data", "The newest market data is too old to price from.");
+    }
+    guards.dataFreshness = { status: "pass", detail };
   }
 
   // Step 5: guard 2.
@@ -426,14 +611,16 @@ export function runGuards(input: GuardInput): Evaluation {
     w.status = "used";
   }
   const used = passedStep3.filter((w) => w.status === "used");
-  const excluded = passedStep3.filter((w) => w.status === "excluded");
+  // Pools whose candles could not be read count as excluded: skipping them must never make a token easier to sign.
+  const excluded = [...unavailable, ...passedStep3.filter((w) => w.status === "excluded")];
+  const considered = [...unavailable, ...passedStep3];
   const reserveOf = (ws: WorkingPool[]) => sum(ws.map((w) => w.snapshot.reserveUsd!));
 
-  if (passedStep3.length === 0) {
+  if (considered.length === 0) {
     guards.guard2Deviation = { status: "skipped", detail: "no pool has a candle estimate" };
   } else {
-    const share = div(reserveOf(excluded), reserveOf(passedStep3));
-    const detail = `${excluded.length} of ${passedStep3.length} pools excluded, holding ${pct(share)} of reserves (limit ${pct(T.maxExcludedShare)})`;
+    const share = div(reserveOf(excluded), reserveOf(considered));
+    const detail = `${excluded.length} of ${plural(considered.length, "pool")} excluded, holding ${pct(share)} of reserves (limit ${pct(T.maxExcludedShare)})`;
     if (gt(share, T.maxExcludedShare)) {
       guards.guard2Deviation = { status: "fail", detail };
       return finish("rejected", "guard2_excluded_share", "Pools disagreeing with their own recent trading hold most of the liquidity.");
@@ -443,7 +630,7 @@ export function runGuards(input: GuardInput): Evaluation {
 
   // Step 6: guard 1.
   const liquidity = reserveOf(used);
-  const liquidityDetail = `${usd(liquidity)} across ${used.length} pools (minimum ${usd(T.minLiquidity)})`;
+  const liquidityDetail = `${formatUsd(liquidity)} across ${plural(used.length, "pool")} (minimum ${formatUsd(T.minLiquidity)})`;
   if (lt(liquidity, T.minLiquidity)) {
     guards.guard1Liquidity = { status: "fail", detail: liquidityDetail };
     return finish("rejected", "guard1_liquidity", "Not enough qualifying liquidity to price this token safely.");

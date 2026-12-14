@@ -11,10 +11,20 @@ $0.001963 at 08:13 UTC, with about $185,000 traded in that minute, and kept
 rising to $0.0038 by 08:18. Check it on
 [GeckoTerminal](https://www.geckoterminal.com/solana/pools/A6KHMiFzn9AM7VKBtVP4fZNY9bCo2jP63R9dphaW1vrq).
 
-- Run 1, 08:03 UTC: all guards pass; the price signer would sign.
-- Run 2, 08:13 UTC: the PumpSwap pool's close is 210.6% above its 30-minute
-  estimate and the Meteora pool's 208.1%; both are excluded and guard 2
-  refuses the token.
+Each run replays one minute as the live signer would have evaluated it the
+moment that minute closed: the live price is the minute's close, and the
+estimate uses the 30 completed minutes up to then, that minute included, each
+minute's weight capped at 3 times the median minute volume. Nothing after the
+evaluation moment is read.
+
+- Run 1, the 08:03 minute (evaluated 08:04:00 UTC): all guards pass; the
+  price signer would sign at $0.000625138 (two pools, $416,782.59 of
+  reserves).
+- Run 2, the 08:13 minute (evaluated 08:14:00 UTC): the PumpSwap pool's close
+  is 173.0% above its 30-minute estimate and the Meteora pool's
+  165.8%; both are excluded and guard 2 refuses the token. Without the
+  weight cap, the spike minute's own volume would have dragged the estimate
+  up and cut the PumpSwap gap to 53.4%.
 
 Punch is a Token-2022 token with metadata extensions only, so the token rules
 of the program's token2022 build apply (`token2022Build: true`).
@@ -49,6 +59,7 @@ Re-record (writes this file and prints both outcomes):
     cd scripts
     pnpm record-replay --mint <mint> --pool <pool> --spike <unix> --out ../packages/core/fixtures/pump-replay/recording.json [--token2022]
 
+`packages/core/test/pump-replay.test.ts` pins both runs' numbers;
 `app/test/replay.test.ts` asserts run 1 would sign and run 2 is refused by
 guard 2, and that nothing reachable from the replay route or page can sign
 (spec S13).

@@ -1,4 +1,7 @@
 /**
+ * TEST HELPER, not used by the app or the signer (which produce prices as
+ * exact ratios in guards.ts). Kept for the shared test vectors.
+ *
  * Price encoding: a decimal string to price_usd_e18 (USD per whole token x
  * 10^18), truncated toward zero. Exact: the digits are parsed into a bigint and
  * shifted, so no value ever passes through a JavaScript number.
@@ -7,8 +10,8 @@
  * forms CoinGecko and decimal libraries produce. Rejects signs, whitespace,
  * separators, NaN, Infinity and hex. Mirrored by scripts/gen_test_vectors.py.
  */
-import { CodedError } from "./errors";
-import { MAX_PRICE_E18 } from "./onchain";
+import { CodedError } from "../src/errors";
+import { MAX_PRICE_E18 } from "../src/onchain";
 
 export type PriceErrorCode = "InvalidPrice" | "ZeroPrice" | "PriceTooHigh";
 

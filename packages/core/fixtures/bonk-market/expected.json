@@ -9,7 +9,7 @@
       "status": "used",
       "reason": null,
       "candleCount": 23,
-      "estimateUsdE18": "1896220363740"
+      "estimateUsdE18": "1895284134177"
     },
     {
       "address": "31p1hptjhFo6ZD8oBqkfutNXQKGGPyi7YcEAfsyKW777",
@@ -23,12 +23,12 @@
       "status": "used",
       "reason": null,
       "candleCount": 6,
-      "estimateUsdE18": "1899689072703"
+      "estimateUsdE18": "1895739014101"
     }
   ],
-  "priceUsdE18": "1897047900778",
+  "priceUsdE18": "1895392655817",
   "liquidityUsdCents": "24027809",
   "poolCount": 2,
   "flags": 0,
-  "poolsHashHex": "9a560e2c6588cb73b90aa1f13e5dccb707348e1c8bf94cd90f49973aeac089f7"
+  "poolsHashHex": "b9adb8b8a47bfd6eacf3ec33c55e91d491d1b3ba00e56dc14c48ed3150d458a3"
 }

@@ -4,7 +4,6 @@ export * from "./onchain";
 export * from "./base58";
 export * from "./errors";
 export * from "./math";
-export * from "./price";
 export * from "./pools";
 export * from "./message";
 export * from "./decimal";

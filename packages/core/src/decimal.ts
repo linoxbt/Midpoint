@@ -44,7 +44,6 @@ export function ratio(n: bigint, d: bigint = 1n): Ratio {
 }
 
 export const ZERO: Ratio = { n: 0n, d: 1n };
-export const ONE: Ratio = { n: 1n, d: 1n };
 
 /**
  * Parses a base-10 decimal, plain or scientific ("0.00042", "4.2e-4",
@@ -108,8 +107,6 @@ export function cmp(a: Ratio, b: Ratio): -1 | 0 | 1 {
 
 export const lt = (a: Ratio, b: Ratio): boolean => cmp(a, b) < 0;
 export const gt = (a: Ratio, b: Ratio): boolean => cmp(a, b) > 0;
-export const gte = (a: Ratio, b: Ratio): boolean => cmp(a, b) >= 0;
-export const isZero = (a: Ratio): boolean => a.n === 0n;
 export const isPositive = (a: Ratio): boolean => a.n > 0n;
 
 export function sum(values: readonly Ratio[]): Ratio {

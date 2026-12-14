@@ -23,6 +23,8 @@ import { TakeCheckError } from "@/lib/take";
 import { logsOf, sendInstructions } from "@/lib/tx";
 import { useNow } from "@/lib/use-now";
 
+import { Verification } from "./verification";
+
 function utc(secs: bigint | number): string {
   return new Date(Number(secs) * 1000).toISOString().replace("T", " ").slice(0, 16) + " UTC";
 }
@@ -188,7 +190,10 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
       </header>
 
       {bid.status === "Settled" ? (
-        <FilledSummary bid={bid} ticketId={ticketId} symbol={symbol} />
+        <>
+          <FilledSummary bid={bid} ticketId={ticketId} symbol={symbol} />
+          <Verification address={address} bid={bid} cfg={cfg} knownSignature={lastTx} />
+        </>
       ) : bid.status === "Cancelled" ? (
         <div className="max-w-2xl space-y-2">
           <p>The buyer cancelled this request and the escrowed USDC went back to them. Nothing was traded.</p>

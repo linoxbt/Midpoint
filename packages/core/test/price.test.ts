@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { MAX_PRICE_E18 } from "../src/onchain";
-import { PriceError, e18ToDecimalString, priceToE18 } from "../src/price";
+import { PriceError, e18ToDecimalString, priceToE18 } from "./price-encoding";
 import { mathVectors } from "./vectors";
 
 describe("priceToE18", () => {

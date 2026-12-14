@@ -19,9 +19,9 @@ export const GUARDS = {
   MIN_POOL_AGE_SECS: 1_800,
   /** Estimate window. Also hardcoded on-chain (WINDOW_SECS). */
   WINDOW_SECS: 1_800,
-  /** Pool eligibility: minimum 1-minute candles with volume > 0 in the window. */
+  /** Pool eligibility: minimum completed 1-minute candles with volume > 0 in the window. */
   MIN_CANDLES: 5,
-  /** API budget cap: at most this many candidate pools, largest reserves first. */
+  /** API budget cap: at most this many candidate pools, picked alternately by reserve and 24-hour volume (guards.ts). */
   MAX_POOLS: 5,
   /** Guard 2: exclude a pool when |live - estimate| / estimate exceeds this. */
   MAX_POOL_DEVIATION: "0.08",
@@ -32,14 +32,14 @@ export const GUARDS = {
 } as const satisfies Record<string, number | DecimalString>;
 
 export const ATTESTATION = {
-  /** Lifetime of a signed price. The on-chain maximum is also 180 s. */
+  /** Lifetime of a signed price. Must not exceed the on-chain maximum, MAX_ATTESTATION_TTL_SECS in ./onchain.ts (checked when signing). */
   TTL_SECS: 180,
   /** Method id written into the message: 1 = volume-weighted candle estimate, 30 x 1-minute. */
   METHOD_CANDLE_ESTIMATE: 1,
 } as const;
 
 export const CACHE = {
-  /** Upstream response cache per URL (CoinGecko, RPC reads). */
+  /** Upstream response cache per URL, for CoinGecko responses. RPC reads are not cached. */
   UPSTREAM_TTL_SECS: 15,
   /** Jupiter quotes: the free tier allows 1 request per second. */
   JUPITER_QUOTE_TTL_SECS: 10,

@@ -67,7 +67,7 @@ export const CHART_AFTER_SECS = 25 * 60;
 export const CALM_OFFSET_SECS = 10 * 60;
 
 /** Mainnet token rules for a replay under the given program build. */
-export function replayMintRules(token2022Build: boolean): MintRuleOptions {
+function replayMintRules(token2022Build: boolean): MintRuleOptions {
   return { usdcMint: CLUSTER_INFO["mainnet-beta"].usdcMint, token2022Enabled: token2022Build };
 }
 

@@ -12,7 +12,6 @@
     "./base58": "./src/base58.ts",
     "./errors": "./src/errors.ts",
     "./math": "./src/math.ts",
-    "./price": "./src/price.ts",
     "./pools": "./src/pools.ts",
     "./message": "./src/message.ts",
     "./decimal": "./src/decimal.ts",
