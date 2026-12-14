@@ -10,10 +10,13 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a run on main: every commit there keeps its own result.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 env:
   SOLANA_VERSION: "4.1.2"
+  # sha256 of solana-release-x86_64-unknown-linux-gnu.tar.bz2 for SOLANA_VERSION.
+  SOLANA_SHA256: "5991d027a686eb419a709a479178b33eb83501e8a2bfbf599a81a286bfcbf770"
   ANCHOR_VERSION: "1.2.2"
   GITLEAKS_VERSION: "8.30.0"
   GITLEAKS_SHA256: "79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e"
@@ -25,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain from rust-toolchain.toml
         run: |
@@ -33,11 +36,11 @@ jobs:
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
           rustup show active-toolchain
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Cache Solana CLI and platform tools
         id: solana-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.local/share/solana
@@ -46,11 +49,20 @@ jobs:
 
       - name: Install Solana CLI
         if: steps.solana-cache.outputs.cache-hit != 'true'
-        run: sh -c "$(curl -sSfL https://release.anza.xyz/v${SOLANA_VERSION}/install)"
+        # The release archive from GitHub, checked against a pinned SHA-256,
+        # instead of piping the installer script into a shell.
+        run: |
+          tarball="solana-release-x86_64-unknown-linux-gnu.tar.bz2"
+          curl -sSfLO "https://github.com/anza-xyz/agave/releases/download/v${SOLANA_VERSION}/${tarball}"
+          echo "${SOLANA_SHA256}  ${tarball}" | sha256sum --check --strict
+          dest="$HOME/.local/share/solana/install/releases/${SOLANA_VERSION}"
+          mkdir -p "$dest"
+          tar -xjf "${tarball}" -C "$dest"
+          ln -sfn "$dest/solana-release" "$HOME/.local/share/solana/install/active_release"
 
       - name: Cache anchor-cli
         id: anchor-cache
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/anchor
           key: anchor-cli-${{ runner.os }}-${{ env.ANCHOR_VERSION }}
@@ -132,11 +144,11 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://postgres:ci-only@localhost:5432/postgres
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: pnpm/action-setup@v6
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -172,7 +184,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 

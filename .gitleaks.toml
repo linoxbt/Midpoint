@@ -29,10 +29,25 @@ regex = '''(?i)(?:coingecko|x-cg-pro-api-key)[\w-]*\s*[:=]\s*["']?(CG-[A-Za-z0-9
 secretGroup = 1
 keywords = ["cg-"]
 
+# The ATTESTER_SEED env var: a base64-encoded 32-byte Ed25519 seed (44
+# characters ending in "="). Production signers use it instead of a key file.
+[[rules]]
+id = "attester-seed"
+description = "Base64 Ed25519 seed for the attester"
+regex = '''(?i)(?:attester_seed|attesterSeed)\s*[:=]\s*["']?([A-Za-z0-9+/]{43}=)["']?'''
+secretGroup = 1
+keywords = ["attester_seed", "attesterseed"]
+
+# Placeholder values anywhere. .env.example is scanned like every other file:
+# only these placeholder strings are allowed in it, never real values.
 [[allowlists]]
-description = "Placeholders and lock files"
+description = "Placeholder values"
 regexes = ['''REPLACE_ME''', '''REPLACE_WITH_PROGRAM_ID''']
-paths = ['''\.env\.example$''', '''pnpm-lock\.yaml$''', '''Cargo\.lock$''']
+
+# Lock files hold integrity hashes that look like secrets.
+[[allowlists]]
+description = "Lock files"
+paths = ['''(^|/)pnpm-lock\.yaml$''', '''(^|/)Cargo\.lock$''']
 
 # A Solana mint address is public. The generic rule flags it because the field
 # name contains "token". Scoped to that rule and to 32-44 base58 characters
