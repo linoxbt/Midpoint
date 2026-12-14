@@ -10,9 +10,18 @@ use anchor_lang::prelude::*;
 // ---------------------------------------------------------------------------
 
 /// Maximum lifetime of an attestation (expires_at - issued_at), in seconds.
-pub const MAX_ATTESTATION_TTL_SECS: i64 = 180;
+pub const MAX_ATTESTATION_TTL_SECS: i64 = 60;
 /// How far issued_at may sit ahead of the on-chain clock, in seconds.
 pub const MAX_FUTURE_SKEW_SECS: i64 = 30;
+/// How far issued_at may sit behind the on-chain clock, in seconds. Bounds
+/// how long a signed price can be held as a free option, whatever its TTL.
+pub const MAX_ATTESTATION_AGE_SECS: i64 = 60;
+/// Smallest combined liquidity an attestation may report, in US cents
+/// ($50,000; the signer's MIN_TOTAL_LIQUIDITY_USD in packages/core/src/config.ts).
+pub const MIN_LIQUIDITY_USD_CENTS: u64 = 5_000_000;
+/// Delay between `set_config` naming a new attester and that key becoming
+/// the one `take` and `fill_bid` accept, in seconds (1 hour, every cluster).
+pub const ATTESTER_ROTATION_DELAY_SECS: i64 = 3_600;
 /// Maximum seller discount to the reference price, in basis points.
 pub const MAX_DISCOUNT_BPS: u16 = 5_000;
 /// Maximum lifetime of a deal, in seconds (7 days).
@@ -91,6 +100,9 @@ pub use cluster::{GENESIS_HASH, USDC_MINT};
 // Invariants between limits, checked at compile time so a bad edit fails the build.
 const _: () = assert!(MAX_FUTURE_SKEW_SECS > 0);
 const _: () = assert!(MAX_ATTESTATION_TTL_SECS > MAX_FUTURE_SKEW_SECS);
+const _: () = assert!(MAX_ATTESTATION_AGE_SECS > 0);
+const _: () = assert!(MAX_ATTESTATION_TTL_SECS <= MAX_ATTESTATION_AGE_SECS + MAX_FUTURE_SKEW_SECS);
+const _: () = assert!(ATTESTER_ROTATION_DELAY_SECS > MAX_ATTESTATION_TTL_SECS);
 const _: () = assert!(MAX_DISCOUNT_BPS as u32 <= BPS_DENOMINATOR);
 const _: () = assert!(MESSAGE_LEN == 232);
 

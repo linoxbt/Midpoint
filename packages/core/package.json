@@ -25,6 +25,7 @@
     "./attest": "./src/attest.ts",
     "./pda": "./src/pda.ts",
     "./instructions": "./src/instructions.ts",
+    "./admin-instructions": "./src/admin-instructions.ts",
     "./settlement": "./src/settlement.ts",
     "./fixture-market": "./src/fixture-market.ts",
     "./replay": "./src/replay.ts",

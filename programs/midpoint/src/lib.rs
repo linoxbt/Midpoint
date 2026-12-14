@@ -10,10 +10,8 @@
 //! token at a discount, and a seller fills it at an attested price with
 //! `fill_bid`, under the same signature and timing rules as `take`.
 //!
-//! Build features: exactly one of `mainnet`, `devnet`, `localnet` (default),
-//! plus optional `token2022`.
-
-#![allow(unexpected_cfgs)]
+//! Build features: exactly one of `mainnet`, `devnet`, `localnet` (there is
+//! no default: a build that names none fails), plus optional `token2022`.
 
 pub mod attestation;
 pub mod constants;
@@ -36,8 +34,8 @@ pub use state::*;
 
 #[cfg(not(any(feature = "mainnet", feature = "devnet", feature = "localnet")))]
 compile_error!(
-    "enable exactly one cluster feature: mainnet, devnet or localnet \
-     (deploy builds: --no-default-features --features devnet|mainnet)"
+    "enable exactly one cluster feature: --features localnet (tests), \
+     --features devnet or --features mainnet"
 );
 
 #[cfg(any(
@@ -45,10 +43,7 @@ compile_error!(
     all(feature = "mainnet", feature = "localnet"),
     all(feature = "devnet", feature = "localnet"),
 ))]
-compile_error!(
-    "cluster features mainnet, devnet and localnet are mutually exclusive \
-     (did you forget --no-default-features?)"
-);
+compile_error!("cluster features mainnet, devnet and localnet are mutually exclusive");
 
 declare_id!("8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC");
 
@@ -65,7 +60,9 @@ pub mod midpoint {
         instructions::handle_initialize_config(ctx, attester, usdc_mint)
     }
 
-    /// Admin only: rotate the attester, pause or unpause, hand over the admin role.
+    /// Admin only: schedule an attester rotation (active after
+    /// `ATTESTER_ROTATION_DELAY_SECS`), pause or unpause at once, propose a
+    /// new admin (who must `accept_admin`).
     pub fn set_config(
         ctx: Context<SetConfig>,
         attester: Option<Pubkey>,
@@ -73,6 +70,17 @@ pub mod midpoint {
         admin: Option<Pubkey>,
     ) -> Result<()> {
         instructions::handle_set_config(ctx, attester, paused, admin)
+    }
+
+    /// The admin proposed by `set_config` takes over.
+    pub fn accept_admin(ctx: Context<AcceptAdmin>) -> Result<()> {
+        instructions::handle_accept_admin(ctx)
+    }
+
+    /// Admin only: grows a Config written by an earlier version to the
+    /// current layout. Idempotent.
+    pub fn migrate_config(ctx: Context<MigrateConfig>) -> Result<()> {
+        instructions::handle_migrate_config(ctx)
     }
 
     /// The seller escrows `token_amount` and sets a minimum USDC price.

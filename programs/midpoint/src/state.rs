@@ -5,18 +5,66 @@
 use anchor_lang::prelude::*;
 
 /// Global configuration. PDA seeds: [b"config"].
+///
+/// The first five fields are the original (98-byte) layout; the rotation
+/// fields after `bump` were appended, so a decoder of the old layout still
+/// reads the prefix. `migrate_config` grows an old account in place.
 #[account]
 #[derive(InitSpace)]
 pub struct Config {
-    /// Can pause the program and rotate the attester. Cannot move funds.
+    /// Can pause the program and schedule attester rotations. Cannot move funds.
     pub admin: Pubkey,
-    /// Ed25519 key whose signatures `take` and `fill_bid` accept. Only ever compared
-    /// against signed bytes; never an authority over any account.
+    /// Ed25519 key whose signatures `take` and `fill_bid` accept, until a
+    /// scheduled rotation activates (see `active_attester`). Only ever
+    /// compared against signed bytes; never an authority over any account.
     pub attester: Pubkey,
     /// MUST equal the cluster constant `USDC_MINT`.
     pub usdc_mint: Pubkey,
     pub paused: bool,
     pub bump: u8,
+    /// Attester that takes over at `attester_activates_at`; the default
+    /// (all-zero) key when no rotation is scheduled.
+    pub pending_attester: Pubkey,
+    /// Clock::unix_timestamp from which `pending_attester` is the active
+    /// attester; 0 when no rotation is scheduled.
+    pub attester_activates_at: i64,
+    /// Key that may complete an admin handover with `accept_admin`; the
+    /// default key when none is proposed.
+    pub pending_admin: Pubkey,
+}
+
+/// Size of a Config account written before the rotation fields existed,
+/// including the 8-byte discriminator.
+pub const CONFIG_V1_LEN: usize = 8 + 32 * 3 + 1 + 1;
+
+impl Config {
+    /// The attester whose signatures settle trades at `now`: the scheduled
+    /// one once its activation time has come, else the current one.
+    pub fn active_attester(&self, now: i64) -> Pubkey {
+        if self.has_pending_attester() && now >= self.attester_activates_at {
+            self.pending_attester
+        } else {
+            self.attester
+        }
+    }
+
+    pub fn has_pending_attester(&self) -> bool {
+        self.pending_attester != Pubkey::default()
+    }
+
+    /// Makes a rotation whose time has come permanent: `attester` becomes the
+    /// active key and the schedule is cleared. Does nothing otherwise.
+    pub fn promote_attester(&mut self, now: i64) {
+        if self.has_pending_attester() && now >= self.attester_activates_at {
+            self.attester = self.pending_attester;
+            self.clear_pending_attester();
+        }
+    }
+
+    pub fn clear_pending_attester(&mut self) {
+        self.pending_attester = Pubkey::default();
+        self.attester_activates_at = 0;
+    }
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, Clone, Copy, PartialEq, Eq, Debug, InitSpace)]
@@ -110,8 +158,52 @@ mod tests {
 
     #[test]
     fn config_layout_size_is_pinned() {
-        assert_eq!(Config::INIT_SPACE, 32 * 3 + 1 + 1);
-        assert_eq!(Config::INIT_SPACE, 98);
+        let v1 = 32 * 3 + 1 + 1;
+        assert_eq!(v1, 98);
+        assert_eq!(CONFIG_V1_LEN, DISCRIMINATOR_LEN + v1);
+        // Appended: pending_attester, attester_activates_at, pending_admin.
+        assert_eq!(Config::INIT_SPACE, v1 + 32 + 8 + 32);
+        assert_eq!(Config::INIT_SPACE, 170);
+    }
+
+    fn config(pending: Pubkey, at: i64) -> Config {
+        Config {
+            admin: Pubkey::new_unique(),
+            attester: Pubkey::new_from_array([1; 32]),
+            usdc_mint: Pubkey::new_unique(),
+            paused: false,
+            bump: 255,
+            pending_attester: pending,
+            attester_activates_at: at,
+            pending_admin: Pubkey::default(),
+        }
+    }
+
+    #[test]
+    fn active_attester_switches_at_the_activation_time() {
+        let next = Pubkey::new_from_array([2; 32]);
+        let c = config(next, 1_000);
+        assert_eq!(c.active_attester(999), c.attester);
+        assert_eq!(c.active_attester(1_000), next);
+        assert_eq!(c.active_attester(i64::MAX), next);
+        // Nothing scheduled: the current key, whatever the time.
+        let idle = config(Pubkey::default(), 0);
+        assert_eq!(idle.active_attester(i64::MAX), idle.attester);
+    }
+
+    #[test]
+    fn promote_attester_only_after_the_activation_time() {
+        let next = Pubkey::new_from_array([2; 32]);
+        let mut c = config(next, 1_000);
+        c.promote_attester(999);
+        assert_eq!(
+            (c.attester, c.pending_attester),
+            (Pubkey::new_from_array([1; 32]), next)
+        );
+        c.promote_attester(1_000);
+        assert_eq!(c.attester, next);
+        assert_eq!(c.pending_attester, Pubkey::default());
+        assert_eq!(c.attester_activates_at, 0);
     }
 
     #[test]
@@ -149,7 +241,7 @@ mod tests {
     #[test]
     fn deal_rent_size_includes_discriminator() {
         assert_eq!(DISCRIMINATOR_LEN + Deal::INIT_SPACE, 280);
-        assert_eq!(DISCRIMINATOR_LEN + Config::INIT_SPACE, 106);
+        assert_eq!(DISCRIMINATOR_LEN + Config::INIT_SPACE, 178);
     }
 
     #[test]

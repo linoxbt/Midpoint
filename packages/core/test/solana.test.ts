@@ -6,8 +6,11 @@ import { describe, expect, it } from "vitest";
 import {
   type AccountData,
   accountDiscriminator,
+  activeAttester,
   base64ToBytes,
   checkMintRules,
+  CONFIG_LEN,
+  CONFIG_V1_LEN,
   decodeBid,
   decodeConfig,
   decodeDeal,
@@ -39,7 +42,16 @@ const fixtures = JSON.parse(
   }>[];
   deals: Fixture<Record<string, unknown>>[];
   bids: Fixture<Record<string, unknown>>[];
-  config: Fixture<Record<string, unknown>>;
+  config: Fixture<{
+    admin: string;
+    attester: string;
+    usdcMint: string;
+    paused: boolean;
+    bump: number;
+    pendingAttester: string;
+    attesterActivatesAt: string;
+    pendingAdmin: string;
+  }>;
 };
 
 function account(f: Fixture<unknown>): AccountData {
@@ -163,7 +175,39 @@ describe("decodeDeal and decodeConfig match the program", () => {
 
   it("config", () => {
     const c = decodeConfig(base64ToBytes(fixtures.config.dataBase64));
-    expect(c).toEqual(fixtures.config.expected);
+    const e = fixtures.config.expected;
+    expect(c).toEqual({
+      admin: e.admin,
+      attester: e.attester,
+      usdcMint: e.usdcMint,
+      paused: e.paused,
+      bump: e.bump,
+      pendingAttester: e.pendingAttester,
+      attesterActivatesAt: BigInt(e.attesterActivatesAt),
+      pendingAdmin: e.pendingAdmin,
+    });
+    expect(c.pendingAttester).not.toBeNull();
+    expect(c.pendingAdmin).not.toBeNull();
+  });
+
+  it("config created before migrate_config decodes with nothing pending", () => {
+    const full = base64ToBytes(fixtures.config.dataBase64);
+    expect(full.length).toBe(CONFIG_LEN);
+    const c = decodeConfig(full.subarray(0, CONFIG_V1_LEN));
+    expect(c).toMatchObject({ admin: fixtures.config.expected.admin, attester: fixtures.config.expected.attester });
+    expect(c.pendingAttester).toBeNull();
+    expect(c.attesterActivatesAt).toBe(0n);
+    expect(c.pendingAdmin).toBeNull();
+    expect(activeAttester(c, 10n ** 12n)).toBe(c.attester);
+  });
+
+  it("activeAttester switches at the activation time, like Config::active_attester", () => {
+    const c = decodeConfig(base64ToBytes(fixtures.config.dataBase64));
+    const at = c.attesterActivatesAt;
+    expect(activeAttester(c, at - 1n)).toBe(c.attester);
+    expect(activeAttester(c, at)).toBe(c.pendingAttester);
+    expect(activeAttester(c, Number(at) + 1)).toBe(c.pendingAttester);
+    expect(activeAttester({ ...c, pendingAttester: null }, at + 1n)).toBe(c.attester);
   });
 
   it("rejects the wrong account type and truncated data", () => {

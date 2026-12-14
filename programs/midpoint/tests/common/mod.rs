@@ -27,8 +27,8 @@ use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 use litesvm::LiteSVM;
 use midpoint::attestation::{build_bid_message, build_message, encode_message, AttestationArgs};
 use midpoint::constants::{
-    BID_SEED, BID_VAULT_SEED, CONFIG_SEED, DEAL_SEED, METHOD_CANDLE_ESTIMATE, USDC_DECIMALS,
-    USDC_MINT, VAULT_SEED, WINDOW_SECS,
+    BID_SEED, BID_VAULT_SEED, CONFIG_SEED, DEAL_SEED, MAX_ATTESTATION_TTL_SECS,
+    METHOD_CANDLE_ESTIMATE, USDC_DECIMALS, USDC_MINT, VAULT_SEED, WINDOW_SECS,
 };
 use midpoint::errors::MidpointError;
 use midpoint::state::{Bid, Config, Deal};
@@ -144,6 +144,11 @@ pub fn assert_anchor_err(res: &TxResult, e: AnchorErrorCode) {
     assert_code(res, anchor_code(e), &format!("{e:?}"));
 }
 
+/// SPL Token's `TokenError::InsufficientFunds`, returned by its transfer.
+pub const SPL_INSUFFICIENT_FUNDS: u32 = 1;
+/// The System Program's `SystemError::AccountAlreadyInUse`.
+pub const SYSTEM_ACCOUNT_IN_USE: u32 = 0;
+
 #[track_caller]
 pub fn assert_code(res: &TxResult, expected: u32, name: &str) {
     assert_eq!(
@@ -180,7 +185,7 @@ impl Env {
     /// `admin`, and the USDC mint in place, but no config yet.
     pub fn uninitialized() -> Self {
         let mut svm = LiteSVM::new();
-        let so = read_so(&midpoint_so_path(), "anchor build");
+        let so = read_so(&midpoint_so_path(), "anchor build -- --features localnet");
         svm.add_program(midpoint::ID, &so).expect("midpoint loads");
 
         let admin = Keypair::new();
@@ -360,6 +365,85 @@ impl Env {
             .data(),
         };
         self.send(&[ix], &[signer])
+    }
+
+    pub fn accept_admin(&mut self, signer: &Keypair) -> TxResult {
+        let ix = Instruction {
+            program_id: midpoint::ID,
+            accounts: midpoint::accounts::AcceptAdmin {
+                new_admin: signer.pubkey(),
+                config: config_pda(),
+            }
+            .to_account_metas(None),
+            data: midpoint::instruction::AcceptAdmin {}.data(),
+        };
+        self.send(&[ix], &[signer])
+    }
+
+    pub fn migrate_config(&mut self, signer: &Keypair) -> TxResult {
+        let ix = Instruction {
+            program_id: midpoint::ID,
+            accounts: midpoint::accounts::MigrateConfig {
+                admin: signer.pubkey(),
+                config: config_pda(),
+                system_program: anchor_lang::system_program::ID,
+            }
+            .to_account_metas(None),
+            data: midpoint::instruction::MigrateConfig {}.data(),
+        };
+        self.send(&[ix], &[signer])
+    }
+
+    /// Writes a raw account (any owner, any data), rent-exempt.
+    pub fn write_account(&mut self, address: Pubkey, owner: Pubkey, data: Vec<u8>) {
+        let lamports = self.svm.minimum_balance_for_rent_exemption(data.len());
+        self.svm
+            .set_account(
+                address,
+                Account {
+                    lamports,
+                    data,
+                    owner,
+                    executable: false,
+                    rent_epoch: 0,
+                },
+            )
+            .unwrap();
+    }
+
+    /// Copies an account's data and owner to a fresh address: same bytes,
+    /// wrong address (fails seeds and address constraints only).
+    pub fn clone_to_new_address(&mut self, src: &Pubkey) -> Pubkey {
+        let a = self.svm.get_account(src).expect("source exists");
+        let key = Pubkey::new_unique();
+        self.svm.set_account(key, a).unwrap();
+        key
+    }
+
+    /// A token account written directly: any owning program, any mint and
+    /// authority, so a test can break exactly one token constraint.
+    pub fn fake_token_account(
+        &mut self,
+        program: Pubkey,
+        mint: Pubkey,
+        authority: Pubkey,
+        amount: u64,
+    ) -> Pubkey {
+        let state = spl_token::state::Account {
+            mint,
+            owner: authority,
+            amount,
+            delegate: None.into(),
+            state: spl_token::state::AccountState::Initialized,
+            is_native: None.into(),
+            delegated_amount: 0,
+            close_authority: None.into(),
+        };
+        let mut data = vec![0u8; spl_token::state::Account::LEN];
+        spl_token::state::Account::pack(state, &mut data).unwrap();
+        let key = Pubkey::new_unique();
+        self.write_account(key, program, data);
+        key
     }
 
     pub fn pause(&mut self, paused: bool) {
@@ -554,20 +638,31 @@ impl Env {
     // -----------------------------------------------------------------------
 
     pub fn create_deal_ix(&self, d: &DealSetup, p: &DealParams) -> Instruction {
+        self.create_deal_ix_with(d, p, |_| {})
+    }
+
+    /// `create_deal` with the account list edited by `edit`.
+    pub fn create_deal_ix_with(
+        &self,
+        d: &DealSetup,
+        p: &DealParams,
+        edit: impl FnOnce(&mut midpoint::accounts::CreateDeal),
+    ) -> Instruction {
         let deal = deal_pda(&d.seller.pubkey(), p.deal_id);
+        let mut accounts = midpoint::accounts::CreateDeal {
+            seller: d.seller.pubkey(),
+            config: config_pda(),
+            deal,
+            token_mint: d.mint.key,
+            vault: vault_pda(&deal),
+            seller_token_account: d.seller_tokens,
+            token_program: d.mint.program,
+            system_program: anchor_lang::system_program::ID,
+        };
+        edit(&mut accounts);
         Instruction {
             program_id: midpoint::ID,
-            accounts: midpoint::accounts::CreateDeal {
-                seller: d.seller.pubkey(),
-                config: config_pda(),
-                deal,
-                token_mint: d.mint.key,
-                vault: vault_pda(&deal),
-                seller_token_account: d.seller_tokens,
-                token_program: d.mint.program,
-                system_program: anchor_lang::system_program::ID,
-            }
-            .to_account_metas(None),
+            accounts: accounts.to_account_metas(None),
             data: midpoint::instruction::CreateDeal {
                 deal_id: p.deal_id,
                 token_amount: p.token_amount,
@@ -587,17 +682,29 @@ impl Env {
     }
 
     pub fn cancel_ix(&self, d: &DealSetup, deal: &Pubkey, signer: &Pubkey) -> Instruction {
+        let signer = *signer;
+        self.cancel_ix_with(d, deal, |a| a.seller = signer)
+    }
+
+    /// `cancel` by the seller, with the account list edited by `edit`.
+    pub fn cancel_ix_with(
+        &self,
+        d: &DealSetup,
+        deal: &Pubkey,
+        edit: impl FnOnce(&mut midpoint::accounts::Cancel),
+    ) -> Instruction {
+        let mut accounts = midpoint::accounts::Cancel {
+            seller: d.seller.pubkey(),
+            deal: *deal,
+            token_mint: d.mint.key,
+            vault: vault_pda(deal),
+            seller_token_account: d.seller_tokens,
+            token_program: d.mint.program,
+        };
+        edit(&mut accounts);
         Instruction {
             program_id: midpoint::ID,
-            accounts: midpoint::accounts::Cancel {
-                seller: *signer,
-                deal: *deal,
-                token_mint: d.mint.key,
-                vault: vault_pda(deal),
-                seller_token_account: d.seller_tokens,
-                token_program: d.mint.program,
-            }
-            .to_account_metas(None),
+            accounts: accounts.to_account_metas(None),
             data: midpoint::instruction::Cancel {}.data(),
         }
     }
@@ -616,24 +723,38 @@ impl Env {
         max_payment_usdc: u64,
         args: &AttestationArgs,
     ) -> Instruction {
+        self.take_ix_with(d, deal, b, max_payment_usdc, args, |_| {})
+    }
+
+    /// `take` with the account list edited by `edit`.
+    pub fn take_ix_with(
+        &self,
+        d: &DealSetup,
+        deal: &Pubkey,
+        b: &BuyerSetup,
+        max_payment_usdc: u64,
+        args: &AttestationArgs,
+        edit: impl FnOnce(&mut midpoint::accounts::Take),
+    ) -> Instruction {
+        let mut accounts = midpoint::accounts::Take {
+            buyer: b.buyer.pubkey(),
+            config: config_pda(),
+            deal: *deal,
+            seller: d.seller.pubkey(),
+            token_mint: d.mint.key,
+            vault: vault_pda(deal),
+            buyer_token_account: b.tokens,
+            usdc_mint: USDC_MINT,
+            buyer_usdc: b.usdc,
+            seller_usdc: d.seller_usdc,
+            token_program: d.mint.program,
+            usdc_token_program: spl_token::ID,
+            instructions: INSTRUCTIONS_SYSVAR,
+        };
+        edit(&mut accounts);
         Instruction {
             program_id: midpoint::ID,
-            accounts: midpoint::accounts::Take {
-                buyer: b.buyer.pubkey(),
-                config: config_pda(),
-                deal: *deal,
-                seller: d.seller.pubkey(),
-                token_mint: d.mint.key,
-                vault: vault_pda(deal),
-                buyer_token_account: b.tokens,
-                usdc_mint: USDC_MINT,
-                buyer_usdc: b.usdc,
-                seller_usdc: d.seller_usdc,
-                token_program: d.mint.program,
-                usdc_token_program: spl_token::ID,
-                instructions: INSTRUCTIONS_SYSVAR,
-            }
-            .to_account_metas(None),
+            accounts: accounts.to_account_metas(None),
             data: midpoint::instruction::Take {
                 max_payment_usdc,
                 args: args.clone(),
@@ -702,21 +823,32 @@ impl Env {
     }
 
     pub fn create_bid_ix(&self, s: &BidSetup, p: &BidParams) -> Instruction {
+        self.create_bid_ix_with(s, p, |_| {})
+    }
+
+    /// `create_bid` with the account list edited by `edit`.
+    pub fn create_bid_ix_with(
+        &self,
+        s: &BidSetup,
+        p: &BidParams,
+        edit: impl FnOnce(&mut midpoint::accounts::CreateBid),
+    ) -> Instruction {
         let bid = bid_pda(&s.buyer.pubkey(), p.bid_id);
+        let mut accounts = midpoint::accounts::CreateBid {
+            buyer: s.buyer.pubkey(),
+            config: config_pda(),
+            bid,
+            token_mint: s.mint.key,
+            usdc_mint: USDC_MINT,
+            vault: bid_vault_pda(&bid),
+            buyer_usdc: s.buyer_usdc,
+            usdc_token_program: spl_token::ID,
+            system_program: anchor_lang::system_program::ID,
+        };
+        edit(&mut accounts);
         Instruction {
             program_id: midpoint::ID,
-            accounts: midpoint::accounts::CreateBid {
-                buyer: s.buyer.pubkey(),
-                config: config_pda(),
-                bid,
-                token_mint: s.mint.key,
-                usdc_mint: USDC_MINT,
-                vault: bid_vault_pda(&bid),
-                buyer_usdc: s.buyer_usdc,
-                usdc_token_program: spl_token::ID,
-                system_program: anchor_lang::system_program::ID,
-            }
-            .to_account_metas(None),
+            accounts: accounts.to_account_metas(None),
             data: midpoint::instruction::CreateBid {
                 bid_id: p.bid_id,
                 token_amount: p.token_amount,
@@ -736,18 +868,30 @@ impl Env {
     }
 
     pub fn cancel_bid_ix(&self, s: &BidSetup, bid: &Pubkey, signer: &Pubkey) -> Instruction {
+        let signer = *signer;
+        self.cancel_bid_ix_with(s, bid, |a| a.buyer = signer)
+    }
+
+    /// `cancel_bid` by the buyer, with the account list edited by `edit`.
+    pub fn cancel_bid_ix_with(
+        &self,
+        s: &BidSetup,
+        bid: &Pubkey,
+        edit: impl FnOnce(&mut midpoint::accounts::CancelBid),
+    ) -> Instruction {
+        let mut accounts = midpoint::accounts::CancelBid {
+            buyer: s.buyer.pubkey(),
+            config: config_pda(),
+            bid: *bid,
+            vault: bid_vault_pda(bid),
+            usdc_mint: USDC_MINT,
+            buyer_usdc: s.buyer_usdc,
+            usdc_token_program: spl_token::ID,
+        };
+        edit(&mut accounts);
         Instruction {
             program_id: midpoint::ID,
-            accounts: midpoint::accounts::CancelBid {
-                buyer: *signer,
-                config: config_pda(),
-                bid: *bid,
-                vault: bid_vault_pda(bid),
-                usdc_mint: USDC_MINT,
-                buyer_usdc: s.buyer_usdc,
-                usdc_token_program: spl_token::ID,
-            }
-            .to_account_metas(None),
+            accounts: accounts.to_account_metas(None),
             data: midpoint::instruction::CancelBid {}.data(),
         }
     }
@@ -766,25 +910,39 @@ impl Env {
         min_proceeds_usdc: u64,
         args: &AttestationArgs,
     ) -> Instruction {
+        self.fill_bid_ix_with(s, bid, f, min_proceeds_usdc, args, |_| {})
+    }
+
+    /// `fill_bid` with the account list edited by `edit`.
+    pub fn fill_bid_ix_with(
+        &self,
+        s: &BidSetup,
+        bid: &Pubkey,
+        f: &FillerSetup,
+        min_proceeds_usdc: u64,
+        args: &AttestationArgs,
+        edit: impl FnOnce(&mut midpoint::accounts::FillBid),
+    ) -> Instruction {
+        let mut accounts = midpoint::accounts::FillBid {
+            seller: f.seller.pubkey(),
+            config: config_pda(),
+            bid: *bid,
+            buyer: s.buyer.pubkey(),
+            token_mint: s.mint.key,
+            vault: bid_vault_pda(bid),
+            seller_token_account: f.tokens,
+            buyer_token_account: s.buyer_tokens,
+            usdc_mint: USDC_MINT,
+            seller_usdc: f.usdc,
+            buyer_usdc: s.buyer_usdc,
+            token_program: s.mint.program,
+            usdc_token_program: spl_token::ID,
+            instructions: INSTRUCTIONS_SYSVAR,
+        };
+        edit(&mut accounts);
         Instruction {
             program_id: midpoint::ID,
-            accounts: midpoint::accounts::FillBid {
-                seller: f.seller.pubkey(),
-                config: config_pda(),
-                bid: *bid,
-                buyer: s.buyer.pubkey(),
-                token_mint: s.mint.key,
-                vault: bid_vault_pda(bid),
-                seller_token_account: f.tokens,
-                buyer_token_account: s.buyer_tokens,
-                usdc_mint: USDC_MINT,
-                seller_usdc: f.usdc,
-                buyer_usdc: s.buyer_usdc,
-                token_program: s.mint.program,
-                usdc_token_program: spl_token::ID,
-                instructions: INSTRUCTIONS_SYSVAR,
-            }
-            .to_account_metas(None),
+            accounts: accounts.to_account_metas(None),
             data: midpoint::instruction::FillBid {
                 min_proceeds_usdc,
                 args: args.clone(),
@@ -866,7 +1024,7 @@ impl Env {
             flags: 0,
             window_secs: WINDOW_SECS,
             issued_at: now,
-            expires_at: now + 120,
+            expires_at: now + MAX_ATTESTATION_TTL_SECS,
         }
     }
 }

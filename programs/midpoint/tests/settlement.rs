@@ -287,7 +287,7 @@ fn buyer_without_enough_usdc_reverts_everything() {
     let b = env.buyer_for(&d, 999 * USDC);
     let args = env.args(ONE_USD_E18);
     let res = env.take(&d, &deal, &b, 1_000 * USDC, &args);
-    assert!(res.is_err());
+    assert_code(&res, SPL_INSUFFICIENT_FUNDS, "InsufficientFunds");
     // Nothing moved.
     assert_eq!(env.token_balance(&b.usdc), 999 * USDC);
     assert_eq!(env.token_balance(&vault_pda(&deal)), amount);

@@ -4,7 +4,7 @@
 //! the same values from the same bytes.
 //!
 //! Regenerate with:
-//!   MIDPOINT_WRITE_FIXTURES=1 cargo test -p midpoint --features token2022 \
+//!   MIDPOINT_WRITE_FIXTURES=1 cargo test -p midpoint --features localnet,token2022 \
 //!     --test core_fixtures
 //! (needs target/deploy/midpoint-token2022.so). Without the variable this
 //! test only checks that the accounts can be built.
@@ -221,6 +221,12 @@ fn write_core_fixtures() {
     let args = env.args(ONE_USD_E18);
     assert_ok(&env.fill_bid(&s2, &filled_bid, &f2, 1_000 * USDC, &args));
 
+    // A rotation and an admin handover in flight, so the decoder sees every field set.
+    let admin = env.admin.insecure_clone();
+    let next_attester = Pubkey::new_from_array([7; 32]);
+    let next_admin = Pubkey::new_from_array([9; 32]);
+    assert_ok(&env.set_config(&admin, Some(next_attester), None, Some(next_admin)));
+
     let config = env.svm.get_account(&config_pda()).unwrap();
     let c = env.config();
     let doc = json!({
@@ -246,6 +252,9 @@ fn write_core_fixtures() {
                 "usdcMint": c.usdc_mint.to_string(),
                 "paused": c.paused,
                 "bump": c.bump,
+                "pendingAttester": c.pending_attester.to_string(),
+                "attesterActivatesAt": c.attester_activates_at.to_string(),
+                "pendingAdmin": c.pending_admin.to_string(),
             }
         }
     });

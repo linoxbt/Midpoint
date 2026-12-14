@@ -10,7 +10,10 @@ use anchor_lang::prelude::Pubkey;
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use common::*;
 use midpoint::attestation::offset;
-use midpoint::constants::{GENESIS_HASH, MESSAGE_LEN};
+use midpoint::constants::{
+    GENESIS_HASH, MAX_ATTESTATION_AGE_SECS, MAX_ATTESTATION_TTL_SECS, MESSAGE_LEN,
+    MIN_LIQUIDITY_USD_CENTS,
+};
 use midpoint::errors::MidpointError;
 use midpoint::state::DealStatus;
 use midpoint::AttestationArgs;
@@ -143,9 +146,10 @@ fn p6_take_args_differ_from_signed_price() {
 fn p7_attestation_expired() {
     let mut c = Case::new();
     let mut args = c.args();
-    args.expires_at = args.issued_at + 180;
+    // Shorter than the age limit, so expiry is what fails.
+    args.expires_at = args.issued_at + 30;
     let parts = c.signed(&args);
-    c.env.advance(181);
+    c.env.advance(31);
     assert_err(
         &c.send_with(&parts, &args),
         MidpointError::AttestationExpired,
@@ -165,7 +169,7 @@ fn p8_attestation_from_the_future() {
     let mut c = Case::new();
     let mut args = c.args();
     args.issued_at = c.env.now() + 31;
-    args.expires_at = args.issued_at + 120;
+    args.expires_at = args.issued_at + MAX_ATTESTATION_TTL_SECS;
     let parts = c.signed(&args);
     assert_err(
         &c.send_with(&parts, &args),
@@ -175,16 +179,16 @@ fn p8_attestation_from_the_future() {
 
     // 30 seconds of clock skew is allowed.
     args.issued_at = c.env.now() + 30;
-    args.expires_at = args.issued_at + 120;
+    args.expires_at = args.issued_at + MAX_ATTESTATION_TTL_SECS;
     let parts = c.signed(&args);
     assert_ok(&c.send_with(&parts, &args));
 }
 
 #[test]
-fn p9_ttl_longer_than_180_seconds() {
+fn p9_ttl_longer_than_the_maximum() {
     let mut c = Case::new();
     let mut args = c.args();
-    args.expires_at = args.issued_at + 181;
+    args.expires_at = args.issued_at + MAX_ATTESTATION_TTL_SECS + 1;
     let parts = c.signed(&args);
     assert_err(
         &c.send_with(&parts, &args),
@@ -192,7 +196,7 @@ fn p9_ttl_longer_than_180_seconds() {
     );
     c.assert_untouched();
 
-    args.expires_at = args.issued_at + 180;
+    args.expires_at = args.issued_at + MAX_ATTESTATION_TTL_SECS;
     let parts = c.signed(&args);
     assert_ok(&c.send_with(&parts, &args));
 }
@@ -465,22 +469,87 @@ fn p18_take_through_cpi_is_rejected() {
     c.assert_untouched();
 }
 
+/// S4: a signed price is a free option only for MAX_ATTESTATION_AGE_SECS.
 #[test]
-fn attester_rotation_invalidates_old_key() {
+fn s4_attestation_issued_too_long_ago() {
     let mut c = Case::new();
     let args = c.args();
-    let old_parts = c.signed(&args);
-    let new_attester = Keypair::new();
-    let admin = c.env.admin.insecure_clone();
-    assert_ok(
-        &c.env
-            .set_config(&admin, Some(new_attester.pubkey()), None, None),
+    let parts = c.signed(&args);
+    // Still before expires_at, but issued more than the age limit ago.
+    c.env.advance(MAX_ATTESTATION_AGE_SECS + 1);
+    let mut late = args.clone();
+    late.expires_at = c.env.now() + 1;
+    let late_parts = c.signed(&late);
+    assert_err(
+        &c.send_with(&late_parts, &late),
+        MidpointError::AttestationTooOld,
     );
     assert_err(
-        &c.send_with(&old_parts, &args),
-        MidpointError::AttesterMismatch,
+        &c.send_with(&parts, &args),
+        MidpointError::AttestationTooOld,
     );
+    c.assert_untouched();
 
-    let new_parts = VerifyParts::signed(&new_attester, &c.message(&args));
-    assert_ok(&c.send_with(&new_parts, &args));
+    // At the age limit the TTL bound is what fails; one second inside both
+    // limits is accepted.
+    let mut edge = args.clone();
+    edge.issued_at = c.env.now() - MAX_ATTESTATION_AGE_SECS;
+    edge.expires_at = c.env.now() + 1;
+    let edge_parts = c.signed(&edge);
+    assert_err(
+        &c.send_with(&edge_parts, &edge),
+        MidpointError::AttestationTtlTooLong,
+    );
+    edge.issued_at = c.env.now() - (MAX_ATTESTATION_TTL_SECS - 1);
+    let edge_parts = c.signed(&edge);
+    assert_ok(&c.send_with(&edge_parts, &edge));
+}
+
+/// B18: an attestation that expires before it is issued.
+#[test]
+fn b18_attestation_expiring_before_it_is_issued() {
+    for (issued, expires) in [(20, 10), (20, 20)] {
+        let mut c = Case::new();
+        let mut args = c.args();
+        args.issued_at = c.env.now() + issued;
+        args.expires_at = c.env.now() + expires;
+        let parts = c.signed(&args);
+        assert_err(
+            &c.send_with(&parts, &args),
+            MidpointError::AttestationWindowInvalid,
+        );
+        c.assert_untouched();
+    }
+}
+
+/// S13: flags and liquidity must be values an honest signer could produce.
+#[test]
+fn s13_inconsistent_flags_or_low_liquidity() {
+    type Tweak = fn(&mut AttestationArgs);
+    let rejected: [(Tweak, MidpointError); 4] = [
+        (|a| a.flags = 0b10, MidpointError::InvalidAttestationFlags),
+        (|a| a.flags = 0b1, MidpointError::InvalidAttestationFlags),
+        (|a| a.pool_count = 1, MidpointError::InvalidAttestationFlags),
+        (
+            |a| a.liquidity_usd_cents = MIN_LIQUIDITY_USD_CENTS - 1,
+            MidpointError::LiquidityTooLow,
+        ),
+    ];
+    for (tweak, want) in rejected {
+        let mut c = Case::new();
+        let mut args = c.args();
+        tweak(&mut args);
+        let parts = c.signed(&args);
+        assert_err(&c.send_with(&parts, &args), want);
+        c.assert_untouched();
+    }
+
+    // One pool with the single-pool flag, at exactly the minimum liquidity.
+    let mut c = Case::new();
+    let mut args = c.args();
+    args.pool_count = 1;
+    args.flags = 1;
+    args.liquidity_usd_cents = MIN_LIQUIDITY_USD_CENTS;
+    let parts = c.signed(&args);
+    assert_ok(&c.send_with(&parts, &args));
 }

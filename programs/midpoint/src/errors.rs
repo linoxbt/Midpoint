@@ -68,4 +68,20 @@ pub enum MidpointError {
     ZeroAddress,
     #[msg("Signer is not the seller this bid allows")]
     SellerNotAllowed,
+    #[msg("Attestation was issued too long ago")]
+    AttestationTooOld,
+    #[msg("Attestation expires before it is issued")]
+    AttestationWindowInvalid,
+    #[msg("Attestation flags do not match its pool count")]
+    InvalidAttestationFlags,
+    #[msg("Attested liquidity is below the minimum")]
+    LiquidityTooLow,
+    #[msg("The vault address holds data or belongs to another program")]
+    VaultAccountInvalid,
+    #[msg("The bid vault holds less than the payment")]
+    VaultUnderfunded,
+    #[msg("The buy request is not open")]
+    BidNotOpen,
+    #[msg("The buy request has expired")]
+    BidExpired,
 }

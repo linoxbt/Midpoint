@@ -167,7 +167,7 @@ fn b7_named_seller_only() {
 }
 
 #[test]
-fn b8_filling_twice_or_cancelling_after_is_deal_not_open() {
+fn b8_filling_twice_or_cancelling_after_is_bid_not_open() {
     let mut env = Env::new();
     let (s, bid, f) = open_bid(&mut env);
     let args = env.args(ONE_USD_E18);
@@ -181,9 +181,9 @@ fn b8_filling_twice_or_cancelling_after_is_deal_not_open() {
     let args = env.args(ONE_USD_E18);
     assert_err(
         &env.fill_bid(&s, &bid, &f2, 0, &args),
-        MidpointError::DealNotOpen,
+        MidpointError::BidNotOpen,
     );
-    assert_err(&env.cancel_bid(&s, &bid), MidpointError::DealNotOpen);
+    assert_err(&env.cancel_bid(&s, &bid), MidpointError::BidNotOpen);
 }
 
 #[test]
@@ -194,7 +194,7 @@ fn b9_expired_bid_cannot_be_filled_but_can_be_cancelled() {
     let args = env.args(ONE_USD_E18);
     assert_err(
         &env.fill_bid(&s, &bid, &f, 0, &args),
-        MidpointError::DealExpired,
+        MidpointError::BidExpired,
     );
     assert_ok(&env.cancel_bid(&s, &bid));
     assert_eq!(env.token_balance(&s.buyer_usdc), 5_000 * USDC);
@@ -225,7 +225,7 @@ fn b11_only_the_buyer_can_cancel() {
     let stranger = env.funded();
     let ix = env.cancel_bid_ix(&s, &bid, &stranger.pubkey());
     let res = env.send(&[ix], &[&stranger]);
-    assert!(res.is_err(), "a stranger must not cancel");
+    assert_anchor_err(&res, AnchorErrorCode::ConstraintHasOne);
     assert_eq!(env.bid(&bid).status, DealStatus::Open);
 }
 
@@ -263,7 +263,11 @@ fn b12_create_bid_rules() {
 
     // More USDC than the buyer holds: the SPL transfer fails, nothing is left.
     let greedy = BidParams::new(now, 10, 500 * USDC + 1);
-    assert!(env.create_bid(&s, &greedy).is_err());
+    assert_code(
+        &env.create_bid(&s, &greedy),
+        SPL_INSUFFICIENT_FUNDS,
+        "InsufficientFunds",
+    );
     assert!(!env.exists(&bid_pda(&s.buyer.pubkey(), 1)));
 }
 
@@ -337,8 +341,9 @@ fn b15_wrong_signer_and_stale_attestation() {
         MidpointError::AttesterMismatch,
     );
 
-    let args = env.args(ONE_USD_E18);
-    env.advance(121);
+    let mut args = env.args(ONE_USD_E18);
+    args.expires_at = args.issued_at + 30;
+    env.advance(31);
     assert_err(
         &env.fill_bid(&s, &bid, &f, 0, &args),
         MidpointError::AttestationExpired,
@@ -347,7 +352,10 @@ fn b15_wrong_signer_and_stale_attestation() {
     // Without the verify instruction at all.
     let args = env.args(ONE_USD_E18);
     let fill = env.fill_bid_ix(&s, &bid, &f, 0, &args);
-    assert!(env.send(&[fill], &[&seller]).is_err());
+    assert_err(
+        &env.send(&[fill], &[&seller]),
+        MidpointError::MissingEd25519Instruction,
+    );
     assert_eq!(env.bid(&bid).status, DealStatus::Open);
 }
 
@@ -363,7 +371,11 @@ fn b16_seller_short_of_tokens_reverts_everything() {
     let bid = bid_pda(&s.buyer.pubkey(), p.bid_id);
 
     let args = env.args(ONE_USD_E18);
-    assert!(env.fill_bid(&s, &bid, &f, 0, &args).is_err());
+    assert_code(
+        &env.fill_bid(&s, &bid, &f, 0, &args),
+        SPL_INSUFFICIENT_FUNDS,
+        "InsufficientFunds",
+    );
     assert_eq!(env.token_balance(&bid_vault_pda(&bid)), 1_200 * USDC);
     assert_eq!(env.token_balance(&f.usdc), 0);
     assert_eq!(env.bid(&bid).status, DealStatus::Open);
@@ -420,4 +432,162 @@ fn b19_fill_bid_fits_the_default_compute_budget() {
         meta.compute_units_consumed
     );
     println!("fill_bid compute units: {}", meta.compute_units_consumed);
+}
+
+#[test]
+fn b20_named_seller_cannot_be_the_zero_address() {
+    let mut env = Env::new();
+    let s = env.bidder_with(MintSpec::classic(6), 500 * USDC);
+    env.seal(&s);
+    let mut p = BidParams::new(env.now(), 10, USDC);
+    p.allowed_seller = Some(Pubkey::default());
+    assert_err(&env.create_bid(&s, &p), MidpointError::ZeroAddress);
+    assert!(!env.exists(&bid_pda(&s.buyer.pubkey(), p.bid_id)));
+}
+
+// ---------------------------------------------------------------------------
+// fill_bid's verify-instruction rules: the P15-P18 cases from take.
+// ---------------------------------------------------------------------------
+
+/// Sends `verify` (any instructions) then `fill_bid` for an open bid.
+fn fill_after(
+    env: &mut Env,
+    s: &BidSetup,
+    bid: &Pubkey,
+    f: &FillerSetup,
+    args: &midpoint::AttestationArgs,
+    before: Vec<anchor_lang::solana_program::instruction::Instruction>,
+) -> TxResult {
+    let mut ixs = before;
+    ixs.push(env.fill_bid_ix(s, bid, f, 0, args));
+    let seller = f.seller.insecure_clone();
+    env.send(&ixs, &[&seller])
+}
+
+#[track_caller]
+fn assert_bid_untouched(env: &Env, bid: &Pubkey, f: &FillerSetup) {
+    assert_eq!(env.token_balance(&bid_vault_pda(bid)), 1_200 * USDC);
+    assert_eq!(env.token_balance(&f.usdc), 0);
+    assert_eq!(env.bid(bid).status, DealStatus::Open);
+}
+
+#[test]
+fn b21_p15_fill_offsets_name_an_explicit_instruction_index() {
+    for field in 0..3 {
+        let mut env = Env::new();
+        let (s, bid, f) = open_bid(&mut env);
+        let args = env.args(ONE_USD_E18);
+        let mut parts = VerifyParts::signed(&env.attester, &env.bid_message_for(&bid, &args));
+        match field {
+            0 => parts.sig_ix = 0,
+            1 => parts.pk_ix = 0,
+            _ => parts.msg_ix = 0,
+        }
+        assert_err(
+            &fill_after(&mut env, &s, &bid, &f, &args, vec![parts.ix()]),
+            MidpointError::InvalidEd25519Instruction,
+        );
+        assert_bid_untouched(&env, &bid, &f);
+    }
+
+    // Offsets that point into another, valid verify instruction.
+    let mut env = Env::new();
+    let (s, bid, f) = open_bid(&mut env);
+    let args = env.args(ONE_USD_E18);
+    let msg = env.bid_message_for(&bid, &args);
+    let real = VerifyParts::signed(&env.attester, &msg);
+    let mut pointer = VerifyParts::signed(&solana_keypair::Keypair::new(), &msg);
+    pointer.sig_ix = 0;
+    pointer.pk_ix = 0;
+    pointer.msg_ix = 0;
+    assert_err(
+        &fill_after(&mut env, &s, &bid, &f, &args, vec![real.ix(), pointer.ix()]),
+        MidpointError::InvalidEd25519Instruction,
+    );
+    assert_bid_untouched(&env, &bid, &f);
+}
+
+#[test]
+fn b22_p16_fill_with_two_signatures_in_the_verify_instruction() {
+    let mut env = Env::new();
+    let (s, bid, f) = open_bid(&mut env);
+    let args = env.args(ONE_USD_E18);
+    let msg = env.bid_message_for(&bid, &args);
+    let other = solana_keypair::Keypair::new();
+    let sig_a: [u8; 64] = env.attester.sign_message(&msg).into();
+    let sig_b: [u8; 64] = other.sign_message(&msg).into();
+    let header = 2 + 14 * 2;
+    let (pk_a, sig_a_off) = (header, header + 32);
+    let (pk_b, sig_b_off) = (sig_a_off + 64, sig_a_off + 96);
+    let msg_off = sig_b_off + 64;
+    let block = |sig: usize, pk: usize| {
+        [sig, 0xFFFF, pk, 0xFFFF, msg_off, msg.len(), 0xFFFF]
+            .iter()
+            .flat_map(|v| (*v as u16).to_le_bytes())
+            .collect::<Vec<u8>>()
+    };
+    let mut data = vec![2u8, 0];
+    data.extend(block(sig_a_off, pk_a));
+    data.extend(block(sig_b_off, pk_b));
+    data.extend_from_slice(env.attester.pubkey().as_ref());
+    data.extend_from_slice(&sig_a);
+    data.extend_from_slice(other.pubkey().as_ref());
+    data.extend_from_slice(&sig_b);
+    data.extend_from_slice(&msg);
+    assert_err(
+        &fill_after(&mut env, &s, &bid, &f, &args, vec![ed25519_raw_ix(data)]),
+        MidpointError::InvalidEd25519Instruction,
+    );
+    assert_bid_untouched(&env, &bid, &f);
+}
+
+#[test]
+fn b23_p17_fill_verify_instruction_missing_or_not_adjacent() {
+    let mut env = Env::new();
+    let (s, bid, f) = open_bid(&mut env);
+    let args = env.args(ONE_USD_E18);
+    assert_err(
+        &fill_after(&mut env, &s, &bid, &f, &args, vec![]),
+        MidpointError::MissingEd25519Instruction,
+    );
+    let verify = ed25519_ix(&env.attester, &env.bid_message_for(&bid, &args));
+    let me = f.seller.pubkey();
+    let spacer = anchor_lang::solana_program::system_instruction::transfer(&me, &me, 0);
+    assert_err(
+        &fill_after(&mut env, &s, &bid, &f, &args, vec![verify, spacer]),
+        MidpointError::MissingEd25519Instruction,
+    );
+    assert_bid_untouched(&env, &bid, &f);
+}
+
+#[test]
+fn b24_p18_fill_bid_through_cpi_is_rejected() {
+    use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
+    let mut env = Env::new();
+    let (s, bid, f) = open_bid(&mut env);
+    let proxy_id = Pubkey::new_unique();
+    let so = std::fs::read(cpi_proxy_so_path()).unwrap_or_else(|e| {
+        panic!(
+            "cannot read {} ({e}); build it: (cd test-programs/cpi-proxy && cargo build-sbf)",
+            cpi_proxy_so_path().display()
+        )
+    });
+    env.svm.add_program(proxy_id, &so).unwrap();
+
+    let args = env.args(ONE_USD_E18);
+    let verify = ed25519_ix(&env.attester, &env.bid_message_for(&bid, &args));
+    let fill = env.fill_bid_ix(&s, &bid, &f, 0, &args);
+    let mut accounts = vec![AccountMeta::new_readonly(midpoint::ID, false)];
+    accounts.extend(fill.accounts.iter().cloned());
+    let via_proxy = Instruction {
+        program_id: proxy_id,
+        accounts,
+        data: fill.data.clone(),
+    };
+    let seller = f.seller.insecure_clone();
+    assert_err(
+        &env.send(&[verify, via_proxy], &[&seller]),
+        MidpointError::NotTopLevel,
+    );
+    assert_bid_untouched(&env, &bid, &f);
 }
