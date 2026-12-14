@@ -1,23 +1,23 @@
-//! The attestation: arguments to `take`, and the 232-byte message the
-//! attester signs.
+//! The attestation: arguments to `take` and `fill_bid`, and the 232-byte
+//! message the attester signs.
 //!
-//! `take` never parses the signed message. It rebuilds the exact bytes from
+//! Neither instruction parses the signed message. It rebuilds the exact bytes from
 //! on-chain state plus its arguments and accepts only a byte-identical match,
 //! so every field below is either on-chain state the attester cannot choose
-//! (cluster, program, deal, mint, creation time) or an argument the program
+//! (cluster, program, deal or bid, mint, creation time) or an argument the program
 //! validates before computing the payment.
 //!
 //! Layout, version 1, all integers little-endian:
 //!
-//! | Offset | Size | Field                | Source in `take`                  |
+//! | Offset | Size | Field                | Source in `take` (`fill_bid`)     |
 //! |--------|------|----------------------|-----------------------------------|
 //! | 0      | 16   | domain tag           | `DOMAIN_TAG`                      |
 //! | 16     | 1    | version = 1          | `MESSAGE_VERSION`                 |
 //! | 17     | 32   | cluster genesis hash | `GENESIS_HASH` (cluster feature)  |
 //! | 49     | 32   | program ID           | `crate::ID`                       |
-//! | 81     | 32   | deal PDA             | `deal.key()`                      |
-//! | 113    | 32   | token mint           | `deal.token_mint`                 |
-//! | 145    | 8    | deal created_at, i64 | `deal.created_at`                 |
+//! | 81     | 32   | deal (or bid) PDA    | `deal.key()` (`bid.key()`)        |
+//! | 113    | 32   | token mint           | `deal.token_mint` (`bid.…`)       |
+//! | 145    | 8    | created_at, i64      | `deal.created_at` (`bid.…`)       |
 //! | 153    | 16   | price_usd_e18, u128  | argument                          |
 //! | 169    | 8    | liquidity cents, u64 | argument                          |
 //! | 177    | 1    | pool_count, u8       | argument                          |
@@ -148,7 +148,6 @@ pub fn build_message(deal_key: &Pubkey, deal: &Deal, args: &AttestationArgs) -> 
     )
 }
 
-/// SHA-256 of a message, recorded on the deal as `attestation_digest`.
 /// The message for a bid: the same layout, with the bid PDA in the "deal"
 /// field. Bid and deal PDAs come from different seeds, so a signature for one
 /// can never verify for the other.
@@ -191,6 +190,7 @@ pub fn check_terms(now: i64, args: &AttestationArgs) -> Result<()> {
     Ok(())
 }
 
+/// SHA-256 of a message, recorded on the deal or bid as `attestation_digest`.
 pub fn message_digest(message: &[u8; MESSAGE_LEN]) -> [u8; 32] {
     solana_sha256_hasher::hash(message).to_bytes()
 }

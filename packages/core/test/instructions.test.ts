@@ -306,12 +306,16 @@ describe("Midpoint instructions match the IDL", () => {
       "ComputeBudget111111111111111111111111111111",
       "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
       "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+      "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
       "Ed25519SigVerify111111111111111111111111111",
       PROGRAM,
     ]);
-    expect(list[1]!.keys[0]!.pubkey).toBe(ADDR(1));
+    // The seller pays for all three: the buyer's token account, the seller's
+    // USDC account, and the buyer's USDC account for the refund.
+    for (const i of [1, 2, 3]) expect(list[i]!.keys[0]!.pubkey).toBe(ADDR(1));
     expect(list[1]!.keys[1]!.pubkey).toBe(associatedTokenAddress(ADDR(3), ADDR(4), SPL_TOKEN_PROGRAM_ID));
     expect(list[2]!.keys[1]!.pubkey).toBe(associatedTokenAddress(ADDR(1), ADDR(5), SPL_TOKEN_PROGRAM_ID));
+    expect(list[3]!.keys[1]!.pubkey).toBe(associatedTokenAddress(ADDR(3), ADDR(5), SPL_TOKEN_PROGRAM_ID));
   });
 
   it("covers every instruction in the IDL", () => {

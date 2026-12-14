@@ -1536,7 +1536,7 @@
           {
             "name": "attester",
             "docs": [
-              "Ed25519 key whose signatures `take` accepts. Only ever compared",
+              "Ed25519 key whose signatures `take` and `fill_bid` accept. Only ever compared",
               "against signed bytes; never an authority over any account."
             ],
             "type": "pubkey"

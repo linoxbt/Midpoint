@@ -444,9 +444,12 @@ export function fillBidTransactionInstructions(
   p: FillBidParams & { attesterPubkey: Uint8Array; signature: Uint8Array; message: Uint8Array; computeUnits?: number },
 ): Instruction[] {
   return [
-    setComputeUnitLimit(p.computeUnits ?? 120_000),
+    // Up to three account creations on top of the fill itself.
+    setComputeUnitLimit(p.computeUnits ?? 160_000),
     createAssociatedTokenAccountIdempotent({ payer: p.seller, owner: p.buyer, mint: p.tokenMint, tokenProgram: p.tokenProgram }),
     createAssociatedTokenAccountIdempotent({ payer: p.seller, owner: p.seller, mint: p.usdcMint, tokenProgram: SPL_TOKEN_PROGRAM_ID }),
+    // The buyer may have closed their emptied USDC account after escrowing; the refund needs it.
+    createAssociatedTokenAccountIdempotent({ payer: p.seller, owner: p.buyer, mint: p.usdcMint, tokenProgram: SPL_TOKEN_PROGRAM_ID }),
     ed25519Verify(p.attesterPubkey, p.signature, p.message),
     fillBid(p),
   ];

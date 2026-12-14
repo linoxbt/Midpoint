@@ -1,4 +1,5 @@
-//! Verifies that the attester signed exactly the message `take` expects.
+//! Verifies that the attester signed exactly the message `take` (or
+//! `fill_bid`, which uses the same check) expects.
 //!
 //! The Ed25519 precompile checks a signature before any instruction runs, but
 //! it checks whatever its offsets point at. So `take` must prove that the
@@ -52,7 +53,7 @@ fn slice(data: &[u8], offset: u16, len: usize) -> Result<&[u8]> {
         .ok_or_else(|| error!(MidpointError::InvalidEd25519Instruction))
 }
 
-/// Checks the instruction before `take` against `attester` and `expected`.
+/// Checks the instruction before `take` or `fill_bid` against `attester` and `expected`.
 /// `instructions` must be the Instructions sysvar (the `_checked` loaders
 /// verify its address).
 pub fn verify_attestation_ix(

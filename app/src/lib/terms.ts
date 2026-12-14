@@ -39,9 +39,13 @@ export function parseHours(text: string): number {
   return n;
 }
 
+/** The all-zero key: nobody can sign as it, so naming it would lock the order. */
+const ZERO_ADDRESS = "11111111111111111111111111111111";
+
 export function parseWallet(text: string): string {
   const t = text.trim();
   if (!isBase58Pubkey(t)) throw new AmountError("not a Solana address");
+  if (t === ZERO_ADDRESS) throw new AmountError("that address can never sign");
   return t;
 }
 

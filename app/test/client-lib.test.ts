@@ -357,10 +357,11 @@ describe("planFill", () => {
     const p = plan();
     expect(p.payment).toBe(payment);
     expect(p.refund).toBe(50_000n);
-    expect(p.instructions).toHaveLength(5);
-    expect(p.instructions[3]!.programId).toBe(ED25519_PROGRAM_ID);
-    expect(Buffer.from(p.instructions[3]!.data).includes(Buffer.from(encodeMessage(message)))).toBe(true);
-    const fill = p.instructions[4]!;
+    expect(p.instructions).toHaveLength(6);
+    // The Ed25519 verify sits immediately before fill_bid, as the program requires.
+    expect(p.instructions[4]!.programId).toBe(ED25519_PROGRAM_ID);
+    expect(Buffer.from(p.instructions[4]!.data).includes(Buffer.from(encodeMessage(message)))).toBe(true);
+    const fill = p.instructions[5]!;
     expect(fill.programId).toBe(programId);
     expect(fill.keys[0]).toEqual({ pubkey: seller, isSigner: true, isWritable: true });
     expect(fill.keys[3]!.pubkey).toBe(buyer);
@@ -479,7 +480,8 @@ describe("order terms", () => {
   });
 
   it("accepts only Solana addresses for a named counterparty", () => {
-    expect(parseWallet(" 11111111111111111111111111111111 ")).toBe("11111111111111111111111111111111");
+    expect(parseWallet(" GkxCNwe4QKfeBKrnUDaUiwjPinUY8WV7uCXanUd7LtcC ")).toBe("GkxCNwe4QKfeBKrnUDaUiwjPinUY8WV7uCXanUd7LtcC");
+    expect(() => parseWallet("11111111111111111111111111111111")).toThrow(/never sign/);
     expect(() => parseWallet("not-an-address")).toThrow(/Solana address/);
   });
 

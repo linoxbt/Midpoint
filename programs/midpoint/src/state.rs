@@ -10,7 +10,7 @@ use anchor_lang::prelude::*;
 pub struct Config {
     /// Can pause the program and rotate the attester. Cannot move funds.
     pub admin: Pubkey,
-    /// Ed25519 key whose signatures `take` accepts. Only ever compared
+    /// Ed25519 key whose signatures `take` and `fill_bid` accept. Only ever compared
     /// against signed bytes; never an authority over any account.
     pub attester: Pubkey,
     /// MUST equal the cluster constant `USDC_MINT`.
