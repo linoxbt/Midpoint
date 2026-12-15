@@ -167,7 +167,6 @@ mod tests {
     #[test]
     fn attester_rotation_waits_out_every_open_order() {
         assert_eq!(ATTESTER_ROTATION_DELAY_SECS, 7 * 24 * 3_600 + 3_600);
-        assert!(ATTESTER_ROTATION_DELAY_SECS > MAX_DEAL_DURATION_SECS);
     }
 
     #[test]

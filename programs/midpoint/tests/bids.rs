@@ -597,22 +597,17 @@ fn b24_p18_fill_bid_through_cpi_is_rejected() {
 /// overwritten with garbage, `cancel_bid` still returns the whole escrow.
 #[test]
 fn b25_cancel_bid_works_whatever_state_the_config_is_in() {
-    let old_layout = |env: &mut Env| {
-        let mut account = env.svm.get_account(&config_pda()).unwrap();
-        account.data.truncate(midpoint::state::CONFIG_V1_LEN);
-        env.svm.set_account(config_pda(), account).unwrap();
-    };
-    let garbage = |env: &mut Env| {
-        let mut account = env.svm.get_account(&config_pda()).unwrap();
-        account.data.iter_mut().for_each(|b| *b = 0xa5);
-        env.svm.set_account(config_pda(), account).unwrap();
-    };
-    let cases: [(&str, &dyn Fn(&mut Env)); 2] =
-        [("old layout", &old_layout), ("garbage", &garbage)];
+    // The original layout: the first 98 bytes after the discriminator.
+    let old_layout = |data: &mut Vec<u8>| data.truncate(midpoint::state::CONFIG_V1_LEN);
+    let garbage = |data: &mut Vec<u8>| data.iter_mut().for_each(|b| *b = 0xa5);
+    type BreakConfig = fn(&mut Vec<u8>);
+    let cases: [(&str, BreakConfig); 2] = [("old layout", old_layout), ("garbage", garbage)];
     for (label, break_config) in cases {
         let mut env = Env::new();
         let (s, bid, _f) = open_bid(&mut env);
-        break_config(&mut env);
+        let mut account = env.svm.get_account(&config_pda()).unwrap();
+        break_config(&mut account.data);
+        env.svm.set_account(config_pda(), account).unwrap();
         // The broken Config does stop anything that reads it.
         let mut p = BidParams::new(env.now(), 10, USDC);
         p.bid_id = 2;
