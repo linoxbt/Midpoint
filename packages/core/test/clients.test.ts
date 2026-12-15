@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { CoinGeckoClient, COINGECKO_KEY_HEADER, CoinGeckoResponseError, parseCandles, parseTokenSnapshot } from "../src/coingecko";
+import {
+  CoinGeckoClient,
+  COINGECKO_KEY_HEADER,
+  CoinGeckoResponseError,
+  parseCandles,
+  parseTimestamp,
+  parseTokenSnapshot,
+} from "../src/coingecko";
 import { cmp, parseDecimal, sum, toDecimalString } from "../src/decimal";
 import { type FetchLike, HttpError, parseRetryAfter, sha256Hex, TtlCache } from "../src/http";
 import { JupiterClient, parsePrices, parseQuote } from "../src/jupiter";
@@ -35,6 +42,26 @@ describe("parseTokenSnapshot (recorded)", () => {
     expect(toDecimalString(p.quoteTokenPriceUsd!)).toBe("57.815");
     expect(p.createdAt).toBe(Date.parse("2026-05-01T00:00:04Z") / 1000);
     expect(toDecimalString(p.volumeUsd.m5!)).toBe("115.3491691724");
+  });
+});
+
+describe("parseTimestamp (F13)", () => {
+  it("reads a timestamp without a zone as UTC, whatever the machine's time zone", () => {
+    const saved = process.env.TZ;
+    try {
+      process.env.TZ = "America/New_York";
+      expect(new Date(2024, 0, 1).getTimezoneOffset()).toBe(300);
+      expect(parseTimestamp("2024-01-01T00:00:00")).toBe(1_704_067_200);
+      expect(parseTimestamp("2024-01-01T00:00:00.5")).toBe(1_704_067_200);
+      expect(parseTimestamp("2024-01-01 00:00")).toBe(1_704_067_200);
+      expect(parseTimestamp("2024-01-01T00:00:00Z")).toBe(1_704_067_200);
+      expect(parseTimestamp("2024-01-01T02:00:00+02:00")).toBe(1_704_067_200);
+      expect(parseTimestamp("not a date")).toBeNull();
+      expect(parseTimestamp(null)).toBeNull();
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
   });
 });
 
@@ -195,6 +222,56 @@ describe("S8: 429 handling and the call budget hook", () => {
     });
     await expect(refusing.token(BONK)).rejects.toThrow("budget");
     expect(f.calls).toHaveLength(1);
+  });
+
+  it("F11: the retry after a 429 asks the budget again, and a refusal stops it", async () => {
+    const ok = recorded("token-bonk.json");
+    const a = sequence([{ status: 429, body: "", retryAfter: "1" }, { status: 200, body: ok }]);
+    const asked: string[] = [];
+    const c = new CoinGeckoClient({ apiKey: KEY, fetch: a.f, sleep: async () => {}, beforeFetch: async (url) => void asked.push(url) });
+    await c.token(BONK);
+    expect(asked).toHaveLength(2);
+    expect(a.calls).toHaveLength(2);
+
+    const b = sequence([{ status: 429, body: "", retryAfter: "1" }, { status: 200, body: ok }]);
+    let allowed = 1;
+    const budgeted = new CoinGeckoClient({
+      apiKey: KEY,
+      fetch: b.f,
+      sleep: async () => {},
+      beforeFetch: async () => {
+        if (allowed-- <= 0) throw new Error("budget");
+      },
+    });
+    await expect(budgeted.token(BONK)).rejects.toThrow("budget");
+    expect(b.calls).toHaveLength(1);
+  });
+
+  it("B15: a preview's budget refusal is never handed to a signing request sharing the cache", async () => {
+    const f = fakeFetch({ "/tokens/": recorded("token-bonk.json") });
+    const cache = new TtlCache(15_000);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const preview = new CoinGeckoClient({
+      apiKey: KEY,
+      fetch: f,
+      cache,
+      beforeFetch: async () => {
+        await gate;
+        throw new Error("preview budget exhausted");
+      },
+    });
+    const attest = new CoinGeckoClient({ apiKey: KEY, fetch: f, cache, beforeFetch: async () => {} });
+    const p = preview.token(BONK);
+    const s = attest.token(BONK);
+    release();
+    await expect(p).rejects.toThrow("preview budget exhausted");
+    await expect(s).resolves.toMatchObject({ data: { mint: BONK } });
+    // Within one client, concurrent callers still share a single upstream call.
+    const solo = new CoinGeckoClient({ apiKey: KEY, fetch: f, cache: new TtlCache(15_000) });
+    const before = f.calls.length;
+    await Promise.all([solo.token(BONK), solo.token(BONK), solo.token(BONK)]);
+    expect(f.calls.length - before).toBe(1);
   });
 
   it("reports a malformed body as InvalidResponse with the body's hash", async () => {

@@ -17,3 +17,20 @@ ignoredBuiltDependencies:
   - utf-8-validate
   - sharp
   - unrs-resolver
+
+# Security overrides for transitive dependencies.
+overrides:
+  # GHSA-w5hq-g745-h8pq: jayson (via @solana/web3.js) pins uuid ^8. It only
+  # calls uuid.v4(), which 11.x keeps with a CommonJS build.
+  "jayson>uuid": 11.1.1
+
+auditConfig:
+  # stream-json is a dependency of jayson's server-side stream parser
+  # (jayson/lib/utils.js). @solana/web3.js loads only jayson/lib/client/browser,
+  # which never requires stream-json, so these parser advisories are not
+  # reachable in Midpoint. The patched 3.x line is ESM-only with renamed
+  # modules, so overriding it would break jayson's require paths.
+  ignoreGhsas:
+    - GHSA-528h-pc64-c93x
+    - GHSA-hqr4-qq8f-hg3x
+    - GHSA-mjw6-4jj6-33hc

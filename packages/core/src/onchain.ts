@@ -27,6 +27,12 @@ export const USDC_DECIMALS = 6;
 export const WINDOW_SECS = 1_800;
 /** Attestation method: volume-weighted candle estimate, 30 x 1-minute. */
 export const METHOD_CANDLE_ESTIMATE = 1;
+/**
+ * Attestation method 2: the same estimate, with pools_hash committing to the
+ * logged upstream responses too (pools.ts, poolsHashV2). The program accepts
+ * method 1 or 2 with no other layout change.
+ */
+export const METHOD_CANDLE_VWAP_BOUND = 2;
 /** Attestation message version. */
 export const MESSAGE_VERSION = 1;
 /** Length of the signed attestation message, in bytes. */

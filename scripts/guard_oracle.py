@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Independent reference for the guard pipeline, run over recorded market data.
 
-Re-implements steps 2 to 8 of the guard pipeline, and the candle freshness
-check (guard 4 and the decimals cross-check need a mint account and are
-covered by the TypeScript suites), with Python's exact Fraction type, reading
+Re-implements steps 2 to 8 of the guard pipeline under guard engine 3, and the
+candle freshness checks (guard 4 and the decimals cross-check need a mint
+account and are covered by the TypeScript suites), with Python's exact
+Fraction type, reading
 the recorded CoinGecko-format responses in
 packages/core/fixtures/bonk-market/. It writes expected.json there;
 packages/core/test/recorded-e2e.test.ts runs the TypeScript pipeline on the
@@ -38,6 +39,13 @@ MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"
 # candle file reaches back past the 30-minute window before it.
 NOW = 1797090960
 CANDLE_SECS = 60
+# Engine 3 ends each pool's window no later than its candle response's fetch
+# time minus CANDLE_FETCH_LAG_SECS. The oracle counts every response as
+# fetched CANDLE_FETCH_LAG_SECS after NOW, so the minute ending at NOW is
+# complete (recorded-e2e.test.ts serves the files at that time; fixture mode
+# serves them at the wall clock, later still).
+CANDLE_FETCH_LAG_SECS = 5
+FETCHED_AT = NOW + CANDLE_FETCH_LAG_SECS
 
 # The same values as packages/core/src/config.ts (GUARDS) and the constants in
 # src/guards.ts; written out again here, not read from those files.
@@ -54,6 +62,13 @@ MAX_CROSS_POOL_SPREAD = Fraction("0.15")
 MAX_PRICE_E18 = 10**30
 MAX_CANDLE_WEIGHT_MEDIANS = 3
 MAX_CANDLE_AGE_SECS = 180
+MAX_POOL_WEIGHT_MEDIANS = 10
+# config.ts TRUSTED_QUOTE_MINTS: wrapped SOL, USDC, USDT.
+TRUSTED_QUOTE_MINTS = {
+    "So11111111111111111111111111111111111111112",
+    "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+}
 
 
 def _vectors_module():
@@ -64,7 +79,21 @@ def _vectors_module():
     return module
 
 
-pools_hash = _vectors_module().pools_hash
+_vectors = _vectors_module()
+pools_hash = _vectors.pools_hash
+
+
+def is_pubkey(text: str) -> bool:
+    """A base58 string that decodes to exactly 32 bytes."""
+    if not 32 <= len(text) <= 44 or any(ch not in _vectors.B58 for ch in text):
+        return False
+    return len(_vectors.b58decode(text)) == 32
+
+
+def median(values: list[Fraction]) -> Fraction:
+    v = sorted(values)
+    n = len(v)
+    return v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
 
 
 def exact(text: str | None) -> Fraction | None:
@@ -96,6 +125,7 @@ def evaluate() -> dict:
         pools.append({
             "address": a["address"],
             "side": side,
+            "other": None if side is None else quote if side == "base" else base,
             "reserve": exact(a.get("reserve_in_usd")),
             "live": exact(a.get(f"{side}_token_price_usd")) if side else None,
             "created": int(datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()) if created else None,
@@ -110,6 +140,10 @@ def evaluate() -> dict:
     for p in pools:
         if p["side"] is None:
             p["reason"] = "token_not_in_pool"
+        elif not is_pubkey(p["address"]):
+            p["reason"] = "invalid_address"
+        elif p["other"] not in TRUSTED_QUOTE_MINTS:
+            p["reason"] = "untrusted_quote"
         elif p["reserve"] is None:
             p["reason"] = "missing_reserve"
         elif p["reserve"] < MIN_POOL_RESERVE_USD:
@@ -135,9 +169,10 @@ def evaluate() -> dict:
         if p not in picked:
             p["reason"] = "beyond_pool_cap"
 
-    # Steps 3 and 4: completed minutes only, each candle weighted by its volume
-    # capped at MAX_CANDLE_WEIGHT_MEDIANS x the window's median volume.
-    end = NOW // CANDLE_SECS * CANDLE_SECS
+    # Steps 3 and 4: completed, minute-aligned minutes only, in a window ending
+    # at floor(min(NOW, fetched at - lag) / 60) x 60, each candle weighted by
+    # its volume capped at MAX_CANDLE_WEIGHT_MEDIANS x the window's median volume.
+    end = min(NOW, FETCHED_AT - CANDLE_FETCH_LAG_SECS) // CANDLE_SECS * CANDLE_SECS
     passed = []
     newest_end = None
     for p in [p for p in pools if p in picked]:
@@ -146,19 +181,19 @@ def evaluate() -> dict:
         for t, _o, h, l, c, v in rows:
             t = int(t)
             h, l, c, v = exact(h), exact(l), exact(c), exact(v)
+            if t % CANDLE_SECS != 0:
+                continue
             if end - WINDOW_SECS <= t and t + CANDLE_SECS <= end and v > 0 and h > 0 and l > 0 and c > 0 and t not in window:
                 window[t] = (h, l, c, v)
         p["candles"] = len(window)
+        p["last_end"] = max(window) + CANDLE_SECS if window else None
         if window:
-            last = max(window) + CANDLE_SECS
+            last = p["last_end"]
             newest_end = last if newest_end is None else max(newest_end, last)
         if len(window) < MIN_CANDLES:
             p["reason"] = "too_few_candles"
             continue
-        volumes = sorted(v for _h, _l, _c, v in window.values())
-        n = len(volumes)
-        median = volumes[n // 2] if n % 2 else (volumes[n // 2 - 1] + volumes[n // 2]) / 2
-        cap = MAX_CANDLE_WEIGHT_MEDIANS * median
+        cap = MAX_CANDLE_WEIGHT_MEDIANS * median([v for _h, _l, _c, v in window.values()])
         num = sum((h + l + c) / 3 * min(v, cap) for h, l, c, v in window.values())
         den = sum(min(v, cap) for _h, _l, _c, v in window.values())
         p["estimate"] = num / den
@@ -186,12 +221,19 @@ def evaluate() -> dict:
             **extra,
         }
 
-    # Freshness: some candidate traded within MAX_CANDLE_AGE_SECS of the window end.
-    if newest_end is not None and end - newest_end > MAX_CANDLE_AGE_SECS:
+    # Freshness: some candidate's newest candle ended under MAX_CANDLE_AGE_SECS
+    # before NOW; a pool whose own newest candle is older is excluded.
+    if newest_end is not None and NOW - newest_end >= MAX_CANDLE_AGE_SECS:
         return result("rejected", "stale_data")
+    if newest_end is not None:
+        for p in passed:
+            if NOW - p["last_end"] >= MAX_CANDLE_AGE_SECS:
+                p["status"], p["reason"] = "excluded", "stale_candles"
 
     # Step 5.
     for p in passed:
+        if p["status"] == "excluded":
+            continue
         if p["live"] is None or p["live"] <= 0:
             p["status"], p["reason"] = "excluded", "no_live_price"
         elif abs(p["live"] - p["estimate"]) / p["estimate"] > MAX_POOL_DEVIATION:
@@ -215,8 +257,14 @@ def evaluate() -> dict:
         if (max(p["estimate"] for p in used) - lo) / lo > MAX_CROSS_POOL_SPREAD:
             return result("rejected", "guard3_spread")
 
-    # Step 8.
-    price = sum(p["estimate"] * p["reserve"] for p in used) / liquidity
+    # Step 8: with 3+ pools, a pool weighs at most MAX_POOL_WEIGHT_MEDIANS x the
+    # median reserve of the others.
+    def weight(p):
+        if len(used) < 3:
+            return p["reserve"]
+        return min(p["reserve"], MAX_POOL_WEIGHT_MEDIANS * median([o["reserve"] for o in used if o is not p]))
+
+    price = sum(p["estimate"] * weight(p) for p in used) / sum(weight(p) for p in used)
     price_e18 = floor_scaled(price, 18)
     if not 0 < price_e18 <= MAX_PRICE_E18:
         return result("rejected", "price_out_of_range")

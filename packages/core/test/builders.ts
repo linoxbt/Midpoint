@@ -9,11 +9,14 @@ import { fileURLToPath } from "node:url";
 import { base58Encode } from "../src/base58";
 import { CoinGeckoClient } from "../src/coingecko";
 import type { EvaluateDeps } from "../src/evaluate";
+import { CANDLE_FETCH_LAG_SECS } from "../src/guards";
 import { type AccountData, base64ToBytes, checkMintRules, type MintCheck } from "../src/solana";
 import { fakeFetch } from "./fake-fetch";
 
 /** Evaluation time, on a minute boundary. */
 export const NOW = 1_797_090_000;
+/** When marketDeps' fake upstream answers: CANDLE_FETCH_LAG_SECS after NOW. */
+export const FETCHED_AT = NOW + CANDLE_FETCH_LAG_SECS;
 export const SOL = "So11111111111111111111111111111111111111112";
 export const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
@@ -39,14 +42,20 @@ export interface PoolSpec {
   dex?: string;
   /** volume_usd.h24; omitted when absent. */
   volume24h?: string;
+  /**
+   * The pool's other token (the side that is not the mint). Defaults to USDC
+   * when the mint is base and SOL when it is quote, both trusted quote assets;
+   * set it to an attacker's token to build an untrusted-quote pool.
+   */
+  other?: string;
 }
 
 /** GET /onchain/networks/solana/tokens/{mint}?include=top_pools. */
 export function tokenDoc(mint: string, pools: PoolSpec[], now = NOW, decimals: number | null = 6): string {
   const included = pools.map((p) => {
     const side = p.side ?? "base";
-    const other = side === "quote" ? SOL : USDC;
-    const base = side === "base" ? mint : side === "quote" ? SOL : addr(250);
+    const other = p.other ?? (side === "quote" ? SOL : USDC);
+    const base = side === "base" ? mint : side === "quote" ? other : addr(250);
     const quote = side === "quote" ? mint : side === "base" ? other : USDC;
     const otherPrice = p.otherPrice ?? (side === "quote" ? "150.25" : "1.0");
     const created = p.ageSecs === null ? null : new Date((now - (p.ageSecs ?? 86_400)) * 1000).toISOString();
@@ -148,7 +157,8 @@ export function marketDeps(market: Market) {
   };
   for (const [pool, rows] of Object.entries(market.candles)) routes[`/pools/${pool}/ohlcv/minute`] = ohlcvDoc(rows);
   const fetch = fakeFetch(routes);
-  const coingecko = new CoinGeckoClient({ apiKey: "test-key", fetch, nowMs: () => NOW * 1000 });
+  // Responses "arrive" CANDLE_FETCH_LAG_SECS after NOW, so the minute ending at NOW counts as complete (guards.ts poolWindowEnd).
+  const coingecko = new CoinGeckoClient({ apiKey: "test-key", fetch, nowMs: () => FETCHED_AT * 1000 });
   let mintChecks = 0;
   const deps: EvaluateDeps = {
     coingecko,

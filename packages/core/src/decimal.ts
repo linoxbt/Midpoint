@@ -149,12 +149,44 @@ export function toDecimalString(a: Ratio, digits = 18): string {
   return negative && scaled !== 0n ? `-${body}` : body;
 }
 
+type Reviver = (this: unknown, key: string, value: unknown, context?: { source?: string }) => unknown;
+type JsonParse = (text: string, reviver: (this: unknown, key: string, value: unknown) => unknown) => unknown;
+
+/**
+ * Whether `parse` (JSON.parse by default) passes the reviver the number's
+ * source text (JSON.parse source text access: Node 21+, current browsers).
+ * Without it, parseJsonExact can only see doubles, and a recomputation from
+ * exact CoinGecko numbers may differ for reasons that are not the data's: the
+ * verifier then reports the recomputation as partial instead of failing.
+ */
+export function detectJsonSourceSupport(parse: JsonParse = JSON.parse): boolean {
+  let source: string | undefined;
+  try {
+    parse("[0.10000000000000000001]", function (this: unknown, _key: string, value: unknown, context?: { source?: string }) {
+      if (typeof value === "number") source = context?.source;
+      return value;
+    } as Reviver as (this: unknown, key: string, value: unknown) => unknown);
+  } catch {
+    return false;
+  }
+  return source === "0.10000000000000000001";
+}
+
+let sourceSupport: boolean | null = null;
+
+/** detectJsonSourceSupport() for this runtime, computed once. */
+export function jsonSourceSupported(): boolean {
+  sourceSupport ??= detectJsonSourceSupport();
+  return sourceSupport;
+}
+
 /**
  * JSON.parse that keeps every number literal as its exact source text, so
  * values such as 1.8942807554042744e-06 in CoinGecko candles reach
  * `parseDecimal` unchanged. Uses the reviver's source access where the
- * runtime has it (Node 21+, current browsers); elsewhere it falls back to
- * String(value), the shortest text that round-trips the same double.
+ * runtime has it (Node 21+, current browsers; see jsonSourceSupported);
+ * elsewhere it falls back to String(value), the shortest text that
+ * round-trips the same double, which is not always the source.
  */
 export function parseJsonExact(text: string): unknown {
   return JSON.parse(text, function (this: unknown, _key: string, value: unknown, context?: { source?: string }) {
