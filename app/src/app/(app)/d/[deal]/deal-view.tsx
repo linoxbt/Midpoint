@@ -18,16 +18,16 @@ import { usePublicConfig } from "@/components/providers";
 import { SavingsMeter } from "@/components/savings-meter";
 import { SettlementSlip, Stamp, type StampTone } from "@/components/settlement-slip";
 import { Term } from "@/components/term";
+import { type Failure, FailureNote, failureOf, messageOnly } from "@/components/tx-failure";
 import { WalletButton } from "@/components/wallet-button";
 import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
 import { type AttestRejectedBody, isRejected, requestAttestation } from "@/lib/api";
 import { defaultMaxPayment, expectedPayment } from "@/lib/deal-math";
 import { decimalE18, utc } from "@/lib/order-format";
-import { describeFailure } from "@/lib/program-errors";
 import type { PublicConfig } from "@/lib/public-config";
 import { impostorWarning } from "@/lib/symbol-check";
 import { attestationClock, localMs, planTake, TakeCheckError } from "@/lib/take";
-import { logsOf, sendInstructions } from "@/lib/tx";
+import { sendInstructions } from "@/lib/tx";
 import { useTokenBalance } from "@/lib/use-balance";
 import { usePassed } from "@/lib/use-now";
 import { useLivePreview } from "@/lib/use-preview";
@@ -132,7 +132,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
   const [typedMax, setTypedMax] = useState<WalletScoped<string> | null>(null);
   const [busy, setBusy] = useState<"take" | "cancel" | null>(null);
   const inFlight = useRef(false);
-  const [failed, setFailed] = useState<WalletScoped<string> | null>(null);
+  const [failed, setFailed] = useState<WalletScoped<Failure> | null>(null);
   const [refused, setRefused] = useState<WalletScoped<AttestRejectedBody> | null>(null);
   const [lastTx, setLastTx] = useState<string | null>(null);
 
@@ -187,7 +187,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
       const requestedAt = localMs();
       const res = await requestAttestation(address);
       if (!res.ok) {
-        setFailed({ wallet: me, value: `Midpoint could not sign a price: ${res.error.message}.` });
+        setFailed({ wallet: me, value: messageOnly(`Midpoint could not sign a price: ${res.error.message}.`) });
         return;
       }
       if (isRejected(res.body)) {
@@ -208,7 +208,12 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
       setLastTx(signature);
       reload();
     } catch (e) {
-      setFailed({ wallet: me, value: e instanceof TakeCheckError ? e.message : describeFailure(e, logsOf(e)) });
+      if (e instanceof TakeCheckError) setFailed({ wallet: me, value: messageOnly(e.message) });
+      else {
+        setFailed({ wallet: me, value: failureOf(e) });
+        // Whatever the wallet or the node said, show what the account holds now.
+        reload();
+      }
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -234,7 +239,8 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
       setLastTx(signature);
       reload();
     } catch (e) {
-      setFailed({ wallet: me, value: describeFailure(e, logsOf(e)) });
+      setFailed({ wallet: me, value: failureOf(e) });
+      reload();
     } finally {
       inFlight.current = false;
       setBusy(null);
@@ -433,11 +439,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
             <div aria-live="polite" className="sr-only">
               {busy === "take" ? "Signing price and settling." : busy === "cancel" ? "Waiting for your wallet." : ""}
             </div>
-            {failure ? (
-              <p role="alert" className="text-sm text-fail">
-                {failure}
-              </p>
-            ) : null}
+            {failure ? <FailureNote failure={failure} /> : null}
           </section>
         </>
       )}

@@ -1,6 +1,7 @@
 "use client";
 
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
@@ -20,20 +21,24 @@ import { usePublicConfig } from "@/components/providers";
 import { SavingsMeter } from "@/components/savings-meter";
 import { SettlementSlip } from "@/components/settlement-slip";
 import { Input } from "@/components/field-input";
+import { type Failure, FailureNote, failureOf } from "@/components/tx-failure";
 import { WalletButton } from "@/components/wallet-button";
 import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
 import { type ApiResult, fetchPreview, type PreviewBody } from "@/lib/api";
 import { blinkUrl } from "@/lib/blink";
 import { expectedPayment, randomDealId, suggestedMinProceeds } from "@/lib/deal-math";
-import { describeFailure } from "@/lib/program-errors";
+import { createOnce, type PendingOrder } from "@/lib/create-once";
 import { DEFAULT_HOURS, expiryFromNow, type Field, field, parseDiscount, parseHours, parseWallet } from "@/lib/terms";
-import { logsOf, sendInstructions } from "@/lib/tx";
+import { sendInstructions, signatureOf } from "@/lib/tx";
 import { useTokenBalance } from "@/lib/use-balance";
 import { useFreshForm } from "@/lib/use-fresh-form";
 
 interface Created {
   deal: string;
-  signature: string;
+  /** Null when an earlier attempt turned out to have landed and this browser did not see its signature. */
+  signature: string | null;
+  /** An earlier attempt that looked lost had in fact landed. */
+  existed: boolean;
 }
 
 export function NewDealForm({ initialMint = "" }: { initialMint?: string }) {
@@ -98,7 +103,10 @@ function Form({
   const [sending, setSending] = useState(false);
   const inFlight = useRef(false);
   // Kept with the wallet that saw it, so switching wallets clears it.
-  const [sendError, setSendError] = useState<{ wallet: string; message: string } | null>(null);
+  const [sendError, setSendError] = useState<{ wallet: string; failure: Failure } | null>(null);
+  // The id being created, kept across retries until the order is known to exist, so a retry never escrows twice.
+  const pending = useRef<PendingOrder>({ id: null });
+  const lastSignature = useRef<string | null>(null);
   const [created, setCreated] = useState<Created | null>(null);
   const wallet = publicKey?.toBase58() ?? null;
 
@@ -202,28 +210,42 @@ function Form({
     inFlight.current = true;
     setSending(true);
     setSendError(null);
-    const dealId = randomDealId();
     const seller = publicKey.toBase58();
     const expiresAt = expiryFromNow(hours.value);
     try {
-      const instructions = createDealTransactionInstructions({
-        programId,
-        seller,
-        dealId,
-        tokenMint: token.mint,
-        tokenProgram: tokenProgram!,
-        tokenAmount: amount.value,
-        minProceedsUsdc: minProceeds.value,
-        discountBps: discount.value,
-        expiresAt,
-        allowedBuyer: buyer.value,
-        usdcMint,
+      const result = await createOnce({
+        pending: pending.current,
+        newId: randomDealId,
+        address: (dealId) => dealPda(programId, seller, dealId)[0],
+        exists: async (address) => (await connection.getAccountInfo(new PublicKey(address), "confirmed")) !== null,
+        lastSignature: lastSignature.current,
+        send: async (dealId) => {
+          const instructions = createDealTransactionInstructions({
+            programId,
+            seller,
+            dealId,
+            tokenMint: token.mint,
+            tokenProgram: tokenProgram!,
+            tokenAmount: amount.value,
+            minProceedsUsdc: minProceeds.value,
+            discountBps: discount.value,
+            expiresAt,
+            allowedBuyer: buyer.value,
+            usdcMint,
+          });
+          try {
+            return (await sendInstructions(connection, publicKey, sendTransaction, instructions)).signature;
+          } catch (e) {
+            lastSignature.current = signatureOf(e) ?? lastSignature.current;
+            throw e;
+          }
+        },
       });
-      const { signature } = await sendInstructions(connection, publicKey, sendTransaction, instructions);
-      setCreated({ deal: dealPda(programId, seller, dealId)[0], signature });
+      lastSignature.current = null;
+      setCreated({ deal: result.address, signature: result.signature, existed: result.existed });
       onCreated();
     } catch (e) {
-      setSendError({ wallet: seller, message: describeFailure(e, logsOf(e)) });
+      setSendError({ wallet: seller, failure: failureOf(e) });
     } finally {
       inFlight.current = false;
       setSending(false);
@@ -231,7 +253,7 @@ function Form({
   }
 
   if (created) return <SharePanel created={created} appUrl={appUrl} cluster={cluster} onAnother={() => onAnother(token?.mint ?? "")} />;
-  const error = sendError && sendError.wallet === wallet ? sendError.message : null;
+  const error = sendError && sendError.wallet === wallet ? sendError.failure : null;
   const mintError = preview && !preview.ok ? preview.error.message : null;
 
   return (
@@ -384,11 +406,7 @@ function Form({
                 ))}
               </ul>
             ) : null}
-            {error ? (
-              <p role="alert" className="text-sm text-fail">
-                {error}
-              </p>
-            ) : null}
+            {error ? <FailureNote failure={error} /> : null}
             {publicKey ? (
               <button type="button" onClick={() => void create()} disabled={!ready || sending} className="btn-primary px-5 py-2.5 text-sm">
                 {sending ? "Waiting for your wallet…" : "Escrow tokens and create deal"}
@@ -423,6 +441,7 @@ function SharePanel({
       <h2 id="created" className="text-2xl font-semibold tracking-tight">
         Deal created
       </h2>
+      {created.existed ? <EarlierAttempt /> : null}
       <p className="text-slate">
         Your tokens are in escrow. Send this link to your buyer. You can cancel from the deal page at any time before it settles.
       </p>
@@ -448,12 +467,14 @@ function SharePanel({
             <Address value={created.deal} />
           </dd>
         </div>
-        <div className="flex gap-3">
-          <dt className="w-28 text-slate">Transaction</dt>
-          <dd>
-            <Address value={created.signature} kind="tx" />
-          </dd>
-        </div>
+        {created.signature ? (
+          <div className="flex gap-3">
+            <dt className="w-28 text-slate">Transaction</dt>
+            <dd>
+              <Address value={created.signature} kind="tx" />
+            </dd>
+          </div>
+        ) : null}
       </dl>
       <div className="flex flex-wrap gap-2">
         <Link href={`/d/${created.deal}`} className="btn-primary px-5 py-2.5 text-sm">
@@ -464,5 +485,14 @@ function SharePanel({
         </button>
       </div>
     </section>
+  );
+}
+
+/** Shown when a retry found the order already on chain: the attempt that looked lost had landed, and nothing was sent twice. */
+function EarlierAttempt() {
+  return (
+    <p className="rounded-md border border-pass/30 bg-pass/5 px-3 py-2 text-sm text-pass">
+      Your earlier attempt went through after all, so nothing was sent again. This is that order.
+    </p>
   );
 }
