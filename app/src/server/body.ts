@@ -56,3 +56,18 @@ export async function readJsonBody(request: Request, maxBytes: number = MAX_JSON
     throw new ApiError(400, "InvalidRequest", "request body must be JSON");
   }
 }
+
+/**
+ * S14: the JSON POST routes (attest, replay, faucet) accept only
+ * application/json (any parameters, such as charset). A form or text/plain
+ * body is a 415 before it is read: a cross-site form cannot post to them
+ * without a CORS preflight. The Blink POST does not use this: Actions
+ * clients are lenient about the header, and that route stays compatible.
+ */
+export function requireJsonContentType(request: Request): void {
+  const type = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (type !== "application/json") {
+    void request.body?.cancel().catch(() => {});
+    throw new ApiError(415, "UnsupportedMediaType", "send the body as JSON with Content-Type: application/json");
+  }
+}

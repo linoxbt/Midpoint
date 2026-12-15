@@ -29,6 +29,11 @@ export interface MultiAccountReader {
  */
 export const MAX_LIST_RESPONSE_BYTES = 8 * 1024 * 1024;
 
+export interface SignatureStatus {
+  err: unknown;
+  confirmationStatus?: "processed" | "confirmed" | "finalized" | null;
+}
+
 /** The fetch a bounded read streams through (tests pass a fake). */
 export type StreamFetch = (url: string, init: RequestInit) => Promise<Response>;
 
@@ -68,6 +73,27 @@ export class ServerRpc extends SolanaRpc implements MultiAccountReader {
         },
       };
     });
+  }
+
+  /** Submits a signed transaction (base64); returns its signature. Preflight runs at "confirmed". */
+  async sendTransaction(base64: string): Promise<string> {
+    const sig = await this.call<string>("sendTransaction", [base64, { encoding: "base64", preflightCommitment: "confirmed" }]);
+    if (typeof sig !== "string") throw new RpcError("sendTransaction", "no signature");
+    return sig;
+  }
+
+  /** Each signature's status, or null when the cluster does not know it (yet). */
+  async getSignatureStatuses(signatures: readonly string[]): Promise<(SignatureStatus | null)[]> {
+    const r = await this.call<{ value: (SignatureStatus | null)[] }>("getSignatureStatuses", [signatures]);
+    if (!Array.isArray(r?.value)) throw new RpcError("getSignatureStatuses", "expected an array");
+    return r.value;
+  }
+
+  /** The current block height at "confirmed", to tell whether a blockhash has expired. */
+  async getBlockHeight(): Promise<number> {
+    const h = await this.call<number>("getBlockHeight", [{ commitment: "confirmed" }]);
+    if (typeof h !== "number") throw new RpcError("getBlockHeight", "not a number");
+    return h;
   }
 
   private async boundedCall(method: string, params: unknown[]): Promise<string> {

@@ -15,8 +15,19 @@ vi.mock("@/server/context", () => {
     quoteDeps: fail,
     priceDeps: fail,
     attestationReadDeps: fail,
+    attestDeps: fail,
   };
 });
+vi.mock("@/server/replay-context", () => ({
+  replayDeps: () => {
+    throw new Error("replay deps must not be built for a refused body");
+  },
+}));
+vi.mock("@/server/faucet-context", () => ({
+  faucetDeps: () => {
+    throw new Error("faucet deps must not be built for a refused body");
+  },
+}));
 
 const request = (query = "") =>
   ({ nextUrl: new URL(`https://midpoint.example/api/x?${query}`), headers: new Headers() }) as unknown as import("next/server").NextRequest;
@@ -43,6 +54,50 @@ describe("F-14: a server context that cannot be built is a JSON error on every r
         const body = (await res.json()) as { error: { code: string; message: string } };
         expect(body.error.code, name).toBe("Internal");
         expect(JSON.stringify(body), name).not.toContain("RPC_URL");
+      }
+    } finally {
+      setLogSink();
+    }
+  });
+});
+
+describe("S14: the JSON POST routes accept only application/json", () => {
+  const post = (contentType: string | null) => {
+    const headers = new Headers();
+    if (contentType) headers.set("content-type", contentType);
+    return new Request("https://midpoint.example/api/x", {
+      method: "POST",
+      body: '{"deal":"x"}',
+      headers,
+    }) as unknown as import("next/server").NextRequest;
+  };
+
+  it("refuses a form, text/plain or a missing type with 415 before reading the body", async () => {
+    const routes = {
+      attest: (await import("@/app/api/attest/route")).POST,
+      replay: (await import("@/app/api/replay/route")).POST,
+      faucet: (await import("@/app/api/faucet/route")).POST,
+    };
+    for (const [name, POST] of Object.entries(routes)) {
+      for (const type of ["text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", null]) {
+        // A Request without an explicit type gets text/plain from the runtime; strip it.
+        const req = post(type);
+        if (!type) req.headers.delete("content-type");
+        const res = await POST(req);
+        expect(res.status, `${name} ${type}`).toBe(415);
+        expect(((await res.json()) as { error: { code: string } }).error.code).toBe("UnsupportedMediaType");
+      }
+    }
+  });
+
+  it("lets application/json (with parameters, any case) through to the handler", async () => {
+    const { setLogSink } = await import("@/server/observe");
+    setLogSink(() => {});
+    try {
+      const { POST } = await import("@/app/api/attest/route");
+      // Past the type check the stubbed context fails: a 500, not a 415.
+      for (const type of ["application/json", "Application/JSON; charset=utf-8"]) {
+        expect((await POST(post(type))).status, type).toBe(500);
       }
     } finally {
       setLogSink();

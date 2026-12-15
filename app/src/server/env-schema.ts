@@ -95,6 +95,20 @@ export const serverEnvSchema = z
      */
     ATTESTER_SEED: nonEmpty.refine(isBase64Seed, { message: "must be a base64 32-byte Ed25519 seed" }).optional(),
     ATTESTER_MODE: z.enum(["live", "fixture"]),
+    /**
+     * Devnet test faucet (refused on mainnet): its wallet's 32-byte Ed25519
+     * seed in base64, as ATTESTER_SEED (Render's generateValue). The faucet
+     * is on only with the seed, the token mint and the amount all set.
+     */
+    FAUCET_SECRET_SEED: nonEmpty.refine(isBase64Seed, { message: "must be a base64 32-byte Ed25519 seed" }).optional(),
+    /** The test token the faucet hands out (the faucet wallet must hold it). */
+    FAUCET_TOKEN_MINT: nonEmpty.refine(isBase58Pubkey, { message: "must be a base58 address" }).optional(),
+    /** Base units of the test token per claim. */
+    FAUCET_TOKEN_AMOUNT: nonEmpty
+      .refine((v) => /^[1-9]\d{0,19}$/.test(v) && BigInt(v) < 1n << 64n, { message: "must be a positive integer in base units" })
+      .optional(),
+    /** Lamports of devnet SOL per claim (default 50000000, 0.05 SOL; at most 1 SOL). */
+    FAUCET_SOL_LAMPORTS: z.coerce.number().int().min(0).max(1_000_000_000).optional(),
     /** Whether the deployed program was built with the token2022 feature. */
     TOKEN2022_ENABLED: z.enum(["true", "false"]).default("false"),
     // Storage and rate limiting. DATABASE_URL is required in production; rate
@@ -178,6 +192,22 @@ export const serverEnvSchema = z
         message: "UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set together",
       });
     }
+    const faucetVars = (["FAUCET_SECRET_SEED", "FAUCET_TOKEN_MINT", "FAUCET_TOKEN_AMOUNT", "FAUCET_SOL_LAMPORTS"] as const).filter(
+      (name) => env[name] !== undefined,
+    );
+    if (env.SOLANA_CLUSTER === "mainnet-beta" && faucetVars.length > 0) {
+      ctx.addIssue({
+        code: "custom",
+        path: [faucetVars[0]!],
+        message: "the test faucet is devnet only; unset every FAUCET_ variable when SOLANA_CLUSTER=mainnet-beta",
+      });
+    }
+    if (!env.FAUCET_TOKEN_MINT !== !env.FAUCET_TOKEN_AMOUNT) {
+      ctx.addIssue({ code: "custom", path: ["FAUCET_TOKEN_AMOUNT"], message: "FAUCET_TOKEN_MINT and FAUCET_TOKEN_AMOUNT must be set together" });
+    }
+    if (env.FAUCET_SECRET_SEED && env.FAUCET_SECRET_SEED === env.ATTESTER_SEED) {
+      ctx.addIssue({ code: "custom", path: ["FAUCET_SECRET_SEED"], message: "must not be the attester's seed" });
+    }
     if (env.ATTESTER_MODE === "fixture" && env.SOLANA_CLUSTER === "mainnet-beta") {
       ctx.addIssue({
         code: "custom",
@@ -219,12 +249,35 @@ function isBase64Seed(value: string): boolean {
 export function attesterSecretKey(env: Pick<ServerEnv, "ATTESTER_SECRET_KEY" | "ATTESTER_SEED">): Uint8Array {
   if (env.ATTESTER_SECRET_KEY) return base58Decode(env.ATTESTER_SECRET_KEY);
   if (!env.ATTESTER_SEED) throw new Error("no attester key configured");
-  const seed = new Uint8Array(Buffer.from(env.ATTESTER_SEED, "base64"));
+  return secretKeyFromSeed(env.ATTESTER_SEED);
+}
+
+/** A 64-byte Ed25519 secret key (seed then public key) from a base64 32-byte seed. */
+export function secretKeyFromSeed(seedBase64: string): Uint8Array {
+  const seed = new Uint8Array(Buffer.from(seedBase64, "base64"));
+  if (seed.length !== 32) throw new Error("seed must be 32 bytes");
   const secretKey = new Uint8Array(64);
   secretKey.set(seed, 0);
   secretKey.set(ed25519.getPublicKey(seed), 32);
   return secretKey;
 }
+
+/** The faucet's settings when it is on (seed, mint and amount all set, off mainnet), else null. */
+export function faucetSettings(
+  env: Pick<ServerEnv, "SOLANA_CLUSTER" | "FAUCET_SECRET_SEED" | "FAUCET_TOKEN_MINT" | "FAUCET_TOKEN_AMOUNT" | "FAUCET_SOL_LAMPORTS">,
+): { seedBase64: string; mint: string; tokenAmount: bigint; lamports: bigint } | null {
+  if (env.SOLANA_CLUSTER === "mainnet-beta") return null;
+  if (!env.FAUCET_SECRET_SEED || !env.FAUCET_TOKEN_MINT || !env.FAUCET_TOKEN_AMOUNT) return null;
+  return {
+    seedBase64: env.FAUCET_SECRET_SEED,
+    mint: env.FAUCET_TOKEN_MINT,
+    tokenAmount: BigInt(env.FAUCET_TOKEN_AMOUNT),
+    lamports: BigInt(env.FAUCET_SOL_LAMPORTS ?? DEFAULT_FAUCET_LAMPORTS),
+  };
+}
+
+/** 0.05 devnet SOL per claim. */
+export const DEFAULT_FAUCET_LAMPORTS = 50_000_000;
 
 /** The public mainnet RPC, the fallback for MAINNET_READ_RPC_URL off mainnet. */
 export const PUBLIC_MAINNET_RPC_URL = "https://api.mainnet-beta.solana.com";

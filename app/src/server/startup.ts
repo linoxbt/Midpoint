@@ -6,6 +6,7 @@ import { configPda } from "@midpoint/core/pda";
 import { activeAttester, checkMintRules, decodeConfig, parseMint, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
 import { getServerContext, type ServerContext } from "./context";
+import { faucetNote } from "./faucet-context";
 import { trustedProxy, type TrustedProxy } from "./http";
 import { describeError, logEvent } from "./observe";
 import { CLOCK_SYSVAR, clockUnixTimestamp } from "./rpc";
@@ -112,6 +113,8 @@ export async function runStartupChecks(build: () => StartupContext = getServerCo
     `limits ${ctx.backends.limits}`,
     // S9: which header the rate limits key clients by; "none" means one shared bucket.
     `client address from ${proxyNote(trustedProxy())}`,
+    // The faucet's public key, so the operator knows what to fund.
+    faucetNote(env),
   ];
   if (config.paused) notes.push("program is PAUSED: /api/attest will refuse");
   const active = activeAttester(config, clusterNow);
