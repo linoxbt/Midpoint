@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+# Midpoint commit-msg hook: every commit is written by the repository owner.
+# Refuses AI attribution trailers and any author other than linoxbt.
+set -eu
+
+msg_file="$1"
+if grep -Eiq '(co-authored-by|claude|anthropic|generated with)' "$msg_file"; then
+  echo "commit-msg: remove attribution or co-author lines from the commit message." >&2
+  exit 1
+fi
+
+author="$(git var GIT_AUTHOR_IDENT)"
+committer="$(git var GIT_COMMITTER_IDENT)"
+case "$author$committer" in
+  *claude*|*Claude*|*anthropic*) echo "commit-msg: author and committer must be linoxbt." >&2; exit 1 ;;
+esac
+case "$author" in
+  *linoxbt@users.noreply.github.com*) ;;
+  *) echo "commit-msg: author must be linoxbt (97504279+linoxbt@users.noreply.github.com)." >&2; exit 1 ;;
+esac

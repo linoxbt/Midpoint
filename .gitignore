@@ -31,3 +31,6 @@ coverage/
 *.log
 *.pem
 __pycache__/
+
+# Local agent and editor state
+.claude/
