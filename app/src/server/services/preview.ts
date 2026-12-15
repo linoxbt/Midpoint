@@ -14,10 +14,11 @@ import "server-only";
  */
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import { type EvaluateDeps, evaluateLive } from "@midpoint/core/evaluate";
-import { FIXTURE_LABEL, FIXTURE_MARKET } from "@midpoint/core/fixture-market";
+import { FIXTURE_MARKET } from "@midpoint/core/fixture-market";
 
 import { ApiError, errorBody, errorResult, retryAfter, type ServiceResult } from "../http";
 import type { RateLimiter } from "../limits";
+import { provenance } from "./provenance";
 
 export interface PreviewDeps {
   mode: "live" | "fixture";
@@ -181,6 +182,6 @@ async function evaluatePreview(
       rulesCode: check.ok ? null : check.code,
       rulesMessage: check.ok ? null : check.message,
     },
-    ...(deps.mode === "fixture" ? { simulated: true, notice: FIXTURE_LABEL } : { simulated: false }),
+    ...provenance(deps.mode, mint),
   };
 }

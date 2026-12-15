@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { CLUSTER_INFO } from "@midpoint/core/clusters";
 import { mintChecker } from "@midpoint/core/evaluate";
-import { FIXTURE_MARKET, fixtureCoinGecko } from "@midpoint/core/fixture-market";
+import { FIXTURE_MARKET, FIXTURE_RECORDING, fixtureCoinGecko, fixtureNotice } from "@midpoint/core/fixture-market";
 import type { JupiterClient } from "@midpoint/core/jupiter";
 
 import { memoryRateLimiter } from "@/server/limits";
@@ -45,6 +45,8 @@ describe("GET /api/preview", () => {
     expect(body.guardReport.mint).toBe(mint);
     expect(body.token).toMatchObject({ mint, program: "spl-token", mintAuthority: null, freezeAuthority: null, rulesOk: true });
     expect(body.simulated).toBe(true);
+    expect(body.notice).toBe(fixtureNotice(mint));
+    expect(body.recordingSha256).toBe(FIXTURE_RECORDING.sha256);
     // The recorded market's name must not be presented as this token's.
     expect(body.token.name).toBeNull();
     expect(body.token.symbol).toBeNull();

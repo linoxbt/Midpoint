@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+
+import { PGlite } from "@electric-sql/pglite";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -5,15 +8,17 @@ import { type AttestationSigner, keypairSigner } from "@midpoint/core/attest";
 import { base58Decode, base58Encode } from "@midpoint/core/base58";
 import { CLUSTER_INFO } from "@midpoint/core/clusters";
 import type { EvaluateDeps } from "@midpoint/core/evaluate";
-import { fixtureCoinGecko, FIXTURE_MARKET } from "@midpoint/core/fixture-market";
+import { fixtureCoinGecko, FIXTURE_MARKET, FIXTURE_RECORDING } from "@midpoint/core/fixture-market";
 import { HttpError } from "@midpoint/core/http";
+import { ATTESTATION } from "@midpoint/core/config";
 import { decodeMessage, messageDigest } from "@midpoint/core/message";
+import { checkSourceHashes, recomputeFromSources } from "@midpoint/core/settlement";
 import { bidPda, configPda, dealPda } from "@midpoint/core/pda";
 import { mintChecker } from "@midpoint/core/evaluate";
-import { decodeDeal } from "@midpoint/core/solana";
+import { decodeDeal, parseMint } from "@midpoint/core/solana";
 
 import { type KvStore, memoryKv, memoryRateLimiter } from "@/server/limits";
-import { type AttestationLog, type AttestationRecord, memoryLog } from "@/server/log";
+import { type AttestationLog, type AttestationRecord, memoryLog, sqlLog } from "@/server/log";
 import { setLogSink } from "@/server/observe";
 import { type AttestDeps, attest, LOCK_TTL_MS } from "@/server/services/attest";
 
@@ -191,7 +196,8 @@ describe("POST /api/attest", () => {
     expect(res.status).toBe(200);
     const body = bodyOf(res);
     expect(body.simulated).toBe(true);
-    expect(body.notice).toMatch(/SIMULATED TEST DATA/);
+    expect(body.notice).toMatch(/^SIMULATED: recorded mainnet BONK responses .* token address rewritten/);
+    expect(body.recordingSha256).toBe(FIXTURE_RECORDING.sha256);
 
     const message = Buffer.from(body.messageB64, "base64");
     const signature = Buffer.from(body.signatureB64, "base64");
@@ -761,5 +767,59 @@ describe("S9: a per-mint budget for refusal bodies", () => {
     h.chain.accounts.set(authority.address, authority.account);
     expect((await post(h, addDeal(h, authority.address, 2004n))).status).toBe(422);
     expect(h.log.entries[0]!.omitBodies).toBe(true);
+  });
+});
+
+describe("method 2: a logged attestation verifies with core's verifier", () => {
+  const migration = (name: string) => readFileSync(new URL(`../db/migrations/${name}`, import.meta.url), "utf8");
+
+  async function verifyLogged(log: AttestationLog) {
+    const h = harness({ log });
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(200);
+    const body = bodyOf(res);
+    const message = Buffer.from(body.messageB64, "base64");
+    const m = decodeMessage(message);
+    expect(m.method).toBe(ATTESTATION.METHOD_CANDLE_VWAP_BOUND);
+
+    // What the verification page reads back: the record, then the raw bodies in log order.
+    const digest = Buffer.from(messageDigest(message)).toString("hex");
+    const logged = await log.findByDigest(digest);
+    const sources = await log.sources(digest);
+    expect(logged).not.toBeNull();
+    expect(sources).not.toBeNull();
+    expect(logged!.messageHex).toBe(message.toString("hex"));
+    // Token first, then one candle response per candidate pool, with the fetch times core bound.
+    expect(sources!.map((x) => x.kind)).toEqual(["token", ...Array(sources!.length - 1).fill("candles")]);
+    expect(logged!.sourceHashes.map((x) => x.fetchedAtMs)).toEqual(sources!.map((x) => x.fetchedAtMs));
+
+    const raw = sources!.map((x) => ({ kind: x.kind, pool: x.pool, url: x.url, sha256: x.sha256, fetchedAtMs: x.fetchedAtMs, body: x.text }));
+    expect(checkSourceHashes(logged!, raw)).toEqual({ matched: raw.length, total: raw.length, mismatched: [] });
+    const mintAccount = h.chain.accounts.get(OPEN.tokenMint)!;
+    const decimals = parseMint(mintAccount.owner, mintAccount.data).decimals;
+    const re = recomputeFromSources({ sources: raw, logged: logged!, message: m, tokenDecimals: decimals });
+    expect(re.status, re.detail).toBe("pass");
+
+    // Reordering the logged responses breaks the binding.
+    if (raw.length > 2) {
+      const swapped = [raw[0]!, ...raw.slice(1).reverse()];
+      const swappedHashes = [logged!.sourceHashes[0]!, ...logged!.sourceHashes.slice(1).reverse()];
+      const bad = recomputeFromSources({ sources: swapped, logged: { ...logged!, sourceHashes: swappedHashes }, message: m, tokenDecimals: decimals });
+      expect(bad.status).toBe("fail");
+    }
+  }
+
+  it("with the in-memory log", async () => {
+    await verifyLogged(memoryLog());
+  });
+
+  it("with the Postgres log (PGlite), read back in ordinal order", async () => {
+    const db = new PGlite();
+    try {
+      await db.exec([migration("0001_attestations.sql"), migration("0003_source_bodies.sql"), migration("0004_drop_unused_indexes.sql")].join("\n"));
+      await verifyLogged(sqlLog(async (text, params) => (await db.query<Record<string, unknown>>(text, [...params])).rows));
+    } finally {
+      await db.close();
+    }
   });
 });

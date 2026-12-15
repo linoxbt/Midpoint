@@ -21,22 +21,12 @@ import { ApiError, errorBody, errorResult, retryAfter, type ServiceResult } from
 import type { RateLimiter } from "../limits";
 import { type AttestationLog, DIGEST_HEX } from "../log";
 import { parseNetwork } from "./preview";
+import { provenance } from "./provenance";
+
+export { provenance } from "./provenance";
 
 export const READ_PER_IP_PER_MINUTE = 60;
 
-/**
- * Where fixture-mode source bodies come from (S4). Switch to the fixture
- * provenance notice exported by @midpoint/core once it exists, so the
- * wording lives in one place.
- */
-export const FIXTURE_PROVENANCE_NOTICE =
-  "SIMULATED TEST DATA: these upstream bodies are recorded mainnet CoinGecko responses for BONK (2026-12-12), " +
-  "with BONK's token address rewritten to this token's address. They are not market data for this token.";
-
-/** The label every record and source download carries: simulated (with the notice) or not. */
-function provenance(mode: "live" | "fixture"): { simulated: true; notice: string } | { simulated: false } {
-  return mode === "fixture" ? { simulated: true, notice: FIXTURE_PROVENANCE_NOTICE } : { simulated: false };
-}
 export const PRICE_LABEL = "Second source: Jupiter Price API v3. Shown for comparison only; settlement used the signed reference price.";
 
 export interface AttestationReadDeps {
@@ -80,7 +70,7 @@ export async function attestationRecord(deps: AttestationReadDeps, req: { digest
     const record = await deps.log.findByDigest(digest);
     if (!record) throw new ApiError(404, "NotFound", "no signed attestation with this digest is in the log");
     // A record signed in fixture mode says so, and where its bodies came from.
-    return { status: 200, body: { ...record, ...provenance(record.mode) }, headers: IMMUTABLE };
+    return { status: 200, body: { ...record, ...provenance(record.mode, record.mint) }, headers: IMMUTABLE };
   } catch (e) {
     return errorResult(e, deps.logError);
   }
@@ -98,7 +88,7 @@ export async function attestationSources(deps: AttestationReadDeps, req: { diges
       status: 200,
       body: {
         digest,
-        ...provenance(record.mode),
+        ...provenance(record.mode, record.mint),
         note: "Raw upstream responses the price signer evaluated, unmodified. sha256 is over the exact body text.",
         sources: sources.map((s) => ({
           kind: s.kind,

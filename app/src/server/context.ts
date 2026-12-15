@@ -95,6 +95,9 @@ function buildContext(env: ServerEnv): ServerContext {
         return {
           attest: new CoinGeckoClient({ apiKey, cache, beforeFetch: budget.attest }),
           preview: new CoinGeckoClient({ apiKey, cache, beforeFetch: budget.preview }),
+          // Live mainnet previews (B): their own client, so their own in-flight scope in the shared
+          // cache; they draw on the preview share of the CoinGecko budget.
+          live: new CoinGeckoClient({ apiKey, cache, beforeFetch: budget.preview }),
         };
       })()
     : null;
@@ -107,7 +110,7 @@ function buildContext(env: ServerEnv): ServerContext {
   if (real) {
     const mainnetRpc = env.SOLANA_CLUSTER === "mainnet-beta" && !env.MAINNET_READ_RPC_URL ? rpc : new ServerRpc(mainnetReadRpcUrl(env));
     liveMainnetEvaluator = {
-      coingecko: real.preview,
+      coingecko: real.live,
       checkMint: mintChecker(mainnetRpc, { usdcMint: CLUSTER_INFO["mainnet-beta"].usdcMint, token2022Enabled }),
     };
   }

@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 
 import { fromInt } from "@midpoint/core/decimal";
+import { FIXTURE_RECORDING, fixtureNotice } from "@midpoint/core/fixture-market";
 import type { JupiterClient } from "@midpoint/core/jupiter";
 
 import { memoryRateLimiter } from "@/server/limits";
 import type { AttestationLog, LoggedAttestation } from "@/server/log";
-import { attestationRecord, attestationSources, FIXTURE_PROVENANCE_NOTICE, secondSourcePrice } from "@/server/services/attestation";
+import { attestationRecord, attestationSources, secondSourcePrice } from "@/server/services/attestation";
 
 const DIGEST = "ab".repeat(32);
-const RECORD = { digestHex: DIGEST, deal: "d", mode: "fixture" } as LoggedAttestation;
+const MINT_X = "F8G1FDm158ebgi8q1L7j7SYfajmuYk39ZE42Z47qRjuL";
+const RECORD = { digestHex: DIGEST, deal: "d", mint: MINT_X, mode: "fixture" } as LoggedAttestation;
 
 function log(): Pick<AttestationLog, "findByDigest" | "sources"> {
   return {
@@ -65,8 +67,9 @@ describe("E: records and source downloads say whether they are simulated, and wh
   it("labels a fixture-mode attestation's record and sources with the provenance notice", async () => {
     for (const r of [await attestationRecord(deps(), { digest: DIGEST, ip: "1" }), await attestationSources(deps(), { digest: DIGEST, ip: "1" })]) {
       expect(body(r).simulated).toBe(true);
-      expect(body(r).notice).toBe(FIXTURE_PROVENANCE_NOTICE);
-      expect(String(body(r).notice)).toMatch(/recorded mainnet .*BONK.*token address rewritten/);
+      expect(body(r).notice).toBe(fixtureNotice(MINT_X));
+      expect(String(body(r).notice)).toMatch(/recorded mainnet BONK .*token address rewritten .*replaced by F8G1FDm/);
+      expect(body(r).recordingSha256).toBe(FIXTURE_RECORDING.sha256);
     }
   });
 
@@ -76,6 +79,7 @@ describe("E: records and source downloads say whether they are simulated, and wh
     for (const r of [await attestationRecord(d, { digest: DIGEST, ip: "1" }), await attestationSources(d, { digest: DIGEST, ip: "1" })]) {
       expect(body(r).simulated).toBe(false);
       expect(body(r).notice).toBeUndefined();
+      expect(body(r).recordingSha256).toBeUndefined();
     }
   });
 });

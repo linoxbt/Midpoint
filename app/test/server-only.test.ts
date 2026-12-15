@@ -4,8 +4,12 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const ROOT = join(__dirname, "../src/server");
-/** Imported by instrumentation.ts in both runtimes; holds nothing secret. */
-const EXEMPT = new Set(["observe.ts"]);
+/**
+ * observe.ts: imported by instrumentation.ts in both runtimes. pg-options.ts:
+ * shared with the migration script, which runs outside Next.js. Neither holds
+ * anything secret.
+ */
+const EXEMPT = new Set(["observe.ts", "pg-options.ts"]);
 
 function modules(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {

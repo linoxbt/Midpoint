@@ -27,7 +27,7 @@ import { CLUSTER_INFO, type DeployCluster } from "@midpoint/core/clusters";
 import { RATE_LIMITS } from "@midpoint/core/config";
 import { type AttestationSigner, signAttestation } from "@midpoint/core/attest";
 import { type EvaluateDeps, type EvaluationResult, evaluateLive } from "@midpoint/core/evaluate";
-import { FIXTURE_LABEL, FIXTURE_MARKET } from "@midpoint/core/fixture-market";
+import { FIXTURE_MARKET } from "@midpoint/core/fixture-market";
 import { DEFAULT_TIMEOUT_MS } from "@midpoint/core/http";
 import { bidPda, configPda, dealPda } from "@midpoint/core/pda";
 import {
@@ -48,6 +48,7 @@ import type { KvStore, RateLimiter } from "../limits";
 import type { AttestationLog } from "../log";
 import { logEvent, logServerError } from "../observe";
 import { CLOCK_SYSVAR, clockUnixTimestamp, type MultiAccountReader } from "../rpc";
+import { provenance } from "./provenance";
 
 export interface AttestDeps {
   cluster: DeployCluster;
@@ -319,7 +320,7 @@ export async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<{
       latencyMs: Date.now() - started,
       digest,
     });
-  const simulated = deps.mode === "fixture" ? { simulated: true, notice: FIXTURE_LABEL } : { simulated: false };
+  const simulated = provenance(deps.mode, account.tokenMint);
 
   if (report.decision !== "accepted") {
     await deps.log.record({
