@@ -28,7 +28,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <Link
                 href="/"
                 aria-label="Midpoint home"
-                className="flex shrink-0 items-center gap-2 text-[15px] font-semibold tracking-tight lg:hidden"
+                className="flex shrink-0 items-center gap-2 text-[15px] font-medium tracking-[-0.03em] lg:hidden"
               >
                 <Mark />
                 {/* Phones keep the mark and the network tag; the wordmark would crush the menu button. */}

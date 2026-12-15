@@ -102,7 +102,7 @@ export function PriceCheck() {
             <p className="mt-3 max-w-2xl text-sm text-slate">{hint}</p>
           </div>
         ) : null}
-        <label htmlFor="mint" className="font-semibold tracking-tight">
+        <label htmlFor="mint" className="font-medium tracking-[-0.03em]">
           {live ? "Mainnet token mint address" : "Token mint address"}
         </label>
         <div className="mt-3 flex gap-2">

@@ -150,7 +150,7 @@ function NavList({
 
 function Logo() {
   return (
-    <Link href="/" className="flex items-center gap-2 text-[15px] font-semibold tracking-tight">
+    <Link href="/" className="flex items-center gap-2 text-[15px] font-medium tracking-[-0.03em]">
       <Mark />
       Midpoint
     </Link>

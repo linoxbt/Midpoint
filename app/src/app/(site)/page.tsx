@@ -5,6 +5,9 @@ import { toDecimalString } from "@midpoint/core/decimal";
 import { PUMP_REPLAY } from "@midpoint/core/pump-replay";
 
 import { CoinGeckoAttribution } from "@/components/coingecko-attribution";
+import { Arrow } from "@/components/site/arrow";
+import { SiteMotion, Words } from "@/components/site/motion";
+import { Orbit } from "@/components/site/orbit";
 import { formatPrice } from "@/lib/amounts";
 import { GUARD_LIMITS } from "@/lib/guard-text";
 import { chartCandles } from "@/server/services/replay";
@@ -13,11 +16,6 @@ import { direction, pct, replayRuns, spikeRow } from "./replay/runs";
 
 function minute(t: number): string {
   return new Date(t * 1000).toISOString().slice(11, 16);
-}
-
-/** Staggers the hero's entrance; the one orchestrated motion on the page. */
-function delay(ms: number): CSSProperties {
-  return { animationDelay: `${ms}ms` };
 }
 
 export default async function Home() {
@@ -29,218 +27,286 @@ export default async function Home() {
   const day = new Date(event.spikeAt * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "long", timeZone: "UTC" });
 
   return (
-    <div className="space-y-32 sm:space-y-40">
-      {/* Hero */}
-      <section className="grid items-center gap-16 pt-4 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12 lg:pt-10">
+    <>
+      <Orbit />
+
+      {/* Hero, over the orbit */}
+      <section className="mx-auto flex min-h-svh max-w-[1440px] flex-col justify-between px-5 pt-28 pb-10 sm:px-8 sm:pt-32">
         <div>
-          <h1
-            className="rise max-w-[13ch] text-[2.9rem] leading-[1.02] font-semibold tracking-[-0.04em] text-balance sm:text-[4.4rem]"
-            style={delay(0)}
-          >
-            Sell a large position in one trade.
+          <h1 className="text-[clamp(3rem,7.4vw,7rem)] leading-[0.94] font-medium tracking-[-0.05em]">
+            <Line d={0}>Sell a large</Line>
+            <Line d={1}>position in</Line>
+            <Line d={2}>one trade.</Line>
           </h1>
-          <p className="rise mt-7 max-w-[34rem] text-lg leading-relaxed text-slate" style={delay(120)}>
-            Selling a big block into a thin pool drags the price down as you go. Midpoint settles the whole block with one buyer, in one
-            Solana transaction, at a reference price that is signed only after it passes five manipulation checks.
-          </p>
-          <div className="rise mt-10 flex flex-wrap items-center gap-3" style={delay(220)}>
-            <Link href="/app" className="btn-primary h-12 px-6 text-[15px]">
+          <div data-reveal className="mt-10 flex flex-wrap items-center gap-3" style={d(4)}>
+            <Link href="/app" className="btn-arrow h-12 text-[15px]">
               Launch app
+              <span className="disc size-9">
+                <Arrow />
+              </span>
             </Link>
-            <Link href="/replay" className="btn-ghost h-12 px-6 text-[15px]">
+            <Link href="/replay" className="rounded-full px-5 py-3 text-[15px] font-medium text-ink/70 transition-colors hover:text-ink">
               See a spike get refused
             </Link>
           </div>
         </div>
-        <DealCard />
-      </section>
-
-      {/* How it settles */}
-      <section id="how" aria-labelledby="how-h" className="scroll-mt-28">
-        <SectionHead id="how-h" title="One deal. Three steps." lede="No order book and no partial fills. Both sides see the same terms." />
-        <ol className="mt-14 grid gap-10 sm:grid-cols-3 sm:gap-8">
-          <Step n={1} title="The seller escrows the tokens">
-            Tokens go into a vault only the program controls, with the discount and the least USDC the seller will accept. They can cancel
-            at any time before it settles.
-          </Step>
-          <Step n={2} title="A reference price is signed">
-            When a buyer takes the deal, Midpoint prices the token from CoinGecko pool data and signs that price only if every check passes.
-            The signature lasts 60 seconds and covers this deal only.
-          </Step>
-          <Step n={3} title="Both sides settle at once">
-            The program checks the signature on-chain, then moves the USDC and the tokens in the same transaction. If either limit is
-            broken, nothing moves.
-          </Step>
-        </ol>
-      </section>
-
-      {/* Pump Test */}
-      <section aria-labelledby="proof-h" className="grid items-center gap-12 lg:grid-cols-[0.85fr_1.15fr]">
-        <div>
-          <h2 id="proof-h" className="text-3xl leading-tight font-semibold tracking-[-0.03em] text-balance sm:text-[2.6rem]">
-            A real spike. The same code. A refusal.
-          </h2>
-          <p className="mt-5 max-w-md leading-relaxed text-slate">
-            On {day}, {symbol} jumped far above its recent average in the {pool} pool. Replayed minute by minute from recorded CoinGecko
-            data, Midpoint would have signed a price before the jump and refused to sign during it.
+        <div className="mt-16 grid items-end gap-8 sm:grid-cols-12">
+          <p data-reveal className="font-mono text-xs leading-relaxed text-slate sm:col-span-4" style={d(5)}>
+            Solana devnet
+            <br />
+            Prices from CoinGecko onchain data
           </p>
-          <Link
-            href="/replay"
-            className="mt-8 inline-flex items-center gap-2 text-[15px] font-medium underline decoration-rule-strong underline-offset-[6px] transition-colors hover:decoration-ink"
-          >
-            Open the Pump Test
-          </Link>
+          <p data-reveal className="max-w-sm text-[15px] leading-relaxed text-slate sm:col-span-4 sm:col-start-9" style={d(6)}>
+            Selling a big block into a thin pool drags the price down as you go. Midpoint settles the whole block with one buyer, at one
+            checked price.
+          </p>
         </div>
-        <Sparkline
-          calmLabel={`${minute(event.calmAt)} UTC: would sign at ${formatPrice(calm.guardReport.priceUsd)}`}
-          spikeLabel={`${minute(event.spikeAt)} UTC: refused, ${pct(row?.deviation ?? null)} ${direction(row)} estimate`}
+      </section>
+
+      {/* Statement */}
+      <section aria-label="Why Midpoint" className="mx-auto max-w-[1440px] px-5 py-[18vh] sm:px-8">
+        <p data-reveal className="label text-slate">
+          Why Midpoint
+        </p>
+        <Words
+          className="mt-8 max-w-[18ch] text-[clamp(2rem,4.2vw,4rem)] leading-[1.04] font-medium tracking-[-0.04em]"
+          text="A thin pool cannot take a large sell. Midpoint matches the whole block with one buyer, prices it from CoinGecko pool data, and settles both sides in one Solana transaction."
         />
       </section>
 
-      {/* Price checks */}
-      <section id="checks" aria-labelledby="checks-h" className="scroll-mt-28">
+      {/* The checks, as glass over the orbit */}
+      <section id="checks" aria-labelledby="checks-h" className="mx-auto max-w-[1440px] scroll-mt-24 px-5 pb-[16vh] sm:px-8">
         <SectionHead
+          label="The checks"
           id="checks-h"
           title="Five checks before any price is signed."
-          lede="They run in order on every request, and the program checks the signature again on-chain. The full report is shown to both sides."
+          lede="They run in order on every request, and the program checks the signature again on-chain. Try them on any mainnet token in the app."
         />
-        <dl className="mt-14 grid gap-px overflow-hidden rounded-2xl border border-rule bg-rule sm:grid-cols-2 sm:[&>*:last-child:nth-child(odd)]:col-span-2">
-          <Check title="Enough liquidity" limit={`At least ${GUARD_LIMITS.minLiquidity} pooled`}>
+        <dl className="mt-12 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <Check n={0} title="Enough liquidity" limit={`At least ${GUARD_LIMITS.minLiquidity} pooled`}>
             Pools under {GUARD_LIMITS.minPoolReserve}, younger than {GUARD_LIMITS.minPoolAgeMinutes} minutes or paired against anything but
-            SOL, USDC or USDT are dropped. What remains must hold enough to price a block.
+            SOL, USDC or USDT are dropped.
           </Check>
-          <Check title="No pool spiking" limit={`Within ${GUARD_LIMITS.maxDeviation} of its own average`}>
-            A pool whose live price strays from its last {GUARD_LIMITS.windowMinutes} minutes is set aside. If those pools hold more than{" "}
-            {GUARD_LIMITS.maxExcludedShare} of the liquidity, the price is refused.
+          <Check n={1} title="No pool spiking" limit={`Within ${GUARD_LIMITS.maxDeviation} of its own average`}>
+            A pool that strays from its last {GUARD_LIMITS.windowMinutes} minutes is set aside. Past {GUARD_LIMITS.maxExcludedShare} of the
+            liquidity, the price is refused.
           </Check>
-          <Check title="Pools agree" limit={`Within ${GUARD_LIMITS.maxSpread} of each other`}>
+          <Check n={2} title="Pools agree" limit={`Within ${GUARD_LIMITS.maxSpread} of each other`}>
             With two or more pools left, their averages must sit close together, so no single venue sets the price.
           </Check>
-          <Check title="A token the program accepts" limit="Checked on-chain too">
+          <Check n={3} title="A token the program accepts" limit="Checked on-chain too">
             No mint or freeze authority, at most {GUARD_LIMITS.maxDecimals} decimals, and no Token-2022 extensions beyond metadata.
           </Check>
-          <Check title="Fresh market data" limit={`Traded in the last ${GUARD_LIMITS.maxCandleAgeMinutes} minutes`}>
-            The newest completed candle must be recent, and a pool whose own data is older counts as set aside, so a price is never signed
-            from a market that has gone quiet.
+          <Check n={4} title="Fresh market data" limit={`Traded in the last ${GUARD_LIMITS.maxCandleAgeMinutes} minutes`}>
+            A pool whose newest completed candle is old counts as set aside, so a price is never signed from a market that has gone quiet.
           </Check>
+          <div data-reveal style={d(5)} className="flex min-h-56 flex-col justify-between rounded-xl bg-ink p-7 text-surface">
+            <Sig />
+            <div>
+              <dt className="text-[22px] leading-tight font-medium tracking-[-0.03em]">Then one signature.</dt>
+              <dd className="mt-3 text-sm leading-relaxed text-surface/70">
+                It lasts 60 seconds, covers one deal on one program and network, and the program checks it again before anything moves.
+              </dd>
+            </div>
+          </div>
         </dl>
       </section>
 
-      {/* Closing */}
-      <section className="flex flex-col items-start justify-between gap-8 border-t border-rule pt-16 sm:flex-row sm:items-end">
-        <div>
-          <h2 className="text-3xl font-semibold tracking-[-0.03em] sm:text-[2.6rem]">Put a block up for sale.</h2>
-          <p className="mt-4 max-w-md leading-relaxed text-slate">
-            Choose the token, the amount and your discount. You get a link for your buyer, and your tokens stay yours until it settles or
-            you cancel.
-          </p>
-        </div>
-        <Link href="/app" className="btn-primary h-12 shrink-0 px-6 text-[15px]">
-          Launch app
-        </Link>
-      </section>
-    </div>
-  );
-}
+      {/* White sheet: how it settles, the Pump Test, the close */}
+      <div className="relative bg-surface">
+        <section id="how" aria-labelledby="how-h" className="mx-auto max-w-[1440px] scroll-mt-24 px-5 pt-28 pb-24 sm:px-8 sm:pt-36">
+          <SectionHead
+            label="How it settles"
+            id="how-h"
+            title="One deal. Three steps."
+            lede="No order book and no partial fills. Both sides see the same terms."
+            action={
+              <Link href="/app/sell" className="btn-arrow h-11 bg-ink! text-[14px] text-surface!">
+                Sell tokens
+                <span className="disc size-8 bg-surface! text-ink!">
+                  <Arrow className="size-3" />
+                </span>
+              </Link>
+            }
+          />
+          <ol className="mt-12 grid gap-2 md:grid-cols-3">
+            <Step n={1} dark icon={<Lock />} title="The seller escrows the tokens">
+              Tokens go into a vault only the program controls, with the discount and the least USDC the seller will accept. They can cancel
+              at any time before it settles.
+            </Step>
+            <Step n={2} icon={<Sig />} title="A reference price is signed">
+              When a buyer takes the deal, Midpoint prices the token from CoinGecko pool data and signs that price only if every check
+              passes.
+            </Step>
+            <Step n={3} icon={<Swap />} title="Both sides settle at once">
+              The program checks the signature on-chain, then moves the USDC and the tokens in the same transaction. If either limit is
+              broken, nothing moves.
+            </Step>
+          </ol>
+        </section>
 
-/**
- * An example deal that assembles itself on load: terms, then each check, then
- * the signed price and the settlement. Illustrative numbers, labelled so.
- */
-function DealCard() {
-  const checks = ["Enough liquidity", "No pool spiking", "Pools agree", "Token accepted", "Fresh market data"];
-  return (
-    <figure className="rise relative mx-auto w-full max-w-md lg:mr-0" style={delay(300)}>
-      <div className="card overflow-hidden">
-        <div className="flex items-center justify-between px-6 pt-5">
-          <span className="text-sm font-medium">Deal</span>
-          <span
-            className="rounded-full bg-pass/10 px-2.5 py-0.5 text-xs font-medium text-pass [animation:tick_0.5s_var(--ease)_both]"
-            style={delay(2100)}
-          >
-            Settled
-          </span>
-        </div>
-
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-5 px-6 pt-6 pb-6">
-          <Field label="Seller escrows" value="25,000,000 TOKEN" wide />
-          <Field label="Discount" value="3%" />
-          <Field label="Accepts at least" value="$38,000" />
-        </dl>
-
-        <ul className="space-y-2.5 border-t border-rule px-6 py-5">
-          {checks.map((c, i) => (
-            <li key={c} className="flex items-center justify-between text-sm">
-              <span className="text-slate">{c}</span>
-              <span
-                role="img"
-                aria-label="passed"
-                className="grid size-5 place-items-center rounded-full bg-pass text-surface [animation:tick_0.45s_var(--ease)_both]"
-                style={delay(800 + i * 220)}
+        <section aria-labelledby="proof-h" className="mx-auto max-w-[1440px] px-5 py-24 sm:px-8">
+          <div className="grid items-center gap-12 lg:grid-cols-12">
+            <div className="lg:col-span-5">
+              <p data-reveal className="label text-slate">
+                The Pump Test
+              </p>
+              <h2
+                data-reveal
+                id="proof-h"
+                style={d(1)}
+                className="mt-5 text-[clamp(2.2rem,3.6vw,3.4rem)] leading-[1.02] font-medium tracking-[-0.04em] text-balance"
               >
-                <svg aria-hidden viewBox="0 0 12 12" className="size-3" fill="none" stroke="currentColor" strokeWidth="1.8">
-                  <path d="M2.5 6.2l2.3 2.3 4.7-5" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-              </span>
-            </li>
-          ))}
-        </ul>
+                A real spike. The same code. A refusal.
+              </h2>
+              <p data-reveal style={d(2)} className="mt-6 max-w-md leading-relaxed text-slate">
+                On {day}, {symbol} jumped far above its recent average in the {pool} pool. Replayed minute by minute from recorded CoinGecko
+                data, Midpoint would have signed a price before the jump and refused to sign during it.
+              </p>
+              <div data-reveal style={d(3)} className="mt-9">
+                <Link href="/replay" className="btn-arrow h-11 bg-raised! text-[14px]">
+                  Open the Pump Test
+                  <span className="disc size-8">
+                    <Arrow className="size-3" />
+                  </span>
+                </Link>
+              </div>
+            </div>
+            <div data-reveal style={d(2)} className="lg:col-span-7">
+              <Sparkline
+                calmLabel={`${minute(event.calmAt)} UTC: would sign at ${formatPrice(calm.guardReport.priceUsd)}`}
+                spikeLabel={`${minute(event.spikeAt)} UTC: refused, ${pct(row?.deviation ?? null)} ${direction(row)} estimate`}
+              />
+            </div>
+          </div>
+        </section>
 
-        <div className="rise grid grid-cols-2 gap-6 border-t border-rule bg-paper/60 px-6 py-5" style={delay(1750)}>
-          <div>
-            <p className="text-xs text-dim">Signed reference price</p>
-            <p className="mt-1 font-mono text-lg tracking-tight tabular-nums">$0.001652</p>
+        <section className="mx-auto max-w-[1440px] px-5 pt-16 pb-32 sm:px-8">
+          <div className="flex flex-col items-start justify-between gap-10 border-t border-rule pt-16 lg:flex-row lg:items-end">
+            <h2 data-reveal className="max-w-[14ch] text-[clamp(2.6rem,5.4vw,5rem)] leading-[0.98] font-medium tracking-[-0.045em]">
+              Put a block up for sale.
+            </h2>
+            <div data-reveal style={d(1)} className="max-w-sm">
+              <p className="leading-relaxed text-slate">
+                Choose the token, the amount and your discount. You get a link for your buyer, and your tokens stay yours until it settles
+                or you cancel.
+              </p>
+              <Link href="/app" className="btn-arrow mt-7 h-12 bg-ink! text-[15px] text-surface!">
+                Launch app
+                <span className="disc size-9 bg-surface! text-ink!">
+                  <Arrow />
+                </span>
+              </Link>
+            </div>
           </div>
-          <div className="text-right">
-            <p className="text-xs text-dim">Buyer pays</p>
-            <p className="mt-1 font-mono text-lg tracking-tight tabular-nums">$40,061.00</p>
-          </div>
-        </div>
+        </section>
       </div>
-      <figcaption className="mt-3 text-center text-xs text-dim lg:text-right">Example deal. The numbers are illustrative.</figcaption>
-    </figure>
+      {/* Last in the page, so its effect runs once the page has hydrated. */}
+      <SiteMotion />
+    </>
   );
 }
 
-function Field({ label, value, wide }: { label: string; value: string; wide?: boolean }) {
+/** Reveal order within a group: each step is 90 ms. */
+function d(n: number): CSSProperties {
+  return { "--d": n } as CSSProperties;
+}
+
+/** One headline line that slides up from behind its own mask. */
+function Line({ d: n, children }: { d: number; children: ReactNode }) {
   return (
-    <div className={wide ? "col-span-2" : ""}>
-      <dt className="text-xs text-dim">{label}</dt>
-      <dd className={`mt-1 font-mono tracking-tight tabular-nums ${wide ? "text-2xl" : "text-base"}`}>{value}</dd>
+    <span data-reveal="line" className="block overflow-hidden pb-[0.06em]" style={d(n)}>
+      <span className="block">{children}</span>
+    </span>
+  );
+}
+
+function SectionHead({ label, id, title, lede, action }: { label: string; id: string; title: string; lede: string; action?: ReactNode }) {
+  return (
+    <div className="grid gap-6 lg:grid-cols-12 lg:items-end">
+      <div className="lg:col-span-7">
+        <p data-reveal className="label text-slate">
+          {label}
+        </p>
+        <h2
+          data-reveal
+          id={id}
+          style={d(1)}
+          className="mt-5 max-w-[18ch] text-[clamp(2.2rem,3.8vw,3.5rem)] leading-[1.02] font-medium tracking-[-0.04em] text-balance"
+        >
+          {title}
+        </h2>
+        <p data-reveal style={d(2)} className="mt-4 max-w-lg leading-relaxed text-slate">
+          {lede}
+        </p>
+      </div>
+      {action ? (
+        <div data-reveal style={d(3)} className="lg:col-span-5 lg:justify-self-end">
+          {action}
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function SectionHead({ id, title, lede }: { id: string; title: string; lede: string }) {
+function Step({ n, title, icon, dark, children }: { n: number; title: string; icon: ReactNode; dark?: boolean; children: ReactNode }) {
   return (
-    <div className="grid gap-5 lg:grid-cols-[1fr_0.8fr] lg:items-end">
-      <h2 id={id} className="max-w-[18ch] text-3xl leading-tight font-semibold tracking-[-0.03em] text-balance sm:text-[2.6rem]">
-        {title}
-      </h2>
-      <p className="max-w-md leading-relaxed text-slate">{lede}</p>
-    </div>
-  );
-}
-
-function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
-  return (
-    <li className="relative border-t border-ink pt-6">
-      <span className="font-mono text-sm text-dim">0{n}</span>
-      <h3 className="mt-3 text-lg font-semibold tracking-tight">{title}</h3>
-      <p className="mt-2 text-[15px] leading-relaxed text-slate">{children}</p>
+    <li
+      data-reveal
+      style={d(n)}
+      className={`flex min-h-80 flex-col justify-between rounded-xl p-7 ${dark ? "bg-ink text-surface" : "bg-raised text-ink"}`}
+    >
+      <div className="flex items-start justify-between">
+        {icon}
+        <span className={`font-mono text-xs ${dark ? "text-surface/55" : "text-dim"}`}>0{n}</span>
+      </div>
+      <div>
+        <h3 className="text-[22px] leading-tight font-medium tracking-[-0.03em]">{title}</h3>
+        <p className={`mt-3 text-sm leading-relaxed ${dark ? "text-surface/70" : "text-slate"}`}>{children}</p>
+      </div>
     </li>
   );
 }
 
-function Check({ title, limit, children }: { title: string; limit: string; children: ReactNode }) {
+function Check({ n, title, limit, children }: { n: number; title: string; limit: string; children: ReactNode }) {
   return (
-    <div className="bg-surface p-7">
-      <dt className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <span className="text-lg font-semibold tracking-tight">{title}</span>
-        <span className="text-xs text-dim">{limit}</span>
-      </dt>
-      <dd className="mt-3 text-[15px] leading-relaxed text-slate">{children}</dd>
+    <div
+      data-reveal
+      style={d(n)}
+      className="glass flex min-h-56 backdrop-blur-2xl backdrop-saturate-150 flex-col justify-between rounded-xl p-7"
+    >
+      <span className="w-fit rounded-full bg-surface/70 px-2.5 py-1 font-mono text-[11px] text-slate">{limit}</span>
+      <div>
+        <dt className="text-[22px] leading-tight font-medium tracking-[-0.03em]">{title}</dt>
+        <dd className="mt-3 text-sm leading-relaxed text-slate">{children}</dd>
+      </div>
     </div>
+  );
+}
+
+function Lock() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className="size-6" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <rect x="5" y="10.5" width="14" height="9.5" rx="1.5" />
+      <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
+    </svg>
+  );
+}
+
+function Sig() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className="size-6" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M4 17c2.5 0 3.5-9 6-9s1.5 7 4 7 2.5-4 6-4" strokeLinecap="round" />
+      <path d="M4 20.5h16" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function Swap() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden className="size-6" fill="none" stroke="currentColor" strokeWidth="1.5">
+      <path d="M5 8h13l-3.5-3.5M19 16H6l3.5 3.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 
@@ -266,7 +332,7 @@ function Sparkline({ calmLabel, spikeLabel }: { calmLabel: string; spikeLabel: s
   const hot = at(event.spikeAt);
 
   return (
-    <figure className="card p-6 sm:p-8">
+    <figure className="rounded-xl bg-raised p-6 sm:p-8">
       <div className="flex items-baseline justify-between gap-4">
         <p className="text-sm font-medium">{event.poolName ?? "Pool"}, closing price by minute</p>
         <p className="shrink-0 text-xs text-replay">Historical replay</p>

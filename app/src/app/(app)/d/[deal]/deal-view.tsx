@@ -63,7 +63,7 @@ function NotFound({ text, kind }: { text: ReactNode; kind: LinkKind }) {
   useDocumentTitle(title);
   return (
     <div className="max-w-xl min-w-0 space-y-3">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <h1 className="text-2xl font-medium tracking-[-0.03em]">{title}</h1>
       <p className="text-slate [overflow-wrap:anywhere]">{text}</p>
       <Link href={kind === "bid" ? "/app/requests" : "/app/market"} className="text-sm underline underline-offset-4">
         {kind === "bid" ? "Browse buy requests" : "Browse open deals"}

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { chromium } from "playwright";
 
-import { fillStable, installTestWallet, loadKeypair } from "./test-wallet.mjs";
+import { installTestWallet, loadKeypair } from "./test-wallet.mjs";
 
 const env = (name, fallback) => {
   const v = process.env[name] ?? fallback;

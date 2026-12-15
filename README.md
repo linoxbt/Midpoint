@@ -434,7 +434,7 @@ All results below are from runs on 15 Dec 2026, against the commit on `main` and
 | Deal flow in two browsers                  | `pnpm --filter @midpoint/app e2e`                      | Create, take, take through a Blink, all eight checks, cancel: passed on the live devnet site |
 | Buy request flow in two browsers           | `node app/e2e/bid-flow.mjs`                            | Place, fill with exact payment and refund, cancel: passed on the live devnet site            |
 | Cancel after the refund account was closed | `node app/e2e/cancel-closed-account.mjs`               | Deal and buy request both refunded in full                                                   |
-| Mutation testing                           | `python3 scripts/mutate-program.py`                    | 13 planted program bugs, each caught by a failing test                                       |
+| Mutation testing                           | `python3 scripts/mutate-program.py`                    | 34 planted program bugs, each caught by a failing test                                       |
 | Secret scan                                | `pnpm secrets:scan`                                    | No leaks in the full history                                                                 |
 
 Independent cross-checks:

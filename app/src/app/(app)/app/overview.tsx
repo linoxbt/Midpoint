@@ -26,7 +26,7 @@ export function Overview() {
         <OpenDealBox />
         <div className="card flex flex-col justify-between gap-5 p-6">
           <div>
-            <h2 className="font-semibold tracking-tight">Trade a large block</h2>
+            <h2 className="font-medium tracking-[-0.03em]">Trade a large block</h2>
             <p className="mt-1 text-sm text-slate">Sell into a buyer, or post USDC for sellers to fill.</p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -44,7 +44,7 @@ export function Overview() {
 
       <section aria-labelledby="yours" className="mt-12">
         <div className="mb-4 flex items-baseline justify-between gap-4">
-          <h2 id="yours" className="text-lg font-semibold tracking-tight">
+          <h2 id="yours" className="text-lg font-medium tracking-[-0.03em]">
             Your deals
           </h2>
           {wallet ? (
@@ -97,7 +97,7 @@ function OpenDealBox() {
 
   return (
     <form onSubmit={open} className="card p-6">
-      <label htmlFor="deal-link" className="font-semibold tracking-tight">
+      <label htmlFor="deal-link" className="font-medium tracking-[-0.03em]">
         Open a deal or buy request
       </label>
       <p className="mt-1 text-sm text-slate">Paste a deal or buy request link.</p>

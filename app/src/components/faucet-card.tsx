@@ -75,7 +75,7 @@ export function FaucetCard({ className = "" }: { className?: string }) {
       className={`card flex flex-col gap-4 p-6 sm:flex-row sm:items-center sm:justify-between ${className}`}
     >
       <div className="min-w-0">
-        <h2 id="faucet-h" className="font-semibold tracking-tight">
+        <h2 id="faucet-h" className="font-medium tracking-[-0.03em]">
           Get test tokens
         </h2>
         <p className="mt-1 text-sm text-slate">

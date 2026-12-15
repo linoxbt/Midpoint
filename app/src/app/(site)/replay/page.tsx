@@ -9,6 +9,7 @@ import { GuardReportView } from "@/components/guard-report";
 import { formatPrice } from "@/lib/amounts";
 import { publicConfig } from "@/lib/public-config";
 import { chartCandles, type ReplayBody } from "@/server/services/replay";
+import { SiteMotion } from "@/components/site/motion";
 
 import { direction as directionOf, pct, replayRuns, spikeRow } from "./runs";
 
@@ -52,13 +53,13 @@ export default async function ReplayPage() {
   const direction = directionOf(row);
 
   return (
-    <div className="space-y-12">
+    <div className="mx-auto max-w-6xl space-y-12 px-5 pt-32 pb-28 sm:px-8 sm:pt-40">
       <header className="max-w-3xl space-y-5">
         <p className="flex flex-wrap items-center gap-3 text-sm text-replay">
           <DataBadge provenance="historical-replay" />
           <span>{spike.badge}</span>
         </p>
-        <h1 className="text-4xl leading-[1.1] font-semibold tracking-tight text-balance">
+        <h1 className="text-[2.6rem] leading-[1.02] font-medium tracking-[-0.04em] text-balance sm:text-[4rem]">
           A real price spike, replayed through the same checks
         </h1>
         <p className="text-lg leading-relaxed text-slate">
@@ -120,7 +121,7 @@ export default async function ReplayPage() {
       </section>
 
       <section aria-labelledby="runs-h" className="space-y-5">
-        <h2 id="runs-h" className="text-2xl font-semibold tracking-tight">
+        <h2 id="runs-h" className="text-2xl font-medium tracking-[-0.03em]">
           Two runs of the price signer&apos;s checks
         </h2>
         {/* Side by side from lg; the pool table drops its minimum width so each half fits without scrolling. */}
@@ -141,7 +142,7 @@ export default async function ReplayPage() {
       </section>
 
       <section aria-labelledby="method-h" className="max-w-3xl space-y-4 text-slate">
-        <h2 id="method-h" className="text-xl font-semibold tracking-tight text-ink">
+        <h2 id="method-h" className="text-xl font-medium tracking-[-0.03em] text-ink">
           What was replayed, and what was not
         </h2>
         <p>
@@ -171,6 +172,7 @@ export default async function ReplayPage() {
         </pre>
         <CoinGeckoAttribution />
       </section>
+      <SiteMotion />
     </div>
   );
 }

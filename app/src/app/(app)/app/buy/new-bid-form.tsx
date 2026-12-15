@@ -285,7 +285,7 @@ function Form({
           <GuardReportView report={body.guardReport} provenance={provenanceOf(body)} notice={body.notice} title="Price check preview" />
 
           <section aria-labelledby="terms" className="space-y-5">
-            <h2 id="terms" className="text-xl font-semibold tracking-tight">
+            <h2 id="terms" className="text-xl font-medium tracking-[-0.03em]">
               Your terms for {token?.symbol ?? "the token"}{" "}
               <span className="font-mono text-base font-normal text-slate">{shorten(body.token.mint)}</span>
             </h2>
@@ -404,7 +404,7 @@ function SharePanel({ created, appUrl, onAnother }: { created: Created; appUrl: 
   const link = `${appUrl}/b/${created.bid}`;
   return (
     <section aria-labelledby="created" className="max-w-2xl space-y-5">
-      <h2 id="created" className="text-2xl font-semibold tracking-tight">
+      <h2 id="created" className="text-2xl font-medium tracking-[-0.03em]">
         Request placed
       </h2>
       {created.existed ? <EarlierAttempt /> : null}
