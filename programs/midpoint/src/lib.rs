@@ -83,6 +83,12 @@ pub mod midpoint {
         instructions::handle_migrate_config(ctx)
     }
 
+    /// Upgrade authority only: replace a lost attester key at once and
+    /// cancel any scheduled rotation (the admin cannot do this).
+    pub fn recover_attester(ctx: Context<RecoverAttester>, attester: Pubkey) -> Result<()> {
+        instructions::handle_recover_attester(ctx, attester)
+    }
+
     /// The seller escrows `token_amount` and sets a minimum USDC price.
     #[allow(clippy::too_many_arguments)]
     pub fn create_deal(

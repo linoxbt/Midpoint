@@ -408,6 +408,21 @@ impl Env {
         self.send(&[ix], &[signer])
     }
 
+    pub fn recover_attester(&mut self, signer: &Keypair, attester: Pubkey) -> TxResult {
+        let ix = Instruction {
+            program_id: midpoint::ID,
+            accounts: midpoint::accounts::RecoverAttester {
+                authority: signer.pubkey(),
+                config: config_pda(),
+                program: midpoint::ID,
+                program_data: program_data_address(),
+            }
+            .to_account_metas(None),
+            data: midpoint::instruction::RecoverAttester { attester }.data(),
+        };
+        self.send(&[ix], &[signer])
+    }
+
     pub fn migrate_config(&mut self, signer: &Keypair) -> TxResult {
         let ix = Instruction {
             program_id: midpoint::ID,

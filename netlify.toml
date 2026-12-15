@@ -4,7 +4,7 @@
 # Nothing secret is set here or needed on Netlify.
 [build]
   command = "corepack pnpm install --frozen-lockfile && corepack pnpm --filter @midpoint/app build"
-  publish = ".next"
+  publish = "app/.next"
 
 [build.environment]
   NODE_VERSION = "22"

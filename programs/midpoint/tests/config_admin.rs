@@ -400,3 +400,32 @@ fn migrate_config_refuses_foreign_or_unknown_accounts() {
     env.write_account(config_pda(), midpoint::ID, good);
     assert_ok(&env.migrate_config(&admin));
 }
+
+#[test]
+fn recover_attester_is_instant_and_upgrade_authority_only() {
+    let mut env = Env::new();
+    let admin = env.admin.insecure_clone();
+    let old = env.attester.insecure_clone();
+    let new = Keypair::new();
+    let upgrader = env.funded();
+    env.set_upgrade_authority(Some(upgrader.pubkey()));
+
+    // A rotation is pending; the admin (no longer the upgrade authority) and
+    // strangers cannot recover.
+    let scheduled = Keypair::new();
+    assert_ok(&env.set_config(&admin, Some(scheduled.pubkey()), None, None));
+    assert_err(&env.recover_attester(&admin, new.pubkey()), MidpointError::Unauthorized);
+    let stranger = env.funded();
+    assert_err(&env.recover_attester(&stranger, new.pubkey()), MidpointError::Unauthorized);
+    assert_err(&env.recover_attester(&upgrader, Pubkey::default()), MidpointError::ZeroAddress);
+
+    assert_ok(&env.recover_attester(&upgrader, new.pubkey()));
+    let c = env.config();
+    assert_eq!(c.attester, new.pubkey(), "takes effect at once");
+    assert_eq!(c.pending_attester, Pubkey::default(), "the scheduled rotation is cancelled");
+    assert_eq!(c.admin, admin.pubkey(), "the admin is unchanged");
+
+    // The new key signs at once; the old one is refused.
+    assert_ok(&take_signed_by(&mut env, &new));
+    assert_err(&take_signed_by(&mut env, &old), MidpointError::AttesterMismatch);
+}

@@ -239,3 +239,36 @@ pub fn handle_migrate_config(ctx: Context<MigrateConfig>) -> Result<()> {
     emit_updated(&config);
     Ok(())
 }
+
+#[derive(Accounts)]
+pub struct RecoverAttester<'info> {
+    /// The program's upgrade authority, not the admin.
+    pub authority: Signer<'info>,
+
+    #[account(mut, seeds = [CONFIG_SEED], bump = config.bump)]
+    pub config: Account<'info, Config>,
+
+    #[account(constraint = program.programdata_address()? == Some(program_data.key()) @ MidpointError::Unauthorized)]
+    pub program: Program<'info, Midpoint>,
+
+    #[account(constraint = program_data.upgrade_authority_address == Some(authority.key()) @ MidpointError::Unauthorized)]
+    pub program_data: Account<'info, ProgramData>,
+}
+
+/// Replaces the attester at once, for when its key is lost (the host that
+/// held it is gone), and cancels any scheduled rotation.
+///
+/// Only the program's upgrade authority can call it, never the admin, so the
+/// guarantee behind the rotation delay is unchanged: a stolen admin key still
+/// cannot install its own attester. The upgrade authority could already
+/// replace the whole program, so this gives it nothing new; it saves an
+/// upgrade. The public `ConfigUpdated` event shows the change. On mainnet
+/// the upgrade authority should be a multisig.
+pub fn handle_recover_attester(ctx: Context<RecoverAttester>, attester: Pubkey) -> Result<()> {
+    require_keys_neq!(attester, Pubkey::default(), MidpointError::ZeroAddress);
+    let config = &mut ctx.accounts.config;
+    config.attester = attester;
+    config.clear_pending_attester();
+    emit_updated(config);
+    Ok(())
+}
