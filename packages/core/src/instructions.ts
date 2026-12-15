@@ -323,12 +323,12 @@ export function fillBid(p: FillBidParams): Instruction {
   };
 }
 
+/** No Config account: a refund must work even if the Config cannot be read. */
 export function cancelBid(p: { programId: string; buyer: string; bid: string; usdcMint: string }): Instruction {
   return {
     programId: p.programId,
     keys: [
       signer(p.buyer),
-      r(configPda(p.programId)[0]),
       w(p.bid),
       w(bidVaultPda(p.programId, p.bid)[0]),
       r(p.usdcMint),

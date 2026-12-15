@@ -77,6 +77,13 @@ pub enum DealStatus {
 /// One OTC deal. PDA seeds: [b"deal", seller, deal_id.to_le_bytes()].
 /// Never closed, so a deal ID cannot be reused and every settlement stays
 /// publicly inspectable.
+///
+/// The serialized layout is variable: `allowed_buyer` is a Borsh
+/// `Option<Pubkey>`, one tag byte plus 32 bytes only when `Some`, so every
+/// field after it sits 32 bytes earlier when it is `None`. The account is
+/// always allocated at the `Some` size (`INIT_SPACE`), with zero padding at
+/// the end. Decoders must parse sequentially; fixed-offset `memcmp` filters
+/// work only for fields before `allowed_buyer` (version, seller, deal_id).
 #[account]
 #[derive(InitSpace)]
 pub struct Deal {
@@ -114,7 +121,8 @@ pub struct Deal {
 /// A buy order: the buyer escrows USDC for `token_amount` of a token at a
 /// discount to the attested price, and any seller (or the named one) fills
 /// it. PDA seeds: [b"bid", buyer, bid_id.to_le_bytes()]. Mirrors `Deal` with
-/// the sides swapped, and like a deal it is never closed.
+/// the sides swapped, and like a deal it is never closed. Its layout is
+/// variable in the same way: `allowed_seller` is an `Option<Pubkey>`.
 #[account]
 #[derive(InitSpace)]
 pub struct Bid {

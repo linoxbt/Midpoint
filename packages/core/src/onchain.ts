@@ -13,8 +13,12 @@ export const MAX_FUTURE_SKEW_SECS = 30;
 export const MAX_ATTESTATION_AGE_SECS = 60;
 /** Minimum attested total liquidity, in USD cents ($50,000). */
 export const MIN_LIQUIDITY_USD_CENTS = 5_000_000;
-/** Delay before a newly scheduled attester key becomes the active one. */
-export const ATTESTER_ROTATION_DELAY_SECS = 3_600;
+/**
+ * Delay before a newly scheduled attester key becomes the active one: 7 days
+ * and 1 hour, longer than any deal or bid can live, so a rotation never
+ * applies to an order that was open when it was scheduled.
+ */
+export const ATTESTER_ROTATION_DELAY_SECS = 608_400;
 /** Maximum seller discount to the reference price, in basis points. */
 export const MAX_DISCOUNT_BPS = 5_000;
 /** Maximum lifetime of a deal (7 days). */

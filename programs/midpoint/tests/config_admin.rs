@@ -6,7 +6,7 @@ mod common;
 use anchor_lang::prelude::Pubkey;
 use anchor_lang::Discriminator;
 use common::*;
-use midpoint::constants::{ATTESTER_ROTATION_DELAY_SECS, USDC_MINT};
+use midpoint::constants::{ATTESTER_ROTATION_DELAY_SECS, MAX_DEAL_DURATION_SECS, USDC_MINT};
 use midpoint::errors::MidpointError;
 use midpoint::instructions::CONFIG_LEN;
 use midpoint::state::{Config, CONFIG_V1_LEN};
@@ -86,6 +86,65 @@ fn attester_rotation_waits_for_the_delay() {
     );
     assert_ok(&take_signed_by(&mut env, &new));
     assert_ok(&fill_signed_by(&mut env, &new));
+}
+
+/// Audit S6: a scheduled attester can never sign for an order that was
+/// already open when the rotation was scheduled. A deal and a bid with the
+/// longest lifetime the program allows, created in the same second as the
+/// rotation, have both expired by the time the new key is accepted; until
+/// they expire only the old key settles them.
+#[test]
+fn a_rotation_never_applies_to_orders_open_when_it_was_scheduled() {
+    let mut env = Env::new();
+    let admin = env.admin.insecure_clone();
+    let old = env.attester.insecure_clone();
+    let new = Keypair::new();
+    let now = env.now();
+
+    let d = env.seller_with(MintSpec::classic(6), AMOUNT);
+    let mut p = DealParams::new(now, AMOUNT, 900 * USDC);
+    p.expires_at = now + MAX_DEAL_DURATION_SECS;
+    assert_ok(&env.create_deal(&d, &p));
+    let deal = deal_pda(&d.seller.pubkey(), p.deal_id);
+    let b = env.buyer_for(&d, 10_000 * USDC);
+
+    let s = env.bidder_with(MintSpec::classic(6), 2_000 * USDC);
+    let f = env.filler_for(&s, AMOUNT);
+    env.seal(&s);
+    let mut bp = BidParams::new(now, AMOUNT, 1_200 * USDC);
+    bp.expires_at = now + MAX_DEAL_DURATION_SECS;
+    assert_ok(&env.create_bid(&s, &bp));
+    let bid = bid_pda(&s.buyer.pubkey(), bp.bid_id);
+
+    assert_ok(&env.set_config(&admin, Some(new.pubkey()), None, None));
+    let activates_at = env.config().attester_activates_at;
+    assert!(activates_at > p.expires_at && activates_at > bp.expires_at);
+
+    let take = |env: &mut Env, signer: &Keypair| {
+        let args = env.args(ONE_USD_E18);
+        let verify = ed25519_ix(signer, &env.message_for(&deal, &args));
+        let ix = env.take_ix(&d, &deal, &b, 1_000 * USDC, &args);
+        env.send(&[verify, ix], &[&b.buyer])
+    };
+    let fill = |env: &mut Env, signer: &Keypair| {
+        let args = env.args(ONE_USD_E18);
+        let verify = ed25519_ix(signer, &env.bid_message_for(&bid, &args));
+        let ix = env.fill_bid_ix(&s, &bid, &f, 0, &args);
+        env.send(&[verify, ix], &[&f.seller])
+    };
+
+    // Once the new key is accepted, both orders have expired.
+    for t in [activates_at, activates_at + 3_600] {
+        env.set_clock(t);
+        assert_err(&take(&mut env, &new), MidpointError::DealExpired);
+        assert_err(&fill(&mut env, &new), MidpointError::BidExpired);
+    }
+    // In their last second, only the old key settles them.
+    env.set_clock(p.expires_at - 1);
+    assert_err(&take(&mut env, &new), MidpointError::AttesterMismatch);
+    assert_err(&fill(&mut env, &new), MidpointError::AttesterMismatch);
+    assert_ok(&take(&mut env, &old));
+    assert_ok(&fill(&mut env, &old));
 }
 
 #[test]

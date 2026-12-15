@@ -298,7 +298,9 @@ describe("Midpoint instructions match the IDL", () => {
   it("cancel_bid", () => {
     const built = cancelBid({ programId: PROGRAM, buyer: ADDR(1), bid: ADDR(2), usdcMint: ADDR(5) });
     expectMatchesIdl("cancel_bid", built, {});
-    expect(built.keys[3]!.pubkey).toBe(bidVaultPda(PROGRAM, ADDR(2))[0]);
+    expect(built.keys[2]!.pubkey).toBe(bidVaultPda(PROGRAM, ADDR(2))[0]);
+    // No Config account (audit B4): a refund never depends on reading it.
+    expect(built.keys.map((k) => k.pubkey)).not.toContain(configPda(PROGRAM)[0]);
   });
 
   it("orders the fill_bid transaction: compute budget, two ATAs paid by the seller, verify, fill", () => {
@@ -421,7 +423,7 @@ describe("cancel transactions recreate a closed account first", () => {
     expect(list[0]).toEqual(
       createAssociatedTokenAccountIdempotent({ payer: ADDR(1), owner: ADDR(1), mint: ADDR(5), tokenProgram: SPL_TOKEN_PROGRAM_ID }),
     );
-    expect(createdAssociatedAccount(list[0]!)).toBe(list[1]!.keys[5]!.pubkey);
+    expect(createdAssociatedAccount(list[0]!)).toBe(list[1]!.keys[4]!.pubkey);
     expect(list[1]).toEqual(cancelBid(p));
   });
 
@@ -552,7 +554,7 @@ describe("transaction sizes stay under the 1,232-byte limit", () => {
       take: 1133,
       takeUsual: 1123,
       cancel: 417,
-      cancelBid: 450,
+      cancelBid: 417,
     });
     expect(cases(TOKEN_2022_PROGRAM_ID)).toEqual({
       fill: 1208,
@@ -561,7 +563,7 @@ describe("transaction sizes stay under the 1,232-byte limit", () => {
       take: 1165,
       takeUsual: 1155,
       cancel: 417,
-      cancelBid: 450,
+      cancelBid: 417,
     });
     for (const program of [SPL_TOKEN_PROGRAM_ID, TOKEN_2022_PROGRAM_ID]) {
       for (const size of Object.values(cases(program))) expect(size).toBeLessThanOrEqual(MAX_TRANSACTION_BYTES);

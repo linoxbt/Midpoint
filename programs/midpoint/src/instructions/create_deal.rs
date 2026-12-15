@@ -110,7 +110,13 @@ pub fn handle_create_deal(
         facts.decimals,
     )?;
 
-    // The vault must hold exactly what the seller escrowed.
+    // The vault must hold exactly what the seller escrowed. Defense in depth,
+    // unreachable with the mint rules in force: a fresh vault starts at zero
+    // and `transfer_checked` moves exactly `token_amount` unless the mint
+    // takes a fee (TransferFeeConfig is refused) or is a native mint, whose
+    // vault would count pre-funded lamports as balance (refused, audit S16).
+    // No LiteSVM test can reach it; it stays in case a later rule change
+    // re-admits such a mint.
     let vault_amount = {
         let data = ctx.accounts.vault.try_borrow_data()?;
         TokenAccount::try_deserialize(&mut &data[..])?.amount

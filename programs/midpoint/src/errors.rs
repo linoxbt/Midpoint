@@ -84,4 +84,8 @@ pub enum MidpointError {
     BidNotOpen,
     #[msg("The buy request has expired")]
     BidExpired,
+    #[msg("Wrapped SOL (a native mint) cannot be traded")]
+    NativeMintUnsupported,
+    #[msg("Payout account must be the owner's associated token account")]
+    NotAssociatedTokenAccount,
 }

@@ -11,8 +11,8 @@ use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use common::*;
 use midpoint::attestation::offset;
 use midpoint::constants::{
-    GENESIS_HASH, MAX_ATTESTATION_AGE_SECS, MAX_ATTESTATION_TTL_SECS, MESSAGE_LEN,
-    MIN_LIQUIDITY_USD_CENTS,
+    GENESIS_HASH, MAX_ATTESTATION_AGE_SECS, MAX_ATTESTATION_TTL_SECS, MAX_FUTURE_SKEW_SECS,
+    MESSAGE_LEN, METHOD_CANDLE_VWAP_BOUND, MIN_LIQUIDITY_USD_CENTS,
 };
 use midpoint::errors::MidpointError;
 use midpoint::state::DealStatus;
@@ -177,11 +177,59 @@ fn p8_attestation_from_the_future() {
     );
     c.assert_untouched();
 
-    // 30 seconds of clock skew is allowed.
+    // 30 seconds of clock skew is allowed (expiring within the TTL of now).
     args.issued_at = c.env.now() + 30;
-    args.expires_at = args.issued_at + MAX_ATTESTATION_TTL_SECS;
+    args.expires_at = c.env.now() + MAX_ATTESTATION_TTL_SECS;
     let parts = c.signed(&args);
     assert_ok(&c.send_with(&parts, &args));
+}
+
+/// S13: issued ahead of the clock, a signature with a valid signed lifetime
+/// would stay usable for TTL + skew seconds. Settlement caps expires_at at
+/// now + MAX_ATTESTATION_TTL_SECS, for `take` and `fill_bid` alike.
+#[test]
+fn s13_a_signature_is_usable_for_at_most_the_ttl() {
+    let ahead = |now: i64, skew: i64, extra: i64| {
+        move |a: &mut AttestationArgs| {
+            a.issued_at = now + skew;
+            a.expires_at = now + MAX_ATTESTATION_TTL_SECS + extra;
+        }
+    };
+    for skew in [1, MAX_FUTURE_SKEW_SECS] {
+        // take
+        let mut c = Case::new();
+        let now = c.env.now();
+        let mut args = c.args();
+        ahead(now, skew, skew)(&mut args);
+        assert_eq!(args.expires_at - args.issued_at, MAX_ATTESTATION_TTL_SECS);
+        let parts = c.signed(&args);
+        assert_err(
+            &c.send_with(&parts, &args),
+            MidpointError::AttestationTtlTooLong,
+        );
+        c.assert_untouched();
+        ahead(now, skew, 0)(&mut args);
+        let parts = c.signed(&args);
+        assert_ok(&c.send_with(&parts, &args));
+
+        // fill_bid
+        let mut env = Env::new();
+        let s = env.bidder_with(MintSpec::classic(6), FUNDS);
+        let f = env.filler_for(&s, AMOUNT);
+        env.seal(&s);
+        let p = BidParams::new(env.now(), AMOUNT, 1_200 * USDC);
+        assert_ok(&env.create_bid(&s, &p));
+        let bid = bid_pda(&s.buyer.pubkey(), p.bid_id);
+        let mut args = env.args(ONE_USD_E18);
+        ahead(env.now(), skew, skew)(&mut args);
+        assert_err(
+            &env.fill_bid(&s, &bid, &f, 0, &args),
+            MidpointError::AttestationTtlTooLong,
+        );
+        assert_eq!(env.bid(&bid).status, DealStatus::Open);
+        ahead(env.now(), skew, 0)(&mut args);
+        assert_ok(&env.fill_bid(&s, &bid, &f, 0, &args));
+    }
 }
 
 #[test]
@@ -204,7 +252,8 @@ fn p9_ttl_longer_than_the_maximum() {
 #[test]
 fn unsupported_method_window_or_pool_count() {
     for tweak in [
-        |a: &mut AttestationArgs| a.method = 2,
+        |a: &mut AttestationArgs| a.method = 0,
+        |a: &mut AttestationArgs| a.method = 3,
         |a: &mut AttestationArgs| a.window_secs = 900,
         |a: &mut AttestationArgs| a.pool_count = 0,
     ] {
@@ -218,6 +267,37 @@ fn unsupported_method_window_or_pool_count() {
         );
         c.assert_untouched();
     }
+}
+
+/// Method 2 (`pools_hash` also binds the logged source hashes) settles deals
+/// and bids exactly like method 1; method 3 is refused for both.
+#[test]
+fn method_2_is_accepted_and_method_3_refused() {
+    let mut c = Case::new();
+    let mut args = c.args();
+    args.method = METHOD_CANDLE_VWAP_BOUND;
+    let parts = c.signed(&args);
+    assert_ok(&c.send_with(&parts, &args));
+    assert_eq!(
+        c.env.deal(&c.deal).attestation_digest,
+        midpoint::attestation::message_digest(&c.message(&args))
+    );
+
+    let mut env = Env::new();
+    let s = env.bidder_with(MintSpec::classic(6), FUNDS);
+    let f = env.filler_for(&s, 2 * AMOUNT);
+    env.seal(&s);
+    let p = BidParams::new(env.now(), AMOUNT, 1_200 * USDC);
+    assert_ok(&env.create_bid(&s, &p));
+    let bid = bid_pda(&s.buyer.pubkey(), p.bid_id);
+    let mut args = env.args(ONE_USD_E18);
+    args.method = 3;
+    assert_err(
+        &env.fill_bid(&s, &bid, &f, 0, &args),
+        MidpointError::UnsupportedMethod,
+    );
+    args.method = METHOD_CANDLE_VWAP_BOUND;
+    assert_ok(&env.fill_bid(&s, &bid, &f, 0, &args));
 }
 
 #[test]
@@ -421,6 +501,25 @@ fn wrong_message_length_is_rejected() {
         &c.send_with(&parts, &args),
         MidpointError::InvalidEd25519Instruction,
     );
+}
+
+/// The attester signs 233 bytes whose first 232 are exactly the expected
+/// message, and the verify instruction declares all 233. The precompile is
+/// satisfied; `take` must refuse a message that is not exactly 232 bytes,
+/// whatever it starts with (kills the `== MESSAGE_LEN` to `>=` mutant).
+#[test]
+fn signed_message_with_a_trailing_byte_is_rejected() {
+    let mut c = Case::new();
+    let args = c.args();
+    let mut long = c.message(&args).to_vec();
+    long.push(0);
+    let parts = VerifyParts::signed(&c.env.attester, &long);
+    assert_eq!(usize::from(parts.msg_len), MESSAGE_LEN + 1);
+    assert_err(
+        &c.send_with(&parts, &args),
+        MidpointError::InvalidEd25519Instruction,
+    );
+    c.assert_untouched();
 }
 
 #[test]

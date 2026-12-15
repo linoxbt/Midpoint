@@ -309,7 +309,7 @@ fn tokens_donated_to_the_vault_go_to_the_buyer() {
     let donor = env.funded();
     let donor_tokens = env.token_account_with(&mint, &donor.pubkey(), 77);
     env.revoke_mint_authority(&mint);
-    let seller_usdc = env.usdc_account_with(&seller.pubkey(), 0);
+    let seller_usdc = env.usdc_ata_with(&seller.pubkey(), 0);
     let d = DealSetup {
         seller,
         mint,

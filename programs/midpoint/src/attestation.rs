@@ -22,7 +22,7 @@
 //! | 169    | 8    | liquidity cents, u64 | argument                          |
 //! | 177    | 1    | pool_count, u8       | argument                          |
 //! | 178    | 32   | pools_hash           | argument                          |
-//! | 210    | 1    | method, u8           | argument (must equal 1)           |
+//! | 210    | 1    | method, u8           | argument (must be 1 or 2)         |
 //! | 211    | 1    | flags, u8            | argument (bit 0: single pool)     |
 //! | 212    | 4    | window_secs, u32     | argument (must equal 1800)        |
 //! | 216    | 8    | issued_at, i64       | argument                          |
@@ -32,8 +32,8 @@ use anchor_lang::prelude::*;
 
 use crate::constants::{
     DOMAIN_TAG, GENESIS_HASH, MAX_ATTESTATION_AGE_SECS, MAX_ATTESTATION_TTL_SECS,
-    MAX_FUTURE_SKEW_SECS, MESSAGE_LEN, MESSAGE_VERSION, METHOD_CANDLE_ESTIMATE,
-    MIN_LIQUIDITY_USD_CENTS, WINDOW_SECS,
+    MAX_FUTURE_SKEW_SECS, MESSAGE_LEN, MESSAGE_VERSION, METHOD_CANDLE_VWAP,
+    METHOD_CANDLE_VWAP_BOUND, MIN_LIQUIDITY_USD_CENTS, WINDOW_SECS,
 };
 use crate::ed25519::verify_attestation_ix;
 use crate::errors::MidpointError;
@@ -50,7 +50,8 @@ pub struct AttestationArgs {
     pub pool_count: u8,
     /// SHA-256 over the qualifying pools; see `packages/core/src/pools.ts`.
     pub pools_hash: [u8; 32],
-    /// 1 = volume-weighted candle estimate over 30 one-minute candles.
+    /// 1 = volume-weighted candle estimate over 30 one-minute candles;
+    /// 2 = the same, with `pools_hash` also binding the logged source hashes.
     pub method: u8,
     /// Bit 0: only one pool qualified, so no cross-pool check was possible.
     pub flags: u8,
@@ -187,7 +188,8 @@ pub fn check_attestation(
 /// | now < expires_at                                        | AttestationExpired       |
 /// | issued_at < expires_at                                  | AttestationWindowInvalid |
 /// | expires_at - issued_at <= MAX_ATTESTATION_TTL_SECS      | AttestationTtlTooLong    |
-/// | method 1, window 1800 s, pool_count >= 1                | UnsupportedMethod        |
+/// | expires_at <= now + MAX_ATTESTATION_TTL_SECS            | AttestationTtlTooLong    |
+/// | method 1 or 2, window 1800 s, pool_count >= 1           | UnsupportedMethod        |
 /// | flags only bit 0, set exactly when pool_count == 1      | InvalidAttestationFlags  |
 /// | liquidity_usd_cents >= MIN_LIQUIDITY_USD_CENTS          | LiquidityTooLow          |
 ///
@@ -221,8 +223,18 @@ pub fn check_terms(now: i64, args: &AttestationArgs) -> Result<()> {
         ttl <= MAX_ATTESTATION_TTL_SECS,
         MidpointError::AttestationTtlTooLong
     );
+    // Remaining life at settlement: with issued_at up to MAX_FUTURE_SKEW_SECS
+    // ahead, the signed lifetime alone would leave a signature usable for
+    // TTL + skew seconds on the on-chain clock (audit S13).
+    let latest_expiry = now
+        .checked_add(MAX_ATTESTATION_TTL_SECS)
+        .ok_or(MidpointError::AttestationTtlTooLong)?;
     require!(
-        args.method == METHOD_CANDLE_ESTIMATE
+        args.expires_at <= latest_expiry,
+        MidpointError::AttestationTtlTooLong
+    );
+    require!(
+        (args.method == METHOD_CANDLE_VWAP || args.method == METHOD_CANDLE_VWAP_BOUND)
             && args.window_secs == WINDOW_SECS
             && args.pool_count >= 1,
         MidpointError::UnsupportedMethod
@@ -335,7 +347,7 @@ mod tests {
             liquidity_usd_cents: MIN_LIQUIDITY_USD_CENTS,
             pool_count: 2,
             pools_hash: [0; 32],
-            method: METHOD_CANDLE_ESTIMATE,
+            method: METHOD_CANDLE_VWAP,
             flags: 0,
             window_secs: WINDOW_SECS,
             issued_at: NOW,
@@ -360,9 +372,15 @@ mod tests {
         a.issued_at = NOW + 1 - MAX_ATTESTATION_TTL_SECS;
         a.expires_at = NOW + 1;
         assert!(check_terms(NOW, &a).is_ok());
+        // Issued as far ahead as the skew allows, expiring at the latest
+        // moment the remaining-life cap allows.
         a.issued_at = NOW + MAX_FUTURE_SKEW_SECS;
-        a.expires_at = a.issued_at + MAX_ATTESTATION_TTL_SECS;
+        a.expires_at = NOW + MAX_ATTESTATION_TTL_SECS;
         assert!(check_terms(NOW, &a).is_ok());
+        // Method 2 is accepted like method 1.
+        let mut b = valid();
+        b.method = METHOD_CANDLE_VWAP_BOUND;
+        assert!(check_terms(NOW, &b).is_ok());
     }
 
     #[test]
@@ -395,7 +413,25 @@ mod tests {
             |a| a.expires_at = NOW + MAX_ATTESTATION_TTL_SECS + 1,
             AttestationTtlTooLong,
         );
-        rejects(|a| a.method = 2, UnsupportedMethod);
+        // A signed lifetime within the TTL, but issued ahead of the clock so
+        // that it would stay usable for longer than the TTL (audit S13).
+        rejects(
+            |a| {
+                a.issued_at = NOW + MAX_FUTURE_SKEW_SECS;
+                a.expires_at = a.issued_at + MAX_ATTESTATION_TTL_SECS;
+            },
+            AttestationTtlTooLong,
+        );
+        rejects(
+            |a| {
+                a.issued_at = NOW + 1;
+                a.expires_at = NOW + MAX_ATTESTATION_TTL_SECS + 1;
+            },
+            AttestationTtlTooLong,
+        );
+        for method in [0, 3, u8::MAX] {
+            rejects(|a| a.method = method, UnsupportedMethod);
+        }
         rejects(|a| a.window_secs = 900, UnsupportedMethod);
         rejects(|a| a.pool_count = 0, UnsupportedMethod);
         rejects(|a| a.flags = 2, InvalidAttestationFlags);

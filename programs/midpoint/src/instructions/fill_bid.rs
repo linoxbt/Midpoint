@@ -2,7 +2,8 @@
 //!
 //! Order of operations (all must pass, or the whole transaction reverts):
 //! 1. not paused; bid Open (else `BidNotOpen`); bid not expired (else `BidExpired`)
-//! 2. the named seller, if any, is the signer
+//! 2. the named seller, if any, is the signer; the buyer's tokens and USDC
+//!    refund go to the buyer's associated token accounts
 //! 3. the Ed25519 instruction before `fill_bid` carries the active attester's
 //!    signature over exactly the rebuilt message
 //! 4. attestation timing and sanity rules (`attestation::check_terms`)
@@ -25,6 +26,7 @@ use crate::errors::MidpointError;
 use crate::events::BidFilled;
 use crate::math::payment_usdc;
 use crate::state::{Bid, Config, DealStatus};
+use crate::token_rules::require_associated_token_account;
 
 #[derive(Accounts)]
 pub struct FillBid<'info> {
@@ -63,6 +65,9 @@ pub struct FillBid<'info> {
     )]
     pub seller_token_account: Box<InterfaceAccount<'info, TokenAccount>>,
 
+    /// The buyer's associated token account (checked in the handler): the
+    /// seller picks the accounts, so the tokens must land where the buyer's
+    /// wallet shows them.
     #[account(
         mut,
         token::mint = token_mint,
@@ -82,6 +87,7 @@ pub struct FillBid<'info> {
     )]
     pub seller_usdc: Box<InterfaceAccount<'info, TokenAccount>>,
 
+    /// The buyer's associated USDC account, for the refund (checked in the handler).
     #[account(
         mut,
         token::mint = usdc_mint,
@@ -122,6 +128,18 @@ pub fn handle_fill_bid(
             MidpointError::SellerNotAllowed
         );
     }
+    require_associated_token_account(
+        &ctx.accounts.buyer_token_account.key(),
+        &bid.buyer,
+        &bid.token_mint,
+        &bid.token_program,
+    )?;
+    require_associated_token_account(
+        &ctx.accounts.buyer_usdc.key(),
+        &bid.buyer,
+        &ctx.accounts.usdc_mint.key(),
+        &ctx.accounts.usdc_token_program.key(),
+    )?;
 
     // 3 and 4.
     let message = build_bid_message(&bid.key(), bid, &args);

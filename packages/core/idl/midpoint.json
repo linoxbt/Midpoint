@@ -170,24 +170,6 @@
           ]
         },
         {
-          "name": "config",
-          "pda": {
-            "seeds": [
-              {
-                "kind": "const",
-                "value": [
-                  99,
-                  111,
-                  110,
-                  102,
-                  105,
-                  103
-                ]
-              }
-            ]
-          }
-        },
-        {
           "name": "bid",
           "writable": true,
           "pda": {
@@ -243,7 +225,12 @@
           }
         },
         {
-          "name": "usdc_mint"
+          "name": "usdc_mint",
+          "docs": [
+            "The cluster's USDC mint. The handler also checks it is the vault's mint.",
+            "(A `constraint`, not `address`, so the IDL does not carry the localnet",
+            "address it is built with.)"
+          ]
         },
         {
           "name": "buyer_usdc",
@@ -651,6 +638,11 @@
         },
         {
           "name": "buyer_token_account",
+          "docs": [
+            "The buyer's associated token account (checked in the handler): the",
+            "seller picks the accounts, so the tokens must land where the buyer's",
+            "wallet shows them."
+          ],
           "writable": true
         },
         {
@@ -662,6 +654,9 @@
         },
         {
           "name": "buyer_usdc",
+          "docs": [
+            "The buyer's associated USDC account, for the refund (checked in the handler)."
+          ],
           "writable": true
         },
         {
@@ -999,6 +994,11 @@
         },
         {
           "name": "seller_usdc",
+          "docs": [
+            "The seller's associated USDC account (checked in the handler): the",
+            "buyer picks the accounts, so the payment must land where the seller's",
+            "wallet shows it."
+          ],
           "writable": true
         },
         {
@@ -1374,6 +1374,16 @@
       "code": 6038,
       "name": "BidExpired",
       "msg": "The buy request has expired"
+    },
+    {
+      "code": 6039,
+      "name": "NativeMintUnsupported",
+      "msg": "Wrapped SOL (a native mint) cannot be traded"
+    },
+    {
+      "code": 6040,
+      "name": "NotAssociatedTokenAccount",
+      "msg": "Payout account must be the owner's associated token account"
     }
   ],
   "types": [
@@ -1419,7 +1429,8 @@
           {
             "name": "method",
             "docs": [
-              "1 = volume-weighted candle estimate over 30 one-minute candles."
+              "1 = volume-weighted candle estimate over 30 one-minute candles;",
+              "2 = the same, with `pools_hash` also binding the logged source hashes."
             ],
             "type": "u8"
           },
@@ -1476,7 +1487,8 @@
         "A buy order: the buyer escrows USDC for `token_amount` of a token at a",
         "discount to the attested price, and any seller (or the named one) fills",
         "it. PDA seeds: [b\"bid\", buyer, bid_id.to_le_bytes()]. Mirrors `Deal` with",
-        "the sides swapped, and like a deal it is never closed."
+        "the sides swapped, and like a deal it is never closed. Its layout is",
+        "variable in the same way: `allowed_seller` is an `Option<Pubkey>`."
       ],
       "type": {
         "kind": "struct",
@@ -1828,7 +1840,14 @@
       "docs": [
         "One OTC deal. PDA seeds: [b\"deal\", seller, deal_id.to_le_bytes()].",
         "Never closed, so a deal ID cannot be reused and every settlement stays",
-        "publicly inspectable."
+        "publicly inspectable.",
+        "",
+        "The serialized layout is variable: `allowed_buyer` is a Borsh",
+        "`Option<Pubkey>`, one tag byte plus 32 bytes only when `Some`, so every",
+        "field after it sits 32 bytes earlier when it is `None`. The account is",
+        "always allocated at the `Some` size (`INIT_SPACE`), with zero padding at",
+        "the end. Decoders must parse sequentially; fixed-offset `memcmp` filters",
+        "work only for fields before `allowed_buyer` (version, seller, deal_id)."
       ],
       "type": {
         "kind": "struct",
