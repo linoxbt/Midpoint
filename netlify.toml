@@ -16,3 +16,8 @@
   NEXT_PUBLIC_PROGRAM_ID = "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC"
   NEXT_PUBLIC_APP_URL = "https://midpoint-otc.netlify.app"
   NEXT_PUBLIC_API_URL = "https://midpoint-api-production-25748c40.up.railway.app"
+
+# The repository holds several packages, so Netlify does not detect Next.js
+# on its own: name the adapter.
+[[plugins]]
+  package = "@netlify/plugin-nextjs"

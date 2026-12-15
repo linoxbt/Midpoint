@@ -79,7 +79,12 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
-  env: appUrl ? { NEXT_PUBLIC_APP_URL: appUrl } : {},
+  // MIDPOINT_ROLE is inlined at build time: a pages-only host (Netlify) sets it
+  // for the build alone, and its functions must still skip the API's checks.
+  env: {
+    ...(appUrl ? { NEXT_PUBLIC_APP_URL: appUrl } : {}),
+    ...(process.env.MIDPOINT_ROLE ? { MIDPOINT_ROLE: process.env.MIDPOINT_ROLE } : {}),
+  },
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
