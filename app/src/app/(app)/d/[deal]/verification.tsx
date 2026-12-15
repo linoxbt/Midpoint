@@ -7,6 +7,8 @@ import type { BidAccount, DealAccount } from "@midpoint/core/solana";
 import { settledBid, settledDeal, type SettledOrder, type StepStatus, type VerifyResult } from "@midpoint/core/settlement";
 
 import { Address } from "@/components/address";
+import { CoinGeckoAttribution } from "@/components/coingecko-attribution";
+import { DataBadge } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { formatBps, formatPrice, formatUnits, formatUsdc } from "@/lib/amounts";
 import { fetchSecondPrice, type SecondPriceBody, sourcesUrl } from "@/lib/api";
@@ -128,6 +130,9 @@ export function Verification(props: OrderProps & { cfg: PublicConfig; knownSigna
                           {step.status === "skipped" ? " (not verified)" : ""}
                         </p>
                         <p className="text-sm text-slate [overflow-wrap:anywhere]">{step.detail}</p>
+                        {step.id === "sources" && done.simulatedNotice ? (
+                          <p className="mt-1 text-sm font-medium text-simulated">{done.simulatedNotice}.</p>
+                        ) : null}
                       </div>
                     </li>
                   );
@@ -159,7 +164,7 @@ export function Verification(props: OrderProps & { cfg: PublicConfig; knownSigna
             </h2>
             <p className="text-sm text-slate">{METHODOLOGY}</p>
           </section>
-          <RawSources digestHex={record.digestHex} record={record} />
+          <RawSources digestHex={record.digestHex} record={record} simulatedNotice={done?.simulatedNotice ?? null} />
         </>
       ) : done ? (
         <p className="max-w-3xl text-sm text-slate">
@@ -261,15 +266,21 @@ function SettlementRecord({ order, done }: { order: SettledOrder; done: Extract<
 function RawSources({
   digestHex,
   record,
+  simulatedNotice,
 }: {
   digestHex: string;
   record: NonNullable<Extract<VerificationOutcome, { state: "done" }>["record"]>;
+  simulatedNotice: string | null;
 }) {
   return (
     <section aria-labelledby="raw-heading" className="max-w-3xl space-y-3">
-      <h2 id="raw-heading" className="font-semibold">
-        Raw CoinGecko responses
-      </h2>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <h2 id="raw-heading" className="font-semibold">
+          Raw CoinGecko responses
+        </h2>
+        <DataBadge provenance={simulatedNotice ? "simulated" : "live"} />
+      </div>
+      {simulatedNotice ? <p className="rounded-md bg-simulated/10 px-3 py-2 text-sm text-simulated">{simulatedNotice}.</p> : null}
       <p className="text-sm text-slate">
         The {record.sourceHashes.length} responses the signer evaluated, unmodified, with the SHA-256 of each recorded at fetch time. Check 7
         above re-hashes them and re-runs the guards on them in this browser.
@@ -283,8 +294,9 @@ function RawSources({
         ))}
       </ul>
       <a href={sourcesUrl(digestHex)} className="inline-block rounded-md border border-rule px-2.5 py-1 text-sm hover:border-rule-strong" download>
-        Download responses
+        {simulatedNotice ? "Download responses (simulated)" : "Download responses"}
       </a>
+      <CoinGeckoAttribution />
     </section>
   );
 }

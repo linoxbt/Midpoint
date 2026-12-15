@@ -343,6 +343,7 @@ function Form({
 
           {amount.ok && decimals !== null ? (
             <SettlementSlip
+              provenance={provenanceOf(body)}
               kind="bid"
               seller={{
                 heading: "Seller delivers",

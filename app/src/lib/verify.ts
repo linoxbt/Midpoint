@@ -20,7 +20,7 @@ import {
 } from "@midpoint/core/settlement";
 import { activeAttester, decodeConfig, SolanaRpc } from "@midpoint/core/solana";
 
-import { fetchAttestation, fetchSources, type LoggedAttestationBody } from "./api";
+import { fetchAttestation, fetchSources, type LoggedAttestationBody, type SourcesBody } from "./api";
 import type { PublicConfig } from "./public-config";
 
 export const METHODOLOGY =
@@ -54,7 +54,27 @@ export type VerificationOutcome =
       record: LoggedAttestationBody | null;
       /** Why the log's record or responses could not be used, when they could not. */
       recordProblem: string | null;
+      /** Set when the logged responses are simulated test data: the sentence that says so. */
+      simulatedNotice: string | null;
     };
+
+/** What the raw responses are, in fixture mode: the recorded market, with only the token address changed. */
+export const SIMULATED_SOURCES_NOTICE = "SIMULATED: recorded mainnet BONK responses with the token address rewritten";
+
+/**
+ * The simulated-data sentence for the logged responses: the server's own
+ * label when it sends one, otherwise the record's evaluation mode.
+ */
+export function simulatedSourcesNotice(
+  sources: Pick<SourcesBody, "simulated" | "notice"> | null,
+  record: Pick<LoggedAttestationBody, "mode"> | null,
+): string | null {
+  const simulated = typeof sources?.simulated === "boolean" ? sources.simulated : record?.mode === "fixture";
+  if (!simulated) return null;
+  const notice = sources?.notice?.trim().replace(/\.+$/, "");
+  if (!notice || notice.startsWith(SIMULATED_SOURCES_NOTICE)) return notice || SIMULATED_SOURCES_NOTICE;
+  return `${SIMULATED_SOURCES_NOTICE}. ${notice}`;
+}
 
 /**
  * The attester the program accepts right now (a scheduled rotation counts once
@@ -126,5 +146,6 @@ export async function runVerification(
     logged: record ? loggedEvidence(record) : null,
     sources,
   });
-  return { state: "done", tx, result, record, recordProblem };
+  const simulatedNotice = simulatedSourcesNotice(sourcesRes.ok ? sourcesRes.body : null, record);
+  return { state: "done", tx, result, record, recordProblem, simulatedNotice };
 }

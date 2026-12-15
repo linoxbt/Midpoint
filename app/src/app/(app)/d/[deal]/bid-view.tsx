@@ -9,7 +9,7 @@ import { type BidAccount, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 import { Address, shorten } from "@/components/address";
 import { UnknownBalance } from "@/components/balance-note";
 import { Countdown } from "@/components/countdown";
-import { provenanceOf } from "@/components/data-badge";
+import { type DataProvenance, provenanceOf, signedProvenance } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { SettlementSlip, Stamp, type StampTone } from "@/components/settlement-slip";
 import { Term } from "@/components/term";
@@ -194,7 +194,7 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
 
       {bid.status === "Settled" ? (
         <>
-          <FilledSummary bid={bid} ticketId={ticketId} symbol={symbol} />
+          <FilledSummary bid={bid} ticketId={ticketId} symbol={symbol} provenance={signedProvenance(cfg.cluster)} />
           <Verification address={address} bid={bid} cfg={cfg} knownSignature={lastTx} />
         </>
       ) : bid.status === "Cancelled" ? (
@@ -211,6 +211,7 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
           <SettlementSlip
             kind="bid"
             ticketId={ticketId}
+            provenance={body ? provenanceOf(body) : undefined}
             seller={{
               heading: isBuyer ? "A seller gives" : "You give",
               primary: `${formatUnits(bid.tokenAmount, bid.tokenDecimals)} ${symbol}`,
@@ -357,7 +358,17 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
   );
 }
 
-function FilledSummary({ bid, ticketId, symbol }: { bid: BidAccount; ticketId: string; symbol: string }) {
+function FilledSummary({
+  bid,
+  ticketId,
+  symbol,
+  provenance,
+}: {
+  bid: BidAccount;
+  ticketId: string;
+  symbol: string;
+  provenance: DataProvenance;
+}) {
   const digest = Array.from(bid.attestationDigest, (b) => b.toString(16).padStart(2, "0")).join("");
   return (
     <div className="space-y-4">
@@ -365,6 +376,7 @@ function FilledSummary({ bid, ticketId, symbol }: { bid: BidAccount; ticketId: s
         kind="bid"
         ticketId={ticketId}
         stamp={{ label: "Filled", tone: "pass" }}
+        provenance={provenance}
         seller={{
           heading: "Seller gave",
           primary: `${formatUnits(bid.tokenAmount, bid.tokenDecimals)} ${symbol}`,

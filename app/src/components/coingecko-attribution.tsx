@@ -7,9 +7,10 @@
  */
 export const COINGECKO_ATTRIBUTION_URL = "https://www.coingecko.com/en/api/?utm_source=midpoint&utm_medium=referral";
 
-export function CoinGeckoAttribution({ className = "" }: { className?: string }) {
+export function CoinGeckoAttribution({ className = "", inline = false }: { className?: string; inline?: boolean }) {
+  const Tag = inline ? "span" : "p";
   return (
-    <p className={`text-xs text-slate ${className}`}>
+    <Tag className={`text-xs text-slate ${className}`}>
       <a
         href={COINGECKO_ATTRIBUTION_URL}
         target="_blank"
@@ -18,6 +19,6 @@ export function CoinGeckoAttribution({ className = "" }: { className?: string })
       >
         Powered by Coingecko API
       </a>
-    </p>
+    </Tag>
   );
 }

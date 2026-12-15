@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 
+import { type DataProvenance, PriceProvenance } from "./data-badge";
+
 export interface SlipSide {
   heading: string;
   primary: ReactNode;
@@ -21,6 +23,7 @@ export function SettlementSlip({
   ticketId,
   stamp,
   kind = "deal",
+  provenance,
 }: {
   seller: SlipSide;
   buyer: SlipSide;
@@ -32,6 +35,8 @@ export function SettlementSlip({
   stamp?: { label: string; tone: StampTone };
   /** Names the strip: a deal or a buy request. */
   kind?: "deal" | "bid";
+  /** Where the reference price comes from; labelled next to it, with the CoinGecko credit. */
+  provenance?: DataProvenance;
 }) {
   return (
     <figure className="w-full">
@@ -50,6 +55,7 @@ export function SettlementSlip({
             <span className="text-xs text-slate">{midpoint.label}</span>
             <span className="mt-1.5 font-mono text-2xl font-medium tracking-tight">{midpoint.value}</span>
             {midpoint.detail ? <span className="mt-1.5 max-w-48 text-xs text-slate">{midpoint.detail}</span> : null}
+            {provenance ? <PriceProvenance provenance={provenance} className="mt-3 max-w-56 justify-center" /> : null}
           </div>
           <Side side={buyer} align="end" />
         </div>

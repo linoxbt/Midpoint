@@ -12,7 +12,7 @@ import { BID_DISCRIMINATOR, type BidAccount, type DealAccount, decodeBid, decode
 import { Address, shorten } from "@/components/address";
 import { UnknownBalance } from "@/components/balance-note";
 import { Countdown } from "@/components/countdown";
-import { provenanceOf } from "@/components/data-badge";
+import { type DataProvenance, provenanceOf, signedProvenance } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { usePublicConfig } from "@/components/providers";
 import { SavingsMeter } from "@/components/savings-meter";
@@ -276,7 +276,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
 
       {deal.status === "Settled" ? (
         <>
-          <SettledSummary deal={deal} ticketId={ticketId} symbol={symbol} />
+          <SettledSummary deal={deal} ticketId={ticketId} symbol={symbol} provenance={signedProvenance(cfg.cluster)} />
           <Verification address={address} deal={deal} cfg={cfg} knownSignature={lastTx} />
         </>
       ) : deal.status === "Cancelled" ? (
@@ -292,6 +292,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
         <>
           <SettlementSlip
             ticketId={ticketId}
+            provenance={body ? provenanceOf(body) : undefined}
             seller={{
               heading: "Seller gives",
               primary: `${formatUnits(deal.tokenAmount, deal.tokenDecimals)} ${symbol}`,
@@ -447,11 +448,22 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
   );
 }
 
-function SettledSummary({ deal, ticketId, symbol }: { deal: DealAccount; ticketId: string; symbol: string }) {
+function SettledSummary({
+  deal,
+  ticketId,
+  symbol,
+  provenance,
+}: {
+  deal: DealAccount;
+  ticketId: string;
+  symbol: string;
+  provenance: DataProvenance;
+}) {
   return (
     <div className="space-y-4">
       <SettlementSlip
         ticketId={ticketId}
+        provenance={provenance}
         stamp={{ label: "Settled", tone: "pass" }}
         seller={{
           heading: "Seller gave",

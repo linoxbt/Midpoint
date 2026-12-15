@@ -363,6 +363,7 @@ function Form({
           {amount.ok && decimals !== null ? (
             <>
               <SettlementSlip
+                provenance={provenanceOf(body)}
                 seller={{
                   heading: "You escrow",
                   primary: `${formatUnits(amount.value, decimals)} ${symbol}`,
