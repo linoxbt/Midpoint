@@ -3,7 +3,7 @@
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import type { DeployCluster } from "@midpoint/core/clusters";
@@ -25,6 +25,7 @@ import { type Failure, FailureNote, failureOf } from "@/components/tx-failure";
 import { WalletButton } from "@/components/wallet-button";
 import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
 import { type ApiResult, fetchPreview, type PreviewBody } from "@/lib/api";
+import { refreshedPreview, useFormPreviewRefresh } from "@/lib/use-preview";
 import { blinkUrl } from "@/lib/blink";
 import { expectedPayment, randomDealId, suggestedMinProceeds } from "@/lib/deal-math";
 import { createOnce, type PendingOrder } from "@/lib/create-once";
@@ -141,6 +142,13 @@ function Form({
 
   // The seller's balance of this token, so the form can say when it is short.
   // Unknown (an RPC error) never blocks: the program refuses if it is short.
+  // The price on screen is re-checked every 30 seconds, like an open deal page; what was typed stays as typed.
+  const applyRefresh = useCallback(
+    (fresh: ApiResult<PreviewBody>, mint: string) => setPreview((current) => refreshedPreview(current, fresh, mint)),
+    [],
+  );
+  useFormPreviewRefresh(body?.token.mint ?? null, !sending && created === null, applyRefresh);
+
   const held = useTokenBalance(wallet, token?.mint ?? null, tokenProgram, created);
   const balance = held?.state === "known" ? held.value : null;
 
