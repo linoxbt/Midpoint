@@ -97,6 +97,7 @@ export async function runVerification(
   const [tx, attester, chainGenesis, recordRes, sourcesRes] = await Promise.all([
     findSettlementTransaction(rpc, cfg.programId, order.kind, order.address, {
       knownSignature,
+      settledAt: order.settledAt,
       retryDelaysMs: INDEXING_RETRY_MS,
     }),
     currentAttester(rpc, cfg.programId),

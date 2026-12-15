@@ -28,6 +28,7 @@ import { associatedTokenAddress, bidPda, bidVaultPda, dealPda, vaultPda } from "
 import {
   ENGINE_2_SINCE,
   enginesForMessage,
+  MAX_SIGNATURES_SCANNED,
   findSettlementTransaction,
   type LoggedEvidence,
   PROVENANCE_PARTIAL,
@@ -714,6 +715,7 @@ describe("findSettlementTransaction", () => {
   interface Row {
     signature: string;
     err: unknown;
+    blockTime?: number | null;
   }
 
   /** A node holding `rows` (newest first) and their transactions; records every call. */
@@ -775,6 +777,40 @@ describe("findSettlementTransaction", () => {
       { limit: 50, before: "spam99" },
     ]);
     expect(fetched).toHaveLength(150);
+  });
+
+  it("S15: pages past a flood of 5,000 newer transactions without reading them, using settled_at", async () => {
+    const f = await fixture();
+    const settledAt = Number(f.order.settledAt);
+    const spam = Array.from({ length: 5_000 }, (_, i) => ({ signature: `spam${i}`, err: null, blockTime: settledAt + 3_600 - i / 10 }));
+    const older = Array.from({ length: 50 }, (_, i) => ({ signature: `old${i}`, err: null, blockTime: settledAt - 600 - i }));
+    const store: Record<string, unknown> = { take: txJson(f.instructions, f.balances) };
+    const rows = [...spam, { signature: "take", err: null, blockTime: settledAt }, ...older];
+    const { rpc, calls, fetched } = node(rows, store);
+    // Without settled_at, the old 1,000-signature bound would have given up.
+    expect(await findSettlementTransaction(rpc, PROGRAM_ID, "deal", f.order.address, { maxSignatures: 1_000 })).toBeNull();
+    fetched.length = 0;
+    calls.length = 0;
+    const tx = await findSettlementTransaction(rpc, PROGRAM_ID, "deal", f.order.address, { settledAt: f.order.settledAt });
+    expect(tx?.signature).toBe("take");
+    // Only the settlement window is read: the 5,000 newer rows are skipped unread.
+    expect(fetched).toEqual(["take"]);
+    expect(calls).toHaveLength(51);
+    expect(calls[50]).toEqual({ limit: 100, before: "spam4999" });
+  });
+
+  it("S15: stops once the pages are older than the settlement window", async () => {
+    const settledAt = 1_800_000_000;
+    const rows = Array.from({ length: 500 }, (_, i) => ({ signature: `s${i}`, err: null, blockTime: settledAt + 60 - i * 10 }));
+    const { rpc, calls, fetched } = node(rows, {});
+    expect(await findSettlementTransaction(rpc, PROGRAM_ID, "deal", addr(1), { settledAt })).toBeNull();
+    // Rows from settledAt + 60 down to settledAt - 120 are read (19), then the scan stops inside the first page.
+    expect(fetched).toHaveLength(19);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("scans up to 10,000 signatures by default", () => {
+    expect(MAX_SIGNATURES_SCANNED).toBe(10_000);
   });
 
   it("finds a fill_bid for a buy request", async () => {

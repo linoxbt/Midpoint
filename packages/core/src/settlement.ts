@@ -930,13 +930,28 @@ export function verifySettlement(input: VerifyInput): VerifyResult {
 /** Signatures read per getSignaturesForAddress page. */
 export const SIGNATURE_PAGE = 100;
 /** At most this many signatures are scanned before giving up. */
-export const MAX_SIGNATURES_SCANNED = 1_000;
+export const MAX_SIGNATURES_SCANNED = 10_000;
+/**
+ * With `settledAt` known, only transactions whose blockTime is within this
+ * many seconds of it can be the settlement (the program records settled_at
+ * from the clock of the settling slot; blockTime is that slot's time). Older
+ * pages end the scan; newer rows are skipped without fetching them. 120 s is
+ * twice the attestation lifetime: a settlement lands inside its validity window.
+ */
+export const SETTLEMENT_TIME_SLACK_SECS = 120;
 
 export interface FindOptions {
   /** A signature already known to hold the settlement (the one this browser just sent); checked first. */
   knownSignature?: string | null;
   /** Upper bound on signatures scanned; default MAX_SIGNATURES_SCANNED. */
   maxSignatures?: number;
+  /**
+   * The order's settled_at (unix seconds, from the order account). When given,
+   * rows newer than settledAt + SETTLEMENT_TIME_SLACK_SECS are skipped unread
+   * and the scan stops at the first row older than settledAt - slack, so a
+   * flood of transactions after the settlement cannot hide it.
+   */
+  settledAt?: bigint | number | null;
   /**
    * Retries when nothing is found yet: a transaction sent moments ago may not
    * be indexed by the RPC node. Delays in milliseconds; default none.
@@ -948,12 +963,16 @@ export interface FindOptions {
 type SignatureRpc = Pick<SolanaRpc, "call" | "getTransactionJson">;
 
 async function signaturePage(rpc: SignatureRpc, address: string, limit: number, before: string | null) {
-  const rows = await rpc.call<{ signature: string; err: unknown }[]>("getSignaturesForAddress", [
+  const rows = await rpc.call<{ signature: string; err: unknown; blockTime?: number | null }[]>("getSignaturesForAddress", [
     address,
     { limit, commitment: "confirmed", ...(before === null ? {} : { before }) },
   ]);
   if (!Array.isArray(rows)) throw new TransactionShapeError("getSignaturesForAddress did not return an array");
-  return rows.map((r) => ({ signature: r.signature, failed: r.err !== null && r.err !== undefined }));
+  return rows.map((r) => ({
+    signature: r.signature,
+    failed: r.err !== null && r.err !== undefined,
+    blockTime: typeof r.blockTime === "number" ? r.blockTime : null,
+  }));
 }
 
 async function settlementIn(rpc: SignatureRpc, signature: string, programId: string, kind: OrderKind, order: string) {
@@ -966,9 +985,11 @@ async function settlementIn(rpc: SignatureRpc, signature: string, programId: str
 /**
  * The successful transaction that settled `order` (take for a deal, fill_bid
  * for a bid), or null. Checks `knownSignature` first, then pages backwards
- * through the order address's signatures, newest first, so a flood of
- * unrelated transactions touching the address cannot hide the settlement.
- * Stops at the first successful settlement or after `maxSignatures`.
+ * (`before`) through the order address's signatures, newest first, so a flood
+ * of unrelated transactions touching the address cannot hide the settlement.
+ * With `settledAt`, only rows within SETTLEMENT_TIME_SLACK_SECS of it are
+ * read, and the scan ends once the pages are older than that. Stops at the
+ * first successful settlement or after `maxSignatures` (default 10,000).
  */
 export async function findSettlementTransaction(
   rpc: SignatureRpc,
@@ -985,12 +1006,21 @@ export async function findSettlementTransaction(
       const tx = await settlementIn(rpc, opts.knownSignature, programId, kind, order);
       if (tx) return tx;
     }
+    const settled = opts.settledAt === undefined || opts.settledAt === null ? null : Number(opts.settledAt);
     let before: string | null = null;
     let scanned = 0;
-    while (scanned < max) {
+    let passedWindow = false;
+    while (scanned < max && !passedWindow) {
       const want = Math.min(SIGNATURE_PAGE, max - scanned);
       const page = await signaturePage(rpc, order, want, before);
-      for (const { signature, failed } of page) {
+      for (const { signature, failed, blockTime } of page) {
+        if (settled !== null && blockTime !== null) {
+          if (blockTime < settled - SETTLEMENT_TIME_SLACK_SECS) {
+            passedWindow = true;
+            break;
+          }
+          if (blockTime > settled + SETTLEMENT_TIME_SLACK_SECS) continue;
+        }
         if (failed || signature === opts.knownSignature) continue;
         const tx = await settlementIn(rpc, signature, programId, kind, order);
         if (tx) return tx;
