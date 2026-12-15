@@ -34,3 +34,4 @@ __pycache__/
 
 # Local agent and editor state
 .claude/
+app/AGENTS.md

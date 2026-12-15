@@ -287,6 +287,8 @@ export async function actionPost(
       cluster: CLUSTER_INFO[deps.cluster],
       maxPaymentUsdc: maxPayment,
       nowSecs: clusterNowAtTake,
+      // The server just checked its own key is the config's active attester.
+      attester: deps.attest.signer.publicKey,
     });
 
     const { blockhash, lastValidBlockHeight } = await deps.rpc.getLatestBlockhash();
