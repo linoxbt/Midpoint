@@ -64,7 +64,7 @@ export default async function Home() {
           </Step>
           <Step n={2} title="A reference price is signed">
             When a buyer takes the deal, Midpoint prices the token from CoinGecko pool data and signs that price only if every check passes.
-            The signature lasts three minutes and covers this deal only.
+            The signature lasts 60 seconds and covers this deal only.
           </Step>
           <Step n={3} title="Both sides settle at once">
             The program checks the signature on-chain, then moves the USDC and the tokens in the same transaction. If either limit is
