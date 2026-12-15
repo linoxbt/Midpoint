@@ -197,6 +197,56 @@ describe("S8: 429 handling and the call budget hook", () => {
     expect(f.calls).toHaveLength(1);
   });
 
+  it("F11: the retry after a 429 asks the budget again, and a refusal stops it", async () => {
+    const ok = recorded("token-bonk.json");
+    const a = sequence([{ status: 429, body: "", retryAfter: "1" }, { status: 200, body: ok }]);
+    const asked: string[] = [];
+    const c = new CoinGeckoClient({ apiKey: KEY, fetch: a.f, sleep: async () => {}, beforeFetch: async (url) => void asked.push(url) });
+    await c.token(BONK);
+    expect(asked).toHaveLength(2);
+    expect(a.calls).toHaveLength(2);
+
+    const b = sequence([{ status: 429, body: "", retryAfter: "1" }, { status: 200, body: ok }]);
+    let allowed = 1;
+    const budgeted = new CoinGeckoClient({
+      apiKey: KEY,
+      fetch: b.f,
+      sleep: async () => {},
+      beforeFetch: async () => {
+        if (allowed-- <= 0) throw new Error("budget");
+      },
+    });
+    await expect(budgeted.token(BONK)).rejects.toThrow("budget");
+    expect(b.calls).toHaveLength(1);
+  });
+
+  it("B15: a preview's budget refusal is never handed to a signing request sharing the cache", async () => {
+    const f = fakeFetch({ "/tokens/": recorded("token-bonk.json") });
+    const cache = new TtlCache(15_000);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const preview = new CoinGeckoClient({
+      apiKey: KEY,
+      fetch: f,
+      cache,
+      beforeFetch: async () => {
+        await gate;
+        throw new Error("preview budget exhausted");
+      },
+    });
+    const attest = new CoinGeckoClient({ apiKey: KEY, fetch: f, cache, beforeFetch: async () => {} });
+    const p = preview.token(BONK);
+    const s = attest.token(BONK);
+    release();
+    await expect(p).rejects.toThrow("preview budget exhausted");
+    await expect(s).resolves.toMatchObject({ data: { mint: BONK } });
+    // Within one client, concurrent callers still share a single upstream call.
+    const solo = new CoinGeckoClient({ apiKey: KEY, fetch: f, cache: new TtlCache(15_000) });
+    const before = f.calls.length;
+    await Promise.all([solo.token(BONK), solo.token(BONK), solo.token(BONK)]);
+    expect(f.calls.length - before).toBe(1);
+  });
+
   it("reports a malformed body as InvalidResponse with the body's hash", async () => {
     for (const body of ["<html>gateway</html>", '{"data":[]}']) {
       const c = new CoinGeckoClient({ apiKey: KEY, fetch: fakeFetch({ "/tokens/": body }) });

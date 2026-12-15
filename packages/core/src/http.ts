@@ -69,6 +69,11 @@ export function sha256Hex(text: string): string {
  * Per-key cache with a fixed lifetime and in-flight de-duplication: callers
  * asking for the same URL while a request is outstanding share it, so a burst
  * of attestation requests costs one upstream call. Failures are not cached.
+ *
+ * In-flight loads are shared only within one `scope` (a client): clients that
+ * share the cache but not a budget (the preview and attestation CoinGecko
+ * clients) never join each other's load, so one client's budget refusal or
+ * failure is never handed to the other. Completed responses are shared by key.
  */
 export class TtlCache {
   private readonly entries = new Map<string, RawResponse>();
@@ -80,11 +85,13 @@ export class TtlCache {
     private readonly maxEntries = 1_000,
   ) {}
 
-  async get(key: string, load: () => Promise<RawResponse>): Promise<RawResponse> {
+  async get(key: string, load: () => Promise<RawResponse>, scope = ""): Promise<RawResponse> {
     const hit = this.entries.get(key);
     if (hit && this.nowMs() - hit.fetchedAtMs < this.ttlMs) return hit;
 
-    const pending = this.inflight.get(key);
+    // NUL cannot appear in a URL, so scopes never collide with keys.
+    const flight = `${scope}\u0000${key}`;
+    const pending = this.inflight.get(flight);
     if (pending) return pending;
 
     const p = load()
@@ -92,8 +99,8 @@ export class TtlCache {
         this.store(key, res);
         return res;
       })
-      .finally(() => this.inflight.delete(key));
-    this.inflight.set(key, p);
+      .finally(() => this.inflight.delete(flight));
+    this.inflight.set(flight, p);
     return p;
   }
 
@@ -122,6 +129,11 @@ export interface GetOptions {
   sleep?: (ms: number) => Promise<void>;
   /** The longest Retry-After to wait for in place (default MAX_RETRY_WAIT_MS); 0 never retries. */
   maxRetryWaitMs?: number;
+  /**
+   * Runs before the retry after a 429, as before any upstream call (the
+   * caller's budget); throwing refuses the retry with that error.
+   */
+  beforeRetry?: () => Promise<void>;
 }
 
 /** Seconds from a Retry-After header (delta-seconds or an HTTP date); null when absent or unreadable. */
@@ -152,6 +164,7 @@ export async function getText(url: string, opts: GetOptions = {}): Promise<RawRe
     const maxWait = opts.maxRetryWaitMs ?? MAX_RETRY_WAIT_MS;
     if (wait !== null && wait * 1000 <= maxWait) {
       await (opts.sleep ?? defaultSleep)(wait * 1000);
+      await opts.beforeRetry?.();
       const second = await getOnce(url, opts);
       if (second.status === 429) throw rateLimited(url, parseRetryAfter(second.retryAfter, now()));
       return finish(url, second, now);

@@ -214,7 +214,7 @@ export interface CoinGeckoClientOptions {
   timeoutMs?: number;
   /**
    * Runs before every request that actually goes upstream (not on cache
-   * hits); throwing refuses the request. The server uses it for a global
+   * hits), the retry after a 429 included; throwing refuses the request. The server uses it for a global
    * per-minute call budget.
    */
   beforeFetch?: (url: string) => Promise<void>;
@@ -237,9 +237,13 @@ function parsed<T>(source: RawResponse, parse: (text: string) => T): T {
   }
 }
 
+let clientCount = 0;
+
 export class CoinGeckoClient {
   private readonly base: string;
   private readonly cache: TtlCache;
+  /** This client's in-flight scope in a shared cache: its loads run under its own budget only. */
+  private readonly scope = `coingecko-${++clientCount}`;
 
   constructor(private readonly opts: CoinGeckoClientOptions) {
     if (!opts.apiKey) throw new RangeError("CoinGecko API key is required");
@@ -268,15 +272,22 @@ export class CoinGeckoClient {
   }
 
   private get(url: string): Promise<RawResponse> {
-    return this.cache.get(url, async () => {
-      await this.opts.beforeFetch?.(url);
-      return getText(url, {
-        headers: { [COINGECKO_KEY_HEADER]: this.opts.apiKey },
-        fetch: this.opts.fetch,
-        nowMs: this.opts.nowMs,
-        timeoutMs: this.opts.timeoutMs,
-        sleep: this.opts.sleep,
-      });
-    });
+    const beforeFetch = this.opts.beforeFetch;
+    return this.cache.get(
+      url,
+      async () => {
+        await beforeFetch?.(url);
+        return getText(url, {
+          headers: { [COINGECKO_KEY_HEADER]: this.opts.apiKey },
+          fetch: this.opts.fetch,
+          nowMs: this.opts.nowMs,
+          timeoutMs: this.opts.timeoutMs,
+          sleep: this.opts.sleep,
+          // The retry after a 429 is another upstream call: it draws on the budget too (F11).
+          beforeRetry: beforeFetch && (() => beforeFetch(url)),
+        });
+      },
+      this.scope,
+    );
   }
 }
