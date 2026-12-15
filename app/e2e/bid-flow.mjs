@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { chromium } from "playwright";
 
-import { installTestWallet, loadKeypair } from "./test-wallet.mjs";
+import { fillStable, installTestWallet, loadKeypair } from "./test-wallet.mjs";
 
 const env = (name, fallback) => {
   const v = process.env[name] ?? fallback;
@@ -112,7 +112,7 @@ async function listed(page, address) {
 async function placeRequest(page, { namedSeller }) {
   await page.goto(`${APP}/app/buy`);
   await connectWallet(page, buyerAddress);
-  await page.fill("#mint", MINT);
+  await fillStable(page, "#mint", MINT);
   await page.getByRole("button", { name: "Check token" }).click();
   await page.getByRole("heading", { name: "Your terms" }).waitFor({ timeout: 60_000 });
   await page.fill("#amount", AMOUNT);

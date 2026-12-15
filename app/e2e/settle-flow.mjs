@@ -19,7 +19,7 @@ import { join } from "node:path";
 import { Connection, Keypair, PublicKey, Transaction } from "@solana/web3.js";
 import { chromium } from "playwright";
 
-import { installTestWallet, loadKeypair } from "./test-wallet.mjs";
+import { fillStable, installTestWallet, loadKeypair } from "./test-wallet.mjs";
 
 const env = (name, fallback) => {
   const v = process.env[name] ?? fallback;
@@ -89,7 +89,7 @@ async function shot(page, name) {
 async function createDeal(page, { allowBuyer }) {
   await page.goto(`${APP}/app/sell`);
   await connectWallet(page, sellerAddress);
-  await page.fill("#mint", MINT);
+  await fillStable(page, "#mint", MINT);
   await page.getByRole("button", { name: "Check token" }).click();
   await page.getByRole("heading", { name: "Your terms" }).waitFor({ timeout: 60_000 });
   await page.fill("#amount", AMOUNT);
@@ -249,7 +249,7 @@ const verdictText = (await verdict.textContent())?.trim() ?? "";
 await shot(buyerPage, "3-buyer-settled-verified");
 console.log(`verification: ${verdictText}`);
 // Check 7 re-hashes the logged CoinGecko responses and re-runs the guards on them.
-const verifyProblem = verdictText === "All seven checks passed." ? null : `verification page says: ${verdictText}`;
+const verifyProblem = verdictText === "All eight checks passed." ? null : `verification page says: ${verdictText}`;
 
 // 3. A second deal, cancelled by the seller.
 const link2 = await createDeal(sellerPage, { allowBuyer: false });

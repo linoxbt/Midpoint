@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { PublicKey } from "@solana/web3.js";
 import { chromium } from "playwright";
 
-import { installTestWallet, loadKeypair } from "./test-wallet.mjs";
+import { fillStable, installTestWallet, loadKeypair } from "./test-wallet.mjs";
 
 const env = (name, fallback) => {
   const v = process.env[name] ?? fallback;
@@ -74,7 +74,10 @@ async function card(page, text, name) {
     .first()
     .locator("xpath=ancestor::*[contains(@class, 'rounded') and contains(@class, 'border')][1]");
   await el.scrollIntoViewIfNeeded();
+  // The sticky header would otherwise sit over the card's top edge.
+  const hide = await page.addStyleTag({ content: "header.sticky { visibility: hidden !important; }" });
   await el.screenshot({ path: join(OUT, `${name}.png`) });
+  await hide.evaluate((node) => node.remove());
   console.log(`wrote ${name}.png`);
 }
 

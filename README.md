@@ -90,16 +90,16 @@ Every settled trade can be **re-verified in the browser** by anyone, against the
 
 ## Live deployment
 
-|                         | Devnet                                                                                                                                                                                                                                                                                           | Mainnet-beta                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------- |
-| App                     | <https://midpoint-fsd3.onrender.com>                                                                                                                                                                                                                                                             | not deployed                                   |
-| Program                 | [`8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`](https://explorer.solana.com/address/8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC?cluster=devnet)                                                                                                                                                | not deployed                                   |
-| Config PDA              | [`GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6`](https://explorer.solana.com/address/GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6?cluster=devnet)                                                                                                                                                |                                                |
-| Price signer (attester) | `2iaMHyodRspfkr1up6zEmM9Br8vbqUKvDCmFasyQd5tS`                                                                                                                                                                                                                                                   |                                                |
-| Admin                   | `GPCFfBVrVFYruboQaRJb59DbVZZUNikddr5xAgkXLQPr`                                                                                                                                                                                                                                                   |                                                |
-| USDC mint               | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`                                                                                                                                                                                                                                                   | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
-| IDL                     | published on-chain (`anchor idl fetch`)                                                                                                                                                                                                                                                          |                                                |
-| Example settlement      | [`T4aA7jyR…`](https://explorer.solana.com/tx/T4aA7jyRGLmxKv1r37Rm242ZxZC8QjkQymKi7MKvrBrbSix7Z2fQP3BkQtz2YKsPJnXkMBuAaXWfktSgXd386xZ?cluster=devnet), verified on its [deal page](https://midpoint-fsd3.onrender.com/d/6fJHuEtCMzWiTW3XDV6PpMKWENcERjQz8NqX3zZi5ff3) ("All seven checks passed") |                                                |
+|                         | Devnet                                                                                                                                                                                                                                                                                            | Mainnet-beta                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| App                     | <https://midpoint-fsd3.onrender.com>                                                                                                                                                                                                                                                              | not deployed                                   |
+| Program                 | [`8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`](https://explorer.solana.com/address/8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC?cluster=devnet)                                                                                                                                                 | not deployed                                   |
+| Config PDA              | [`GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6`](https://explorer.solana.com/address/GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6?cluster=devnet)                                                                                                                                                 |                                                |
+| Price signer (attester) | `2iaMHyodRspfkr1up6zEmM9Br8vbqUKvDCmFasyQd5tS`                                                                                                                                                                                                                                                    |                                                |
+| Admin                   | `GPCFfBVrVFYruboQaRJb59DbVZZUNikddr5xAgkXLQPr`                                                                                                                                                                                                                                                    |                                                |
+| USDC mint               | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`                                                                                                                                                                                                                                                    | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
+| IDL                     | published on-chain (`anchor idl fetch`)                                                                                                                                                                                                                                                           |                                                |
+| Example settlement      | [`3SfEsWsh…`](https://explorer.solana.com/tx/3SfEsWshMENHr2NQpA7BeEesr3AazWgwi5QuZDSUq5yfTazgvXW5mVUFnyK6CVwezKgqFLpbM87vk7mkRa2ztUpv?cluster=devnet), verified on its [deal page](https://midpoint-fsd3.onrender.com/d/58Ggic6QvCAQFzpgfdc3PH8e3kHUxNhmgY49XipWg2KM) ("All eight checks passed") |                                                |
 
 > **Devnet data.** CoinGecko has no devnet markets, so on devnet the price signer runs in **fixture mode**: prices come from a recorded real BONK market (12 December 2026) with the token address rewritten, and every screen that shows them carries a **SIMULATED TEST DATA** badge. The **Price check** page also evaluates any **mainnet** token with live CoinGecko data and a Jupiter comparison; those results are labelled **LIVE** and are never signed. Mainnet accepts only live mode, which calls the CoinGecko API on every attestation.
 >
@@ -111,7 +111,7 @@ Every settled trade can be **re-verified in the browser** by anyone, against the
 2. Open the [app](https://midpoint-fsd3.onrender.com/app), connect, and press **Get test tokens** on the Overview page. The faucet sends a test token with revoked mint and freeze authorities (so the program accepts it) and a little devnet SOL for fees.
 3. Get devnet USDC from [faucet.circle.com](https://faucet.circle.com) (choose Solana Devnet) if you want to buy.
 4. **Sell:** on **Sell tokens**, enter the test token, an amount and a discount; the price check runs before anything is escrowed. Share the deal link or its Blink.
-5. **Buy:** take a deal from **Open deals**, or place a **Buy tokens** request that any holder can fill.
+5. **Buy or fill:** take a deal from **Open deals**, or place a **Buy tokens** request that any holder can fill. Both lists already hold listings in the faucet token, open until 22 December: **Buy requests** wants 1,000 tokens each, exactly one faucet claim, so you can sell into one without any USDC.
 6. **Verify:** every settled deal and filled request has a **Verify it yourself** panel that re-checks the trade in your browser.
 7. **Live data:** on **Price check**, choose **Mainnet token · live** and try BONK, WIF or JUP to see the checks on real CoinGecko data.
 
@@ -176,12 +176,12 @@ sequenceDiagram
 
 ### Roles and trust
 
-| Component          | Can                                                                                                  | Cannot                                                                                           |
-| ------------------ | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| **Program**        | Hold escrow; move funds only when both limits hold and a valid signed price is present.              | Be called through CPI for settlement; accept a price for another deal, mint, program or cluster. |
-| **Price signer**   | Sign a price for one order, after the checks pass and the decision is logged.                        | Move funds, change terms, or make a price valid for more than 60 seconds.                        |
-| **Admin**          | Pause new settlements at once; schedule a new price signer (active after one hour); hand over admin. | Touch escrowed funds or block a cancel.                                                          |
-| **Seller / buyer** | Set their own limit; cancel their own order at any time before it settles.                           | Settle outside the other side's limit.                                                           |
+| Component          | Can                                                                                                           | Cannot                                                                                           |
+| ------------------ | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **Program**        | Hold escrow; move funds only when both limits hold and a valid signed price is present.                       | Be called through CPI for settlement; accept a price for another deal, mint, program or cluster. |
+| **Price signer**   | Sign a price for one order, after the checks pass and the decision is logged.                                 | Move funds, change terms, or make a price valid for more than 60 seconds.                        |
+| **Admin**          | Pause new settlements at once; schedule a new price signer (active after 7 days and 1 hour); hand over admin. | Touch escrowed funds or block a cancel.                                                          |
+| **Seller / buyer** | Set their own limit; cancel their own order at any time before it settles.                                    | Settle outside the other side's limit.                                                           |
 
 ---
 
@@ -250,13 +250,11 @@ The page is labelled **HISTORICAL REPLAY**, and nothing reachable from it can si
 
 ## Screenshots
 
-| Seller: token check and price check before escrow                                             | Buyer: the deal, both limits and Take deal                                                  |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| ![Sell tokens page with the price check preview](docs/screenshots/2-seller-price-check.png)   | ![Deal page with the live price check and Take deal](docs/screenshots/3-buyer-take.png)     |
-| **After settlement: verified in the browser**                                                 | **The Pump Test: a real spike, refused**                                                    |
-| ![Verify it yourself panel with all seven checks passed](docs/screenshots/4-verification.png) | ![Pump Test chart: would sign at 08:03, refused at 08:13](docs/screenshots/5-pump-test.png) |
-| **Buy requests: USDC waiting for sellers**                                                    | **Landing page**                                                                            |
-| ![Buy requests list](docs/screenshots/6-buy-requests.png)                                     | ![Landing page](docs/screenshots/1-landing.png)                                             |
+| Seller: the price check before escrow                                                | After settlement: verified in the browser                                                     |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| ![Sell tokens page with the price check preview](docs/screenshots/2-price-check.png) | ![Verify it yourself panel with all eight checks passed](docs/screenshots/3-verification.png) |
+
+![Pump Test chart: would sign at 08:03, refused at 08:13](docs/screenshots/4-pump-test.png)
 
 Captured from the live devnet deployment. Prices on devnet are recorded data and carry the SIMULATED TEST DATA badge.
 
@@ -344,7 +342,7 @@ For local development against devnet, `ATTESTER_MODE=fixture` needs no CoinGecko
 | Instruction         | Signer                  | Effect                                                                                                                                                     |
 | ------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `initialize_config` | upgrade authority, once | Sets the attester and USDC mint; the caller becomes admin. Restricted to the upgrade authority so nobody can front-run deployment with their own attester. |
-| `set_config`        | admin                   | Pause or unpause at once; schedule a new attester (active after one hour); propose a new admin.                                                            |
+| `set_config`        | admin                   | Pause or unpause at once; schedule a new attester (active after 7 days and 1 hour); propose a new admin.                                                   |
 | `accept_admin`      | proposed admin          | Completes an admin handover.                                                                                                                               |
 | `migrate_config`    | admin                   | Grows a config written by an earlier program version to the current layout. Idempotent.                                                                    |
 | `create_deal`       | seller                  | Escrows tokens in a vault owned by the deal, with discount, minimum USDC, expiry and optional buyer.                                                       |
@@ -372,9 +370,9 @@ Deals and bids use different seeds, so a price signed for one can never settle t
 - **A pre-funded vault address does not block a deal.** If someone sends lamports to the vault address first, the program allocates and assigns the account instead of creating it.
 - **Replays report the right error.** A second `take` or `cancel` on a finished order fails with `DealNotOpen` rather than a generic missing-account error.
 - **The zero address is refused** as a named buyer or seller, so an order cannot be made permanently unfillable.
-- **Attester rotation is delayed by one hour**, so a stolen admin key cannot install its own price signer and settle straight away.
+- **Attester rotation is delayed by 7 days and 1 hour**, longer than any order can stay open, so a stolen admin key cannot install its own price signer before every seller and buyer has had the chance to cancel.
 
-The program defines 39 error codes ([`errors.rs`](programs/midpoint/src/errors.rs)) and eight events: `DealCreated`, `DealSettled`, `DealCancelled`, `BidCreated`, `BidFilled`, `BidCancelled`, `ConfigUpdated` and `AttesterRotationScheduled`.
+The program defines 41 error codes (6000–6040) ([`errors.rs`](programs/midpoint/src/errors.rs)) and eight events: `DealCreated`, `DealSettled`, `DealCancelled`, `BidCreated`, `BidFilled`, `BidCancelled`, `ConfigUpdated` and `AttesterRotationScheduled`.
 
 ### Cluster safety
 
@@ -425,17 +423,19 @@ Every response carries security headers (Content-Security-Policy, frame denial, 
 
 ## Testing and verification
 
-| Suite                                      | Command                                                | Result                                                                             |
-| ------------------------------------------ | ------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| Program, classic build (unit + LiteSVM)    | `cargo test -p midpoint --features localnet`           | 146 passed                                                                         |
-| Program, Token-2022 build                  | `cargo test -p midpoint --features localnet,token2022` | 150 passed                                                                         |
-| Shared core (TypeScript)                   | `pnpm --filter @midpoint/core test`                    | 407 passed                                                                         |
-| App (TypeScript)                           | `pnpm --filter @midpoint/app test`                     | 228 passed                                                                         |
-| Deal flow in two browsers                  | `pnpm --filter @midpoint/app e2e`                      | Create, take, take through a Blink, verify, cancel: passed on the live devnet site |
-| Buy request flow in two browsers           | `node app/e2e/bid-flow.mjs`                            | Place, fill with exact payment and refund, cancel: passed on the live devnet site  |
-| Cancel after the refund account was closed | `node app/e2e/cancel-closed-account.mjs`               | Deal and buy request both refunded in full                                         |
-| Mutation testing                           | `python3 scripts/mutate-program.py`                    | 13 planted program bugs, each caught by a failing test                             |
-| Secret scan                                | `pnpm secrets:scan`                                    | No leaks in the full history                                                       |
+All results below are from runs on 15 Dec 2026, against the commit on `main` and, for the browser flows, the live devnet site.
+
+| Suite                                      | Command                                                | Result                                                                                       |
+| ------------------------------------------ | ------------------------------------------------------ | -------------------------------------------------------------------------------------------- |
+| Program, classic build (unit + LiteSVM)    | `cargo test -p midpoint --features localnet`           | 157 passed                                                                                   |
+| Program, Token-2022 build                  | `cargo test -p midpoint --features localnet,token2022` | 161 passed                                                                                   |
+| Shared core (TypeScript)                   | `pnpm --filter @midpoint/core test`                    | 450 passed                                                                                   |
+| App (TypeScript)                           | `pnpm --filter @midpoint/app test`                     | 325 passed                                                                                   |
+| Deal flow in two browsers                  | `pnpm --filter @midpoint/app e2e`                      | Create, take, take through a Blink, all eight checks, cancel: passed on the live devnet site |
+| Buy request flow in two browsers           | `node app/e2e/bid-flow.mjs`                            | Place, fill with exact payment and refund, cancel: passed on the live devnet site            |
+| Cancel after the refund account was closed | `node app/e2e/cancel-closed-account.mjs`               | Deal and buy request both refunded in full                                                   |
+| Mutation testing                           | `python3 scripts/mutate-program.py`                    | 13 planted program bugs, each caught by a failing test                                       |
+| Secret scan                                | `pnpm secrets:scan`                                    | No leaks in the full history                                                                 |
 
 Independent cross-checks:
 
@@ -507,7 +507,7 @@ All admin changes go through one script, signed by the admin key. It shows the c
 S="pnpm --filter @midpoint/scripts set-config -- --cluster mainnet-beta --program-id <ID> --admin <admin.json>"
 $S --pause                 # stop new settlements (cancels still work)
 $S --unpause
-$S --attester <PUBKEY>     # schedule a new price signer, active after one hour
+$S --attester <PUBKEY>     # schedule a new price signer, active after 7 days and 1 hour
 $S --cancel-rotation
 $S --new-admin <PUBKEY>    # propose a new admin, who then runs --accept-admin
 $S --migrate               # grow an old-layout config

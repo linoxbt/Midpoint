@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { Connection, Keypair, PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { chromium } from "playwright";
 
-import { installTestWallet, loadKeypair } from "./test-wallet.mjs";
+import { fillStable, installTestWallet, loadKeypair } from "./test-wallet.mjs";
 
 const env = (name, fallback) => {
   const v = process.env[name] ?? fallback;
@@ -134,7 +134,7 @@ async function enabled(page, name, timeout = 30_000) {
   if (held === 0n) throw new Error("the seller holds none of the token");
   await page.goto(`${APP}/app/sell`);
   await connectWallet(page, sellerAddress);
-  await page.fill("#mint", MINT);
+  await fillStable(page, "#mint", MINT);
   await page.getByRole("button", { name: "Check token" }).click();
   await page.getByRole("heading", { name: "Your terms" }).waitFor({ timeout: 60_000 });
   await page.fill("#amount", ui(held));
@@ -167,7 +167,7 @@ async function enabled(page, name, timeout = 30_000) {
   if (held === 0n) throw new Error("the buyer holds no USDC");
   await page.goto(`${APP}/app/buy`);
   await connectWallet(page, buyerAddress);
-  await page.fill("#mint", MINT);
+  await fillStable(page, "#mint", MINT);
   await page.getByRole("button", { name: "Check token" }).click();
   await page.getByRole("heading", { name: "Your terms" }).waitFor({ timeout: 60_000 });
   await page.fill("#amount", "1");

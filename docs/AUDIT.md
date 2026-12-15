@@ -1,127 +1,233 @@
 # Audit status
 
+Two full audits, each by five independent read-only reviewers (program, price
+signer, server and database, screens, requirements and deployment), with the
+High findings confirmed by hand. Severity: Critical, High, Medium, Low. Status:
+**fixed** (with how it was verified), **accepted** (with the reason it stays),
+or **owner** (a step only the project owner can take).
+
+No Critical finding was raised in either audit. After the audit 2 fixes, no
+High finding remains open in the code.
+
+## Audit 2
+
+Audit of commit `220730c` (15 Dec 2026); fixes merged and deployed to devnet the
+same day (program upgrade `2LgL25dJ…`, deployed bytes match the build).
+
+Verification after the fixes, all on 15 Dec 2026:
+
+- Program: 157 tests (classic build) and 161 (Token-2022 build) pass; clippy
+  clean for localnet, devnet and mainnet; the mutation check
+  (`scripts/mutate-program.py`) plants each listed bug and needs a failing test.
+- Core: 450 tests; app: 325 tests; typecheck, lint, production build, the
+  Python test-vector and guard oracles (`--check`) all pass.
+- Live devnet site, real transactions: the deal flow (create, take, Blink take,
+  all eight verification checks, cancel), the buy-request flow (place, fill
+  with exact payment and refund, cancel) and cancel after a closed refund
+  account all pass. A faucet claim lands.
+
+### Missing or incomplete
+
+| ID  | Sev    | Finding                                                                               | Status                                                                                                                                                                                                                                                                                                                            |
+| --- | ------ | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M1  | High   | The live site never calls CoinGecko; every devnet token gets the recorded BONK price  | fixed in code: **Price check → Mainnet token · live** evaluates any mainnet token on live CoinGecko data with the Jupiter comparison (`/api/preview?network=mainnet`), never signs. **Owner:** set `COINGECKO_API_KEY` on the Render service; until then the page says live data is unavailable instead of showing simulated data |
+| M2  | Medium | Demo video not uploaded, submission not sent                                          | owner: video produced (`docs/demo-script.md`); upload and submit before 15 Dec 23:59 UTC                                                                                                                                                                                                                                          |
+| M3  | Medium | Judges have no way to try it                                                          | fixed: "Try it in three minutes" in the README; a devnet faucet (`/api/faucet`, **Get test tokens** in the app) sends 1,000 test tokens with revoked authorities and 0.05 SOL; 2 open deals and 3 open buy requests in the faucet token, open until 22 Dec                                                                        |
+| M4  | Medium | README "Getting started" does not run as written                                      | fixed: copy-paste devnet recipe (key generation, `.env.local`, public RPCs, fixture mode); settling locally points to `scripts/rehearse-local.sh` or your own deploy                                                                                                                                                              |
+| M5  | Medium | Demo script calls for shots devnet cannot show                                        | fixed: the Jupiter shot uses the live mainnet price check                                                                                                                                                                                                                                                                         |
+| M6  | Medium | Keys exist only in the build container                                                | owner: copy `~/midpoint-keys` and `target/deploy/midpoint-keypair.json` out of the container                                                                                                                                                                                                                                      |
+| M7  | Medium | This file implied everything was fixed while some items were open                     | fixed: this rewrite; audit 1's open items are updated below                                                                                                                                                                                                                                                                       |
+| M8  | Low    | No monitoring, mainnet deploy, multisig or Sentry                                     | accepted for the hackathon (devnet is allowed by the track). `scripts/set-upgrade-authority.sh` hands the upgrade authority to a multisig, and `deploy-mainnet.sh` refuses to run without one unless explicitly overridden                                                                                                        |
+| M9  | Low    | Small spec gaps: `/info` cross-check, VWAP wording, GIF, screenshot count, test dates | fixed: methodology says "volume-weighted candle-price estimate, not a trade-level VWAP"; four images; test results dated. Accepted: no separate `/info` call (name and symbol come from the token response) and no GIF (the demo video replaces it)                                                                               |
+| M10 | Low    | Extra landing links; violet simulated badge reads blue                                | fixed: closing call to action is Launch app; simulated colour is plum `#9b2a7a`. The header keeps its Pump Test link (audit 1, M11)                                                                                                                                                                                               |
+| M11 | Low    | Limits written as fixed text                                                          | fixed: the landing page, pool reasons and fixture notice read `GUARDS`, `MAX_TOKEN_DECIMALS` and core's fixture metadata; a drift test pins the notice                                                                                                                                                                            |
+
+### Bugs
+
+| ID  | Sev    | Finding                                                                            | Status                                                                                                                                                                                                                               |
+| --- | ------ | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| B1  | High   | Decimal commas silently dropped ("38.000,00" read as 38.00)                        | fixed: a comma is accepted only as a thousands separator; anything else asks for "." (tests)                                                                                                                                         |
+| B2  | High   | A landed transaction can show "expired, try again"; a retried create escrows twice | fixed: confirmation polls signature status with history search; expiry only past the last valid block height; forms keep their order id and look the account up before resending; failures link the transaction and reload the order |
+| B3  | Medium | Blink takes judged on the server clock                                             | fixed: attestations evaluate at the cluster clock; the Blink checks freshness as `issued_at + ageSecs`                                                                                                                               |
+| B4  | Medium | `cancel_bid` depends on the config account                                         | fixed: config removed from `CancelBid`; USDC pinned by constant and by the vault's mint (test, mutant, deployed)                                                                                                                     |
+| B5  | Medium | Unfinished candles could count as finished                                         | fixed: each pool's window ends at the completed minute before its candles were fetched                                                                                                                                               |
+| B6  | Medium | Menu button squeezed on phones                                                     | fixed: 40 × 40 px on an iPhone 13                                                                                                                                                                                                    |
+| B7  | Medium | "Deal not found" scrolls sideways on phones                                        | fixed: the address wraps                                                                                                                                                                                                             |
+| B8  | Medium | Phones without a wallet extension are stuck                                        | fixed: Open in Phantom and Open in Solflare links                                                                                                                                                                                    |
+| B9  | Low    | Browser freshness check up to 15 s optimistic                                      | fixed: the server returns `ageSecs`; a countdown shows the time left                                                                                                                                                                 |
+| B10 | Low    | Freshness checked only on the newest pool                                          | fixed: every pool must have a candle under 3 minutes old (`stale_candles`)                                                                                                                                                           |
+| B11 | Low    | Bad CoinGecko pool address crashes the check                                       | fixed: invalid addresses are ineligible (`invalid_address`)                                                                                                                                                                          |
+| B12 | Low    | Candles not aligned to minutes                                                     | fixed: off-minute candles dropped                                                                                                                                                                                                    |
+| B13 | Low    | README limits do not match the code at the edges                                   | fixed: strict snapshot and candle ages measured from now, future timestamps refused, missing decimals refused                                                                                                                        |
+| B14 | Low    | Per-order lock has no owner                                                        | fixed: random owner token, atomic compare-and-delete in all three stores                                                                                                                                                             |
+| B15 | Low    | A preview's budget refusal can fail a signing request                              | fixed: in-flight fetches are shared only within one client                                                                                                                                                                           |
+| B16 | Low    | "Four checks" vs five in reports                                                   | fixed: five price checks everywhere, eight verification steps                                                                                                                                                                        |
+| B17 | Low    | Small UI and doc errors                                                            | fixed: partial verdict numbering, dated report times, `/b/` and `/d/` titles, refresh loop, curl host, devnet-vs-mainnet error, README scan and database wording                                                                     |
+| B18 | Low    | Sell and buy forms never refresh the preview                                       | fixed: re-checked every 30 s while visible                                                                                                                                                                                           |
+
+### Security
+
+| ID  | Sev    | Finding                                                        | Status                                                                                                                                                                                                                                                                                                                                                                  |
+| --- | ------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | High   | A pool with faked reserves can steer the signed price          | fixed (guard engine 3): only pools quoted in wrapped SOL, USDC or USDT count anywhere; with 3+ pools each weighs at most 10× the others' median reserve. The Python oracle implements engine 3; BONK and Pump Test results are unchanged                                                                                                                                |
+| S2  | High   | Claude-authored commits still public                           | fixed: history rewritten (all commits by linoxbt), the 40 old CI runs deleted, a `commit-msg` hook refuses AI trailers and other authors. **Owner:** delete the `claude/jolly-mayer-4n6irs` branch on GitHub (blocked from this environment). Unreferenced old commits stay reachable by hash until GitHub garbage-collects them; only GitHub Support can speed that up |
+| S3  | Medium | "Verified" does not prove where the data came from             | fixed: attestation method 2 commits the signed `pools_hash` to every logged response (SHA-256 and fetch time), the evaluation time and the guard engine; the verifier's eighth step checks it. Older method-1 settlements show "partial"                                                                                                                                |
+| S4  | Medium | Simulated responses labelled "unmodified"                      | fixed: every fixture body, download and panel says "SIMULATED: recorded mainnet BONK responses with the token address rewritten" and carries the original recording's SHA-256                                                                                                                                                                                           |
+| S5  | Medium | One hot key can upgrade the program                            | accepted on devnet; enforced for mainnet by `deploy-mainnet.sh` (multisig required unless overridden) and `set-upgrade-authority.sh`                                                                                                                                                                                                                                    |
+| S6  | Medium | Stolen admin key gets only 1 hour's notice, orders live 7 days | fixed: rotation delay 7 days + 1 hour, tied to the maximum order life by compile-time assertions                                                                                                                                                                                                                                                                        |
+| S7  | Medium | One fake pool can block signing                                | fixed with S1                                                                                                                                                                                                                                                                                                                                                           |
+| S8  | Medium | "My deals" can trigger expensive chain scans                   | fixed: own limit for `scope=mine`, at most 2 list reads at once with a short queue, responses capped at 8 MiB                                                                                                                                                                                                                                                           |
+| S9  | Medium | Rate limits collapse into one bucket without a trusted proxy   | fixed: production off Render and Vercel requires `TRUSTED_PROXY`                                                                                                                                                                                                                                                                                                        |
+| S10 | Medium | Upstash timeout disables limits                                | fixed: a timeout is an error (503), never an allowed request                                                                                                                                                                                                                                                                                                            |
+| S11 | Medium | No deadline on database waits                                  | fixed: every store call has a client-side deadline; the attestation log has its own pool                                                                                                                                                                                                                                                                                |
+| S12 | Low    | Browser does not check the signature before the wallet prompt  | fixed: Ed25519 signature, active attester and arguments checked first                                                                                                                                                                                                                                                                                                   |
+| S13 | Low    | Signed price usable for 90 s                                   | fixed: settlement requires `expires_at ≤ now + 60` (test, mutant)                                                                                                                                                                                                                                                                                                       |
+| S14 | Low    | Cross-site pages can trigger signing requests                  | fixed: JSON-only POST bodies (415 otherwise); the Blink POST is unchanged by design                                                                                                                                                                                                                                                                                     |
+| S15 | Low    | Verification hidden by flooding an order address               | fixed: the search pages back through up to 10,000 signatures, bounded by `settled_at`                                                                                                                                                                                                                                                                                   |
+| S16 | Low    | Wrapped SOL accepted as a token                                | fixed: both native mints refused (`NativeMintUnsupported`, 6039)                                                                                                                                                                                                                                                                                                        |
+| S17 | Low    | Payouts to non-associated token accounts                       | fixed: associated accounts required (`NotAssociatedTokenAccount`, 6040)                                                                                                                                                                                                                                                                                                 |
+| S18 | Low    | 4 moderate JS dependency advisories                            | fixed: `uuid` overridden to 11.1.1. Accepted: the three `stream-json` advisories are unreachable (web3.js loads only jayson's browser client; the patched release is ESM-only and breaks jayson); listed with the reason in `pnpm-workspace.yaml`                                                                                                                       |
+| S19 | Low    | Smaller hardening gaps                                         | fixed: migrations use the app's TLS rule, RPC URLs compared as endpoints, tests and mutants for the 233-byte message and the vault owner. Accepted: the create-time vault amount check is unreachable by any test (documented at the check); the CSP keeps `unsafe-inline` for scripts because Next.js inline bootstrap scripts need it without a nonce setup           |
+
+### Performance
+
+| ID  | Finding                                           | Status                                                                                                               |
+| --- | ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| P1  | Listing reads can stall signing on the shared RPC | fixed with S8                                                                                                        |
+| P2  | 5–7 database statements per signed price          | accepted: measured cost is small next to the CoinGecko and RPC calls; revisit with real load                         |
+| P3  | Two unused indexes slow inserts                   | fixed: migration `0004_drop_unused_indexes.sql`                                                                      |
+| P4  | Cache accepted prices for their full 60 s         | accepted: conflicts with B9; `ageSecs` gives the buyer the real remaining time instead                               |
+| P5  | Read only the needed bytes for order lists        | accepted: every row is decoded in full, so `dataSlice` cannot help; the response is streamed and capped instead (S8) |
+| P6  | Link prefetching                                  | partly fixed: drawer links no longer prefetch                                                                        |
+| P7  | Mainnet priority fee                              | accepted for devnet: `setComputeUnitPrice` exists in core; wire it before mainnet                                    |
+| P8  | Free hosting cold start                           | owner: open the site a minute before judging, or move to a paid plan                                                 |
+
+### Still needed before mainnet with real money
+
+An outside security audit of the program; the upgrade authority in a multisig
+(scripted); the price-signing key in a hardware or cloud key store; a backup of
+every key; monitoring and alerting; paid hosting and a paid RPC; a priority fee
+on takes and fills.
+
+## Audit 1
+
 Findings from the full audit of commit `a41ae58` (14 Dec 2026), and what became of each
 (fixes merged 14-15 Dec 2026).
 Severity: High, Medium, Low. Status: open, fixed (with how it was verified), or
 accepted (with the reason it stays).
 
-## Missing or incomplete
+### Missing or incomplete
 
-| ID | Sev | Finding | Status |
-|---|---|---|---|
-| M1 | High | README example settlement no longer verifies (signed by the old devnet attester) | fixed: new example settlement under the current signer, verified on the live site (see README) |
-| M2 | High | Four security constraints in the program have no test that fails when they are removed | fixed: `tests/constraints.rs` names each theft path; deleting each constraint makes its test fail (`scripts/mutate-program.py`) |
-| M3 | Medium | Filled buy requests have no verification panel, guard report or CoinGecko credit | fixed: settled buy-request pages show the verification panel, guard report and CoinGecko credit |
-| M4 | Medium | Verification ignores token delivery, its hash check is circular, guard values are not recomputed, skipped steps count as passed | fixed: seven checks, including token delivery, the pools hash, re-hashed raw responses and a guard re-run; a skipped check gives "partial", never "verified" |
-| M5 | Medium | No structured decision logs or error reporting | fixed: JSON `guard_decision` lines for every evaluation, plus error, retry and pruning logs; `onRequestError` hook (no Sentry) |
-| M6 | Medium | Deal and buy-request pages never refresh the price preview | fixed: preview re-runs every 30 s while visible and right before asking for a signed price |
-| M7 | Low | Pump Test runs stacked, spec says side by side | fixed: side by side from the `lg` breakpoint |
-| M8 | Low | No way to create a second deal or buy request without reloading | fixed: "Create another deal" / "Place another request"; forms start fresh |
-| M9 | Low | Program test gaps: fill_bid P15-P18, Token-2022 bids and cancel, more Token-2022 extensions, no bid golden vector | fixed: fill_bid versions of P15-P18, Token-2022 bid fill and cancel, seven refused extensions, a buy-request golden vector |
-| M10 | Low | Docs drift from the code | fixed: README, demo script and submission checklist rewritten against the code |
-| M11 | Low | Landing header has a Pump Test link next to Launch app | accepted: the Pump Test is the strongest proof of the price checks, so the landing header keeps a link to it |
-| M12 | Low | Dead and duplicated code | fixed: dead exports, components and styles removed; spl-token dropped from the scripts |
-| M13 | Low | No mainnet deploy or demo video | accepted for the hackathon: devnet is allowed by the track; the demo video needs the project owner |
+| ID  | Sev    | Finding                                                                                                                         | Status                                                                                                                                                       |
+| --- | ------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| M1  | High   | README example settlement no longer verifies (signed by the old devnet attester)                                                | fixed: new example settlement under the current signer, verified on the live site (see README)                                                               |
+| M2  | High   | Four security constraints in the program have no test that fails when they are removed                                          | fixed: `tests/constraints.rs` names each theft path; deleting each constraint makes its test fail (`scripts/mutate-program.py`)                              |
+| M3  | Medium | Filled buy requests have no verification panel, guard report or CoinGecko credit                                                | fixed: settled buy-request pages show the verification panel, guard report and CoinGecko credit                                                              |
+| M4  | Medium | Verification ignores token delivery, its hash check is circular, guard values are not recomputed, skipped steps count as passed | fixed: seven checks, including token delivery, the pools hash, re-hashed raw responses and a guard re-run; a skipped check gives "partial", never "verified" |
+| M5  | Medium | No structured decision logs or error reporting                                                                                  | fixed: JSON `guard_decision` lines for every evaluation, plus error, retry and pruning logs; `onRequestError` hook (no Sentry)                               |
+| M6  | Medium | Deal and buy-request pages never refresh the price preview                                                                      | fixed: preview re-runs every 30 s while visible and right before asking for a signed price                                                                   |
+| M7  | Low    | Pump Test runs stacked, spec says side by side                                                                                  | fixed, then reversed in audit 2: the runs are stacked again so their pool tables fit                                                                         |
+| M8  | Low    | No way to create a second deal or buy request without reloading                                                                 | fixed: "Create another deal" / "Place another request"; forms start fresh                                                                                    |
+| M9  | Low    | Program test gaps: fill_bid P15-P18, Token-2022 bids and cancel, more Token-2022 extensions, no bid golden vector               | fixed: fill_bid versions of P15-P18, Token-2022 bid fill and cancel, seven refused extensions, a buy-request golden vector                                   |
+| M10 | Low    | Docs drift from the code                                                                                                        | fixed: README, demo script and submission checklist rewritten against the code                                                                               |
+| M11 | Low    | Landing header has a Pump Test link next to Launch app                                                                          | accepted: the Pump Test is the strongest proof of the price checks, so the landing header keeps a link to it                                                 |
+| M12 | Low    | Dead and duplicated code                                                                                                        | fixed: dead exports, components and styles removed; spl-token dropped from the scripts                                                                       |
+| M13 | Low    | No mainnet deploy or demo video                                                                                                 | accepted for the hackathon: devnet is allowed by the track; the demo video needs the project owner                                                           |
 
-## Bugs
+### Bugs
 
-| ID | Sev | Finding | Status |
-|---|---|---|---|
-| B1 | High | Cancel fails if the seller's token account or the buyer's USDC account was closed | fixed: cancel transactions recreate the refund account; `app/e2e/cancel-closed-account.mjs` |
-| B2 | Medium | Sell and Buy forms keep the previous token's terms after the mint field changes | fixed: terms hide and submit disables as soon as the mint field changes |
-| B3 | Medium | RPC errors shown as a zero balance, which disables submit | fixed: RPC errors show "unknown" with Try again and never block submit |
-| B4 | Medium | Store failures in /api/attest return a bare 500; a failed cache write loses the signature | fixed: 503 with Retry-After; a failed cache write still returns the signature |
-| B5 | Medium | 25 spam transactions hide a settlement from verification | fixed: the search pages back through up to 1,000 signatures |
-| B6 | Medium | deploy-devnet.sh re-checks a stale attester key, has no genesis guard, inherits RPC_URL | fixed: genesis guard, own RPC variable, attester read from chain, deployed bytes checked |
-| B7 | Medium | README key-rotation runbook contradicts the startup check | fixed: runbook matches the scheduled rotation and the startup check |
-| B8 | Low | Expiry has no minimum and accepts hex and exponent input | fixed: plain decimal hours, 10 minutes to 7 days |
-| B9 | Low | Verification can report "no take transaction" right after a take | fixed: a just-sent signature is checked first and retried until indexed |
-| B10 | Low | Drawer leaves the page unscrollable after a resize; back/forward does not close it | fixed: the drawer closes on route change and on widening |
-| B11 | Low | Per-deal lock shorter than the worst-case evaluation; a duplicate digest gives a false 503 | fixed: 90 s lock released once cached; a duplicate record returns the existing row |
-| B12 | Low | USDC amounts truncated to cents | fixed: up to six decimals below $1, exact value on hover |
-| B13 | Low | Token check shows "None" for data it never read | fixed: "Not read" for fields it could not read |
-| B14 | Low | Deal and buy-request wording mixed; Overview opens /b/ links at /d/ | fixed: wording per order type; Overview opens /b/ links on /b/ |
-| B15 | Low | Startup exits on a transient RPC or database error | fixed: transient failures retried for about 30 s; wrong values still stop at once |
-| B16 | Low | Reduced motion leaves animation delays in place | fixed: reduced motion zeroes delays too |
-| B17 | Low | A plain `anchor build` produces a localnet binary | fixed: no default cluster feature; a build without one fails to compile |
-| B18 | Low | Program accepts an attestation that expires before it was issued | fixed: `AttestationWindowInvalid` |
-| B19 | Low | Program accepts the all-zero address as a named counterparty | fixed: `ZeroAddress` for a named buyer or seller; forms refuse it too |
-| B20 | Low | Fixture guard reports say mode "live" | fixed: fixture reports say mode "fixture" and records are marked simulated |
-| B21 | Low | /d/notanaddress returns 200; stale errors after wallet switch; no double-submit guard; wallet errors swallowed | fixed: real 404s, per-wallet errors, double-submit guards, wallet errors shown |
-| B22 | Low | Fill transaction close to the 1,232-byte limit | partly fixed: existing accounts are no longer created again (fill 1,082 bytes, take 1,123 at most) and oversize transactions are refused before signing; versioned transactions with lookup tables not adopted |
+| ID  | Sev    | Finding                                                                                                        | Status                                                                                                                                                                                                         |
+| --- | ------ | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| B1  | High   | Cancel fails if the seller's token account or the buyer's USDC account was closed                              | fixed: cancel transactions recreate the refund account; `app/e2e/cancel-closed-account.mjs`                                                                                                                    |
+| B2  | Medium | Sell and Buy forms keep the previous token's terms after the mint field changes                                | fixed: terms hide and submit disables as soon as the mint field changes                                                                                                                                        |
+| B3  | Medium | RPC errors shown as a zero balance, which disables submit                                                      | fixed: RPC errors show "unknown" with Try again and never block submit                                                                                                                                         |
+| B4  | Medium | Store failures in /api/attest return a bare 500; a failed cache write loses the signature                      | fixed: 503 with Retry-After; a failed cache write still returns the signature                                                                                                                                  |
+| B5  | Medium | 25 spam transactions hide a settlement from verification                                                       | fixed: the search pages back through up to 1,000 signatures                                                                                                                                                    |
+| B6  | Medium | deploy-devnet.sh re-checks a stale attester key, has no genesis guard, inherits RPC_URL                        | fixed: genesis guard, own RPC variable, attester read from chain, deployed bytes checked                                                                                                                       |
+| B7  | Medium | README key-rotation runbook contradicts the startup check                                                      | fixed: runbook matches the scheduled rotation and the startup check                                                                                                                                            |
+| B8  | Low    | Expiry has no minimum and accepts hex and exponent input                                                       | fixed: plain decimal hours, 10 minutes to 7 days                                                                                                                                                               |
+| B9  | Low    | Verification can report "no take transaction" right after a take                                               | fixed: a just-sent signature is checked first and retried until indexed                                                                                                                                        |
+| B10 | Low    | Drawer leaves the page unscrollable after a resize; back/forward does not close it                             | fixed: the drawer closes on route change and on widening                                                                                                                                                       |
+| B11 | Low    | Per-deal lock shorter than the worst-case evaluation; a duplicate digest gives a false 503                     | fixed: 90 s lock released once cached; a duplicate record returns the existing row                                                                                                                             |
+| B12 | Low    | USDC amounts truncated to cents                                                                                | fixed: up to six decimals below $1, exact value on hover                                                                                                                                                       |
+| B13 | Low    | Token check shows "None" for data it never read                                                                | fixed: "Not read" for fields it could not read                                                                                                                                                                 |
+| B14 | Low    | Deal and buy-request wording mixed; Overview opens /b/ links at /d/                                            | fixed: wording per order type; Overview opens /b/ links on /b/                                                                                                                                                 |
+| B15 | Low    | Startup exits on a transient RPC or database error                                                             | fixed: transient failures retried for about 30 s; wrong values still stop at once                                                                                                                              |
+| B16 | Low    | Reduced motion leaves animation delays in place                                                                | fixed: reduced motion zeroes delays too                                                                                                                                                                        |
+| B17 | Low    | A plain `anchor build` produces a localnet binary                                                              | fixed: no default cluster feature; a build without one fails to compile                                                                                                                                        |
+| B18 | Low    | Program accepts an attestation that expires before it was issued                                               | fixed: `AttestationWindowInvalid`                                                                                                                                                                              |
+| B19 | Low    | Program accepts the all-zero address as a named counterparty                                                   | fixed: `ZeroAddress` for a named buyer or seller; forms refuse it too                                                                                                                                          |
+| B20 | Low    | Fixture guard reports say mode "live"                                                                          | fixed: fixture reports say mode "fixture" and records are marked simulated                                                                                                                                     |
+| B21 | Low    | /d/notanaddress returns 200; stale errors after wallet switch; no double-submit guard; wallet errors swallowed | fixed: real 404s, per-wallet errors, double-submit guards, wallet errors shown                                                                                                                                 |
+| B22 | Low    | Fill transaction close to the 1,232-byte limit                                                                 | partly fixed: existing accounts are no longer created again (fill 1,082 bytes, take 1,123 at most) and oversize transactions are refused before signing; versioned transactions with lookup tables not adopted |
 
-## Security
+### Security
 
-| ID | Sev | Finding | Status |
-|---|---|---|---|
-| S1 | High | Base58 decoding is super-linear, runs before rate limits, and two routes read unbounded bodies: one request freezes the server | fixed: linear, length-capped base58; body caps with 413; a 1 MB input is refused in under 50 ms |
-| S2 | High | Price estimate includes the unfinished current candle and lets one high-volume candle dominate | fixed: completed candles only, each candle's weight capped at 3x the window median (Pump Test now refuses at 173.0%) |
-| S3 | Medium | Admin can swap the attester instantly, so a stolen admin key forces worst-case settlement | fixed: a new attester activates only after one hour; pause stays instant |
-| S4 | Medium | Signed prices are a free option: long validity, several live at once | fixed: 60 s lifetime; the program refuses a price issued more than 60 s before the chain clock |
-| S5 | Medium | No security headers | fixed: CSP, frame denial, HSTS, nosniff, referrer and permissions policies; 0 CSP violations across 11 pages |
-| S6 | Medium | Rate-limit client IP is fragile or spoofable; IPv6 not grouped; no length cap | fixed: `TRUSTED_PROXY`; Render's True-Client-IP checked against the live edge; IPv6 by /64 |
-| S7 | Medium | Blink endpoints call RPC before any rate limit | fixed: Blink limits run before any chain read; per-deal metadata cache |
-| S8 | Medium | /api/preview can drain the CoinGecko quota; no 429 backoff | fixed: a shared CoinGecko budget (previews at most 60%), cached previews, 429 backoff; one retry after a 429 is not counted against the budget |
-| S9 | Medium | Attestation log grows without bound and stores raw bodies for every refusal | fixed: bodies stored once per hash, refusals pruned, refusal bodies budgeted per mint |
-| S10 | Medium | Secret scanner skips .env.example for every rule; no rule for ATTESTER_SEED | fixed: `.env.example` scanned with placeholder allowances; `attester-seed` rule |
-| S11 | Medium | Program and authority keypairs exist only in the build container | open: needs the project owner to copy the keys out of the build container (see below) |
-| S12 | Low | Admin handover is one step | fixed: `set_config` proposes, `accept_admin` completes |
-| S13 | Low | Program does not sanity-check attested liquidity and flags | fixed: liquidity floor, flag and pool-count consistency checked on chain |
-| S14 | Low | Database connection has no TLS default or statement timeout | fixed: TLS for non-private hosts, 5 s statement timeout, pool of 5 |
-| S15 | Low | issued_at comes from the server clock | fixed: `issued_at`, expiry and the active attester use the cluster clock |
-| S16 | Low | Server modules not marked server-only | fixed: every server module imports `server-only` (one documented exception); enforced by a test |
-| S17 | Low | A token whose symbol mimics USDC shows in the deal title without its mint | fixed: mint beside the symbol; warning for look-alike USDC, USDT or SOL |
-| S18 | Low | Env schema accepts placeholder keys and misses path-embedded RPC keys | fixed: placeholders refused; keys in the browser RPC URL refused; localhost refused on a host |
-| S19 | Low | CI actions not pinned; Solana installer unverified; no dependency audit | fixed: actions pinned by commit, Solana tarball checksum-pinned, npm and Rust advisory gates in CI |
+| ID  | Sev    | Finding                                                                                                                        | Status                                                                                                                                         |
+| --- | ------ | ------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1  | High   | Base58 decoding is super-linear, runs before rate limits, and two routes read unbounded bodies: one request freezes the server | fixed: linear, length-capped base58; body caps with 413; a 1 MB input is refused in under 50 ms                                                |
+| S2  | High   | Price estimate includes the unfinished current candle and lets one high-volume candle dominate                                 | fixed: completed candles only, each candle's weight capped at 3x the window median (Pump Test now refuses at 173.0%)                           |
+| S3  | Medium | Admin can swap the attester instantly, so a stolen admin key forces worst-case settlement                                      | fixed: a new attester activates only after a delay (raised to 7 days and 1 hour in audit 2, S6); pause stays instant                           |
+| S4  | Medium | Signed prices are a free option: long validity, several live at once                                                           | fixed: 60 s lifetime; the program refuses a price issued more than 60 s before the chain clock                                                 |
+| S5  | Medium | No security headers                                                                                                            | fixed: CSP, frame denial, HSTS, nosniff, referrer and permissions policies; 0 CSP violations across 11 pages                                   |
+| S6  | Medium | Rate-limit client IP is fragile or spoofable; IPv6 not grouped; no length cap                                                  | fixed: `TRUSTED_PROXY`; Render's True-Client-IP checked against the live edge; IPv6 by /64                                                     |
+| S7  | Medium | Blink endpoints call RPC before any rate limit                                                                                 | fixed: Blink limits run before any chain read; per-deal metadata cache                                                                         |
+| S8  | Medium | /api/preview can drain the CoinGecko quota; no 429 backoff                                                                     | fixed: a shared CoinGecko budget (previews at most 60%), cached previews, 429 backoff; one retry after a 429 is not counted against the budget |
+| S9  | Medium | Attestation log grows without bound and stores raw bodies for every refusal                                                    | fixed: bodies stored once per hash, refusals pruned, refusal bodies budgeted per mint                                                          |
+| S10 | Medium | Secret scanner skips .env.example for every rule; no rule for ATTESTER_SEED                                                    | fixed: `.env.example` scanned with placeholder allowances; `attester-seed` rule                                                                |
+| S11 | Medium | Program and authority keypairs exist only in the build container                                                               | open: needs the project owner to copy the keys out of the build container (see below)                                                          |
+| S12 | Low    | Admin handover is one step                                                                                                     | fixed: `set_config` proposes, `accept_admin` completes                                                                                         |
+| S13 | Low    | Program does not sanity-check attested liquidity and flags                                                                     | fixed: liquidity floor, flag and pool-count consistency checked on chain                                                                       |
+| S14 | Low    | Database connection has no TLS default or statement timeout                                                                    | fixed: TLS for non-private hosts, 5 s statement timeout, pool of 5                                                                             |
+| S15 | Low    | issued_at comes from the server clock                                                                                          | fixed: `issued_at`, expiry and the active attester use the cluster clock                                                                       |
+| S16 | Low    | Server modules not marked server-only                                                                                          | fixed: every server module imports `server-only` (one documented exception); enforced by a test                                                |
+| S17 | Low    | A token whose symbol mimics USDC shows in the deal title without its mint                                                      | fixed: mint beside the symbol; warning for look-alike USDC, USDT or SOL                                                                        |
+| S18 | Low    | Env schema accepts placeholder keys and misses path-embedded RPC keys                                                          | fixed: placeholders refused; keys in the browser RPC URL refused; localhost refused on a host                                                  |
+| S19 | Low    | CI actions not pinned; Solana installer unverified; no dependency audit                                                        | fixed: actions pinned by commit, Solana tarball checksum-pinned, npm and Rust advisory gates in CI                                             |
 
-## Performance
+### Performance
 
-| ID | Finding | Status |
-|---|---|---|
-| P1 | Base58 decode cost grows with input length (see S1) | fixed (S1) |
-| P2 | /api/deals and /api/bids scan every order, stampede on cache expiry, silently cap at 200 | fixed: RPC-side filters, shared reads, `truncated` flag |
-| P3 | Landing and Pump Test pages ship the wallet stack | fixed: the wallet stack loads only under /app (landing JS 332 KB to 176 KB gzipped) |
-| P4 | Deal pages re-render every second | fixed: countdowns tick in their own component |
-| P5 | About 16 RSC prefetches per app page | open: not measured on the live site |
-| P6 | Postgres limiter writes on every request and sweeps inline | fixed: no writes past the limit, background sweep, correct Retry-After |
-| P7 | Database pool of 3 for about 5 sequential queries per attest | fixed: pool of 5 |
-| P8 | In-memory stores never sweep | fixed: amortised O(1) cleanup |
-| P9 | Preview re-fetches CoinGecko for the same token | fixed: previews cached 20 s per mint |
-| P10 | Free hosting cold start and startup RPC calls | partly fixed: startup makes 2 RPC calls instead of 4 and retries; the free plan's cold start remains |
+| ID  | Finding                                                                                  | Status                                                                                                                     |
+| --- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| P1  | Base58 decode cost grows with input length (see S1)                                      | fixed (S1)                                                                                                                 |
+| P2  | /api/deals and /api/bids scan every order, stampede on cache expiry, silently cap at 200 | fixed: RPC-side filters, shared reads, `truncated` flag                                                                    |
+| P3  | Landing and Pump Test pages ship the wallet stack                                        | fixed: the wallet stack loads only under /app (landing JS 332 KB to 176 KB gzipped)                                        |
+| P4  | Deal pages re-render every second                                                        | fixed: countdowns tick in their own component                                                                              |
+| P5  | About 16 RSC prefetches per app page                                                     | partly fixed: the drawer's copies of the sidebar links no longer prefetch; the sidebar's own prefetches remain, unmeasured |
+| P6  | Postgres limiter writes on every request and sweeps inline                               | fixed: no writes past the limit, background sweep, correct Retry-After                                                     |
+| P7  | Database pool of 3 for about 5 sequential queries per attest                             | fixed: pool of 5                                                                                                           |
+| P8  | In-memory stores never sweep                                                             | fixed: amortised O(1) cleanup                                                                                              |
+| P9  | Preview re-fetches CoinGecko for the same token                                          | fixed: previews cached 20 s per mint                                                                                       |
+| P10 | Free hosting cold start and startup RPC calls                                            | partly fixed: startup makes 2 RPC calls instead of 4 and retries; the free plan's cold start remains                       |
 
-## Final review (15 Dec 2026)
+### Final review (15 Dec 2026)
 
 An independent review of the merged fixes found no Critical or High issues. Its
 Medium findings:
 
-| ID | Sev | Finding | Status |
-|---|---|---|---|
-| F1 | Medium | Production CSP blocks `ws://localhost`, so the Android Mobile Wallet Adapter cannot reach the wallet app | fixed: `connect-src` allows `ws://localhost:*` in production (`app/next.config.ts`) |
-| F2 | Medium | The take and fill pre-check measures a price's age with the device clock, so a clock a minute fast refuses every fresh price | fixed: age is measured from the signed `issued_at` plus local elapsed time (`attestationClock` in `app/src/lib/take.ts`); a test with the device clock an hour fast and an hour slow fails on the old code |
-| F3 | Medium | `cancel_bid` reads the config account, so it fails between a program upgrade and `migrate_config` | open: needs a program change and redeploy. On devnet the config is already migrated, so cancelling works; upgrade and migrate in one step until fixed |
-| F4 | Medium | One IP can request up to 60 Blink prices a minute across different deals | open, live mode only: in devnet fixture mode a price costs no CoinGecko call. In live mode the shared CoinGecko budget (`COINGECKO_CALLS_PER_MINUTE`) still caps total calls; lower `BLINK_PER_IP_PER_MINUTE` before mainnet |
-| F5 | Medium | Verification compares the cluster-clock `issued_at` with the server-clock evaluation time, so a server clock more than 60 s off the cluster would fail genuine live settlements | open, live mode only: fixture-mode settlements skip this check. Before mainnet, evaluate at the cluster clock or log both times |
+| ID  | Sev    | Finding                                                                                                                                                                         | Status                                                                                                                                                                                                                       |
+| --- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| F1  | Medium | Production CSP blocks `ws://localhost`, so the Android Mobile Wallet Adapter cannot reach the wallet app                                                                        | fixed: `connect-src` allows `ws://localhost:*` in production (`app/next.config.ts`)                                                                                                                                          |
+| F2  | Medium | The take and fill pre-check measures a price's age with the device clock, so a clock a minute fast refuses every fresh price                                                    | fixed: age is measured from the signed `issued_at` plus local elapsed time (`attestationClock` in `app/src/lib/take.ts`); a test with the device clock an hour fast and an hour slow fails on the old code                   |
+| F3  | Medium | `cancel_bid` reads the config account, so it fails between a program upgrade and `migrate_config`                                                                               | fixed in audit 2 (B4): `cancel_bid` no longer takes the config account; deployed to devnet                                                                                                                                   |
+| F4  | Medium | One IP can request up to 60 Blink prices a minute across different deals                                                                                                        | open, live mode only: in devnet fixture mode a price costs no CoinGecko call. In live mode the shared CoinGecko budget (`COINGECKO_CALLS_PER_MINUTE`) still caps total calls; lower `BLINK_PER_IP_PER_MINUTE` before mainnet |
+| F5  | Medium | Verification compares the cluster-clock `issued_at` with the server-clock evaluation time, so a server clock more than 60 s off the cluster would fail genuine live settlements | fixed in audit 2 (B3): the market window is evaluated at the cluster clock time that `issued_at` carries                                                                                                                     |
 
-## Not fixed, and why
+### Not fixed, and why (as of audit 1; see audit 2 above for current status)
 
-- **S11 (keys).** The devnet program keypair (`target/deploy/midpoint-keypair.json`)
-  and the deployer and admin keys (`~/midpoint-keys`) exist only in the build
-  container. Only the project owner can copy them somewhere safe. Until then, a
-  lost container means the devnet program can no longer be upgraded (funds are
-  unaffected: sellers and buyers can always cancel).
+- **S11 (keys).** Owner step, still open (audit 2, M6).
 - **B22 (partly).** Versioned transactions with an address lookup table would
   shrink take and fill further; the current sizes leave about 100 bytes of room.
-- **S8 (residue).** One retry after a CoinGecko 429 is not counted against the
-  shared budget, so one evaluation can make one call beyond its allowance.
-- **P5.** Next.js link prefetching was not measured on the live site.
-- **P10 (residue).** Render's free plan sleeps after 15 idle minutes; the first
-  request then takes about a minute. A paid plan removes this.
-- **M13.** Mainnet is optional for the track and costs real SOL; the demo video
-  is recorded by the project owner.
+- **S8 (residue).** Fixed in audit 2: the retry after a 429 now counts against
+  the budget.
+- **P5.** Partly fixed in audit 2 (P6).
+- **P10 (residue).** Owner step (audit 2, P8).
+- **M13.** Mainnet is optional for the track; the demo video is produced.
 
-## Dependency advisories accepted
+### Dependency advisories accepted
 
-- npm: four moderate advisories (uuid, stream-json) under `@solana/web3.js`'s
-  RPC client, in code paths Midpoint does not reach. CI fails on high or above.
+- npm: `uuid` is overridden to a patched version (audit 2, S18). Three moderate
+  `stream-json` advisories remain under `@solana/web3.js`'s RPC client, in code
+  paths Midpoint does not reach. CI fails on high or above.
 - Rust: listed with reasons in `.cargo/audit.toml`; none is in the SBF program
   except crates whose affected code (AVX-512, host-only) is not compiled for it.

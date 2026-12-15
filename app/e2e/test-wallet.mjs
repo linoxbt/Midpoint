@@ -130,3 +130,18 @@ function inPage({ address, publicKey, name }) {
   window.addEventListener("wallet-standard:app-ready", (e) => register(e.detail));
   window.dispatchEvent(new CustomEvent("wallet-standard:register-wallet", { detail: register }));
 }
+
+/**
+ * Fills an input and waits until the value survives a re-render. A form can
+ * remount once the wallet connects or the page finishes hydrating, which
+ * silently drops a value typed a moment earlier.
+ */
+export async function fillStable(page, selector, value, { timeout = 30_000 } = {}) {
+  const deadline = Date.now() + timeout;
+  for (;;) {
+    await page.fill(selector, value);
+    await page.waitForTimeout(750);
+    if ((await page.inputValue(selector).catch(() => "")) === value) return;
+    if (Date.now() > deadline) throw new Error(`${selector} kept losing its value`);
+  }
+}
