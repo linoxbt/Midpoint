@@ -1,5 +1,6 @@
 "use client";
 
+import { apiUrl } from "./api-url";
 import { useCallback, useEffect, useState } from "react";
 
 import type { ApiResult } from "./api";
@@ -134,7 +135,7 @@ export interface OrderList {
 
 async function fetchList(kind: OrderKind, q: OrdersQuery): Promise<ApiResult<OrderList>> {
   try {
-    const res = await fetch(url(kind, q), { cache: "no-store" });
+    const res = await fetch(apiUrl(url(kind, q)), { cache: "no-store" });
     const body = (await res.json().catch(() => null)) as {
       deals?: DealRow[];
       bids?: BidRow[];

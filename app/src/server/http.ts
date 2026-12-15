@@ -129,6 +129,8 @@ function messageOf(error: CodedError): string {
  *   bucket. Should it ever be missing, the rightmost X-Forwarded-For entry
  *   (the one Render's own proxy appended) is used; earlier entries are
  *   client-supplied.
+ * - railway: X-Real-IP, which Railway's edge sets to the connecting address;
+ *   else the rightmost X-Forwarded-For entry (the one Railway appended).
  * - vercel: x-real-ip, which Vercel sets (and overwrites) to the client;
  *   else the first X-Forwarded-For entry, which Vercel also overwrites.
  * - cloudflare: CF-Connecting-IP, set by Cloudflare; only safe when the
@@ -136,14 +138,15 @@ function messageOf(error: CodedError): string {
  * - none: no header is trusted; every request shares one bucket. For local
  *   development and tests only.
  */
-export type TrustedProxy = "render" | "vercel" | "cloudflare" | "none";
-export const TRUSTED_PROXIES: readonly TrustedProxy[] = ["render", "vercel", "cloudflare", "none"];
+export type TrustedProxy = "render" | "railway" | "vercel" | "cloudflare" | "none";
+export const TRUSTED_PROXIES: readonly TrustedProxy[] = ["render", "railway", "vercel", "cloudflare", "none"];
 
 /** TRUSTED_PROXY if set, else the platform the process runs on. */
 export function trustedProxy(env: Readonly<Record<string, string | undefined>> = process.env): TrustedProxy {
   const set = env.TRUSTED_PROXY?.trim();
   if (set && (TRUSTED_PROXIES as readonly string[]).includes(set)) return set as TrustedProxy;
   if (env.RENDER === "true") return "render";
+  if (env.RAILWAY_ENVIRONMENT_NAME || env.RAILWAY_PUBLIC_DOMAIN) return "railway";
   if (env.VERCEL === "1") return "vercel";
   return "none";
 }
@@ -169,6 +172,9 @@ export function clientIp(headers: Headers, proxy: TrustedProxy = trustedProxy())
   switch (proxy) {
     case "render":
       raw = headers.get("true-client-ip")?.trim() || last(headers.get("x-forwarded-for"));
+      break;
+    case "railway":
+      raw = headers.get("x-real-ip")?.trim() || last(headers.get("x-forwarded-for"));
       break;
     case "vercel":
       raw = headers.get("x-real-ip")?.trim() || first(headers.get("x-forwarded-for"));

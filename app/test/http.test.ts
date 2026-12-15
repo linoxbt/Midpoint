@@ -54,11 +54,14 @@ describe("http helpers", () => {
     };
     expect(clientIp(new Headers(spoof), "render")).toBe("198.51.100.9");
     expect(clientIp(new Headers(spoof), "vercel")).toBe("198.51.100.2");
+    expect(clientIp(new Headers(spoof), "railway")).toBe("198.51.100.2");
     expect(clientIp(new Headers(spoof), "cloudflare")).toBe("192.0.2.4");
     expect(clientIp(new Headers(spoof), "none")).toBe(UNKNOWN_CLIENT);
     // Render without True-Client-IP: the entry Render appended (rightmost), never the client's first.
     expect(clientIp(new Headers({ "x-forwarded-for": "203.0.113.1, 198.51.100.7" }), "render")).toBe("198.51.100.7");
     expect(clientIp(new Headers({ "x-forwarded-for": "203.0.113.1" }), "vercel")).toBe("203.0.113.1");
+    // Railway without X-Real-IP: the entry Railway appended (rightmost).
+    expect(clientIp(new Headers({ "x-forwarded-for": "203.0.113.1, 198.51.100.7" }), "railway")).toBe("198.51.100.7");
     expect(clientIp(new Headers(), "vercel")).toBe(UNKNOWN_CLIENT);
     expect(retryAfter(0.2)).toEqual({ "retry-after": "1" });
   });
@@ -67,6 +70,7 @@ describe("http helpers", () => {
     expect(trustedProxy({ TRUSTED_PROXY: "cloudflare", RENDER: "true" })).toBe("cloudflare");
     expect(trustedProxy({ RENDER: "true" })).toBe("render");
     expect(trustedProxy({ VERCEL: "1" })).toBe("vercel");
+    expect(trustedProxy({ RAILWAY_ENVIRONMENT_NAME: "production" })).toBe("railway");
     expect(trustedProxy({})).toBe("none");
     expect(trustedProxy({ TRUSTED_PROXY: "bogus" })).toBe("none");
   });

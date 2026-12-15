@@ -1,0 +1,18 @@
+# Netlify hosts the pages only. The API (price signer, attestation log, deals
+# lists, Blinks, faucet) runs on Railway; the browser calls it directly
+# (NEXT_PUBLIC_API_URL) and it allows this site's origin through CORS.
+# Nothing secret is set here or needed on Netlify.
+[build]
+  command = "corepack pnpm install --frozen-lockfile && corepack pnpm --filter @midpoint/app build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  COREPACK_ENABLE_DOWNLOAD_PROMPT = "0"
+  NEXT_TELEMETRY_DISABLED = "1"
+  MIDPOINT_ROLE = "frontend"
+  NEXT_PUBLIC_SOLANA_CLUSTER = "devnet"
+  NEXT_PUBLIC_RPC_URL = "https://api.devnet.solana.com"
+  NEXT_PUBLIC_PROGRAM_ID = "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC"
+  NEXT_PUBLIC_APP_URL = "https://midpoint-otc.netlify.app"
+  NEXT_PUBLIC_API_URL = "https://midpoint-api-production-25748c40.up.railway.app"

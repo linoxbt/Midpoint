@@ -1,8 +1,31 @@
 import type { NextConfig } from "next";
 
-// On Render, default the browser's app URL to the service's own URL, which
-// Render provides to the build. An explicit NEXT_PUBLIC_APP_URL wins.
-const appUrl = process.env.NEXT_PUBLIC_APP_URL || process.env.RENDER_EXTERNAL_URL;
+// Default the browser's app URL to the host's own public URL, which Render,
+// Netlify (URL) and Railway provide to the build. An explicit
+// NEXT_PUBLIC_APP_URL wins.
+const appUrl =
+  process.env.NEXT_PUBLIC_APP_URL ||
+  process.env.RENDER_EXTERNAL_URL ||
+  (process.env.NETLIFY === "true" ? process.env.URL : undefined) ||
+  (process.env.RAILWAY_PUBLIC_DOMAIN ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}` : undefined);
+
+/**
+ * Split hosting: the pages on one host, the API on another.
+ * - On the pages host, NEXT_PUBLIC_API_URL is the API's origin. The browser
+ *   calls it directly (lib/api-url.ts); any /api request that still reaches
+ *   the pages host is proxied there.
+ * - On the API host, FRONTEND_ORIGIN is the pages' origin, allowed by CORS.
+ *   The Blink routes keep their own wildcard CORS headers.
+ */
+const apiOrigin = (process.env.NEXT_PUBLIC_API_URL ?? "").trim().replace(/\/+$/, "");
+const frontendOrigin = (process.env.FRONTEND_ORIGIN ?? "").trim().replace(/\/+$/, "");
+const corsHeaders = [
+  { key: "Access-Control-Allow-Origin", value: frontendOrigin },
+  { key: "Access-Control-Allow-Methods", value: "GET, POST, OPTIONS" },
+  { key: "Access-Control-Allow-Headers", value: "Content-Type" },
+  { key: "Access-Control-Max-Age", value: "600" },
+  { key: "Vary", value: "Origin" },
+];
 
 const isDev = process.env.NODE_ENV === "development";
 
@@ -61,7 +84,15 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   poweredByHeader: false,
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      ...(frontendOrigin ? [{ source: "/api/:path((?!actions/).*)", headers: corsHeaders }] : []),
+    ];
+  },
+  async rewrites() {
+    return apiOrigin
+      ? { beforeFiles: [{ source: "/api/:path*", destination: `${apiOrigin}/api/:path*` }], afterFiles: [], fallback: [] }
+      : [];
   },
   // The seller page moved into the app; keep old links working.
   async redirects() {

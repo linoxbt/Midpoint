@@ -2,6 +2,7 @@
  * Typed calls to the app's own API routes. Bodies mirror
  * app/src/server/services/*; amounts arrive as decimal strings.
  */
+import { apiUrl } from "./api-url";
 import type { GuardReport } from "@midpoint/core/guards";
 
 export interface ApiErrorBody {
@@ -83,7 +84,7 @@ export type ApiResult<T> = { ok: true; status: number; body: T } | { ok: false; 
 async function call<T>(input: string, init?: RequestInit): Promise<ApiResult<T>> {
   let res: Response;
   try {
-    res = await fetch(input, { ...init, cache: "no-store" });
+    res = await fetch(apiUrl(input), { ...init, cache: "no-store" });
   } catch {
     return {
       ok: false,
@@ -192,7 +193,7 @@ function attestationUrl(digestHex: string): string {
 }
 
 export function sourcesUrl(digestHex: string): string {
-  return `/api/attestations/${digestHex}/sources`;
+  return apiUrl(`/api/attestations/${digestHex}/sources`);
 }
 
 export function fetchAttestation(digestHex: string, signal?: AbortSignal): Promise<ApiResult<LoggedAttestationBody>> {

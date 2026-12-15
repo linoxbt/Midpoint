@@ -153,7 +153,7 @@ export const serverEnvSchema = z
     UPSTASH_REDIS_REST_URL: httpsOrLocalUrl.optional(),
     UPSTASH_REDIS_REST_TOKEN: filled.optional(),
     /** Which proxy sets the client address for rate limits; defaults to the platform (see http.ts). */
-    TRUSTED_PROXY: z.enum(["render", "vercel", "cloudflare", "none"]).optional(),
+    TRUSTED_PROXY: z.enum(["render", "railway", "vercel", "cloudflare", "none"]).optional(),
     /**
      * "1" lets a production server run with TRUSTED_PROXY=none, where every
      * client shares one rate-limit bucket (a single-user or local build).
@@ -226,7 +226,11 @@ export const serverEnvSchema = z
       });
     }
     if (!env.FAUCET_TOKEN_MINT !== !env.FAUCET_TOKEN_AMOUNT) {
-      ctx.addIssue({ code: "custom", path: ["FAUCET_TOKEN_AMOUNT"], message: "FAUCET_TOKEN_MINT and FAUCET_TOKEN_AMOUNT must be set together" });
+      ctx.addIssue({
+        code: "custom",
+        path: ["FAUCET_TOKEN_AMOUNT"],
+        message: "FAUCET_TOKEN_MINT and FAUCET_TOKEN_AMOUNT must be set together",
+      });
     }
     if (env.FAUCET_SECRET_SEED && env.FAUCET_SECRET_SEED === env.ATTESTER_SEED) {
       ctx.addIssue({ code: "custom", path: ["FAUCET_SECRET_SEED"], message: "must not be the attester's seed" });
@@ -327,6 +331,8 @@ export function parseServerEnv(input: Readonly<Record<string, string | undefined
   // Default the public URL to the host's own: Render's service URL, or Vercel's production domain.
   if (!raw.NEXT_PUBLIC_APP_URL && raw.RENDER_EXTERNAL_URL) {
     raw.NEXT_PUBLIC_APP_URL = raw.RENDER_EXTERNAL_URL;
+  } else if (!raw.NEXT_PUBLIC_APP_URL && raw.RAILWAY_PUBLIC_DOMAIN) {
+    raw.NEXT_PUBLIC_APP_URL = `https://${raw.RAILWAY_PUBLIC_DOMAIN}`;
   } else if (!raw.NEXT_PUBLIC_APP_URL && raw.VERCEL_PROJECT_PRODUCTION_URL) {
     raw.NEXT_PUBLIC_APP_URL = `https://${raw.VERCEL_PROJECT_PRODUCTION_URL}`;
   }

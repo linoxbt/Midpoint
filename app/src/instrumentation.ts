@@ -8,6 +8,9 @@ import { describeError, logEvent } from "./server/observe";
  */
 export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME !== "nodejs") return;
+  // Pages-only host (Netlify): the API, its keys and its database live on the
+  // API host (NEXT_PUBLIC_API_URL), which runs these checks itself.
+  if (process.env.MIDPOINT_ROLE === "frontend") return;
   const { enforceStartupChecks } = await import("./server/startup");
   await enforceStartupChecks();
 }

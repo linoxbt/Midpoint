@@ -1,8 +1,14 @@
 import { ACTIONS_CORS_HEADERS, type ActionsJson } from "@solana/actions";
 
-/** Maps deal pages to their Actions API, so Blink clients unfurl /d/<deal> links. */
+import { apiUrl } from "@/lib/api-url";
+
+/**
+ * Maps deal pages to their Actions API, so Blink clients unfurl /d/<deal>
+ * links. When the API runs on its own host (NEXT_PUBLIC_API_URL), the rule
+ * points there: the Actions spec allows an absolute apiPath.
+ */
 export const ACTIONS_JSON: ActionsJson = {
-  rules: [{ pathPattern: "/d/*", apiPath: "/api/actions/deal/*" }],
+  rules: [{ pathPattern: "/d/*", apiPath: apiUrl("/api/actions/deal/*") }],
 };
 
 export function GET(): Response {
