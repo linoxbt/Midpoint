@@ -9,11 +9,15 @@
 [![Data: CoinGecko API](https://img.shields.io/badge/data-Powered%20by%20Coingecko%20API-8DC63F)](https://www.coingecko.com/en/api)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
-[Live app](https://midpoint-fsd3.onrender.com) · [Pump Test](https://midpoint-fsd3.onrender.com/replay) · [Program on Explorer](https://explorer.solana.com/address/8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC?cluster=devnet) · [Audit report](docs/AUDIT.md)
+[Live app](https://midpoint-otc.netlify.app) · [Pump Test](https://midpoint-otc.netlify.app/replay) · [Program on Explorer](https://explorer.solana.com/address/8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC?cluster=devnet) · [Audit report](docs/AUDIT.md)
 
 ![Midpoint landing page](docs/screenshots/1-landing.png)
 
 </div>
+
+> [!IMPORTANT]
+> **The live demo has moved to <https://midpoint-otc.netlify.app>.**
+> The URL given in the original submission, `midpoint-fsd3.onrender.com`, no longer serves the app: the Render account that hosted it was suspended on 15 December 2026, after the submission. The app was redeployed the same day from this repository, unchanged in behaviour: the pages are now on **Netlify** (https://midpoint-otc.netlify.app) and the API (price signer, attestation log, order lists, Blinks, faucet) on **Railway** (https://midpoint-api-production-25748c40.up.railway.app). The Solana program, its address and every deal and buy request on devnet are the same. See [Live deployment](#live-deployment) for what changed with the move.
 
 ---
 
@@ -90,25 +94,27 @@ Every settled trade can be **re-verified in the browser** by anyone, against the
 
 ## Live deployment
 
-|                         | Devnet                                                                                                                                                                                                                                                                                            | Mainnet-beta                                   |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| App                     | <https://midpoint-fsd3.onrender.com>                                                                                                                                                                                                                                                              | not deployed                                   |
-| Program                 | [`8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`](https://explorer.solana.com/address/8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC?cluster=devnet)                                                                                                                                                 | not deployed                                   |
-| Config PDA              | [`GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6`](https://explorer.solana.com/address/GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6?cluster=devnet)                                                                                                                                                 |                                                |
-| Price signer (attester) | `2iaMHyodRspfkr1up6zEmM9Br8vbqUKvDCmFasyQd5tS`                                                                                                                                                                                                                                                    |                                                |
-| Admin                   | `GPCFfBVrVFYruboQaRJb59DbVZZUNikddr5xAgkXLQPr`                                                                                                                                                                                                                                                    |                                                |
-| USDC mint               | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`                                                                                                                                                                                                                                                    | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
-| IDL                     | published on-chain (`anchor idl fetch`)                                                                                                                                                                                                                                                           |                                                |
-| Example settlement      | [`3SfEsWsh…`](https://explorer.solana.com/tx/3SfEsWshMENHr2NQpA7BeEesr3AazWgwi5QuZDSUq5yfTazgvXW5mVUFnyK6CVwezKgqFLpbM87vk7mkRa2ztUpv?cluster=devnet), verified on its [deal page](https://midpoint-fsd3.onrender.com/d/58Ggic6QvCAQFzpgfdc3PH8e3kHUxNhmgY49XipWg2KM) ("All eight checks passed") |                                                |
+|                         | Devnet                                                                                                                                                                                                                                                                                                                       | Mainnet-beta                                   |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| App                     | <https://midpoint-otc.netlify.app> (pages), <https://midpoint-api-production-25748c40.up.railway.app> (API)                                                                                                                                                                                                                  | not deployed                                   |
+| Program                 | [`8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC`](https://explorer.solana.com/address/8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC?cluster=devnet)                                                                                                                                                                            | not deployed                                   |
+| Config PDA              | [`GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6`](https://explorer.solana.com/address/GcU6rMVM8cFfL3qFNPZ31BXSYT9mQh7topZAzhgfbZS6?cluster=devnet)                                                                                                                                                                            |                                                |
+| Price signer (attester) | `2iaMHyodRspfkr1up6zEmM9Br8vbqUKvDCmFasyQd5tS` until the rotation; `9Uy84zxxRQANjrrBRJKwtutcaEe2i9EkZ9hr3wtwZW9t` (Railway) from 22 Dec 2026, 20:28 UTC                                                                                                                                                                      |                                                |
+| Admin                   | `GPCFfBVrVFYruboQaRJb59DbVZZUNikddr5xAgkXLQPr`                                                                                                                                                                                                                                                                               |                                                |
+| USDC mint               | `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`                                                                                                                                                                                                                                                                               | `EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v` |
+| IDL                     | published on-chain (`anchor idl fetch`)                                                                                                                                                                                                                                                                                      |                                                |
+| Example settlement      | [`3SfEsWsh…`](https://explorer.solana.com/tx/3SfEsWshMENHr2NQpA7BeEesr3AazWgwi5QuZDSUq5yfTazgvXW5mVUFnyK6CVwezKgqFLpbM87vk7mkRa2ztUpv?cluster=devnet), deal [`58Ggic6Q…`](https://midpoint-otc.netlify.app/d/58Ggic6QvCAQFzpgfdc3PH8e3kHUxNhmgY49XipWg2KM), settled and verified ("All eight checks passed") before the move |                                                |
 
 > **Devnet data.** CoinGecko has no devnet markets, so on devnet the price signer runs in **fixture mode**: prices come from a recorded real BONK market (12 December 2026) with the token address rewritten, and every screen that shows them carries a **SIMULATED TEST DATA** badge. The **Price check** page also evaluates any **mainnet** token with live CoinGecko data and a Jupiter comparison; those results are labelled **LIVE** and are never signed. Mainnet accepts only live mode, which calls the CoinGecko API on every attestation.
 >
-> **Hosting.** The demo runs on Render's free plan; the first request after 15 idle minutes takes about a minute while the service wakes up.
+> **Hosting.** Pages on Netlify, API on Railway; the browser calls the API directly and the API allows only the Netlify origin through CORS (the Blink routes stay open to any origin, as the Actions spec requires). Until 15 December 2026 both ran as one service on Render, whose account was suspended that day.
+>
+> **What the move changed.** The price-signing key lived only on Render, which generated it and never released it, so it was lost with the account. The Railway API now signs as a new public address, `9Uy84zxxRQANjrrBRJKwtutcaEe2i9EkZ9hr3wtwZW9t`, which the program was told about through its own rotation rule (scheduled [on-chain](https://explorer.solana.com/tx/m9bjco6RJRkrULgnHNAJTmMM7DL92tnLsVgucEVGEMgyhCaAy86NikMNKyYCqkwUD7YJToR5h2CdvbUqYVvMFnj?cluster=devnet)). That rule makes a new signer wait seven days, so until **22 December 2026, 20:28 UTC** the API refuses to sign prices and new deals cannot settle. Everything else works: browsing, creating and cancelling deals and buy requests, the price check, the Pump Test, Blinks and verification. Escrowed funds are never at risk, because sellers and buyers can always cancel. The price log of trades settled before the move was also in Render's database, so their deal pages can still check everything on-chain but no longer show the logged CoinGecko responses.
 
 ### Try it in three minutes
 
 1. Install [Phantom](https://phantom.app) or [Solflare](https://solflare.com) and switch it to **devnet** (Phantom: Settings → Developer settings → Testnet mode → Solana Devnet). On a phone, open the app and use **Open in Phantom** or **Open in Solflare**.
-2. Open the [app](https://midpoint-fsd3.onrender.com/app), connect, and press **Get test tokens** on the Overview page. The faucet sends a test token with revoked mint and freeze authorities (so the program accepts it) and a little devnet SOL for fees.
+2. Open the [app](https://midpoint-otc.netlify.app/app), connect, and press **Get test tokens** on the Overview page. The faucet sends a test token with revoked mint and freeze authorities (so the program accepts it) and a little devnet SOL for fees.
 3. Get devnet USDC from [faucet.circle.com](https://faucet.circle.com) (choose Solana Devnet) if you want to buy.
 4. **Sell:** on **Sell tokens**, enter the test token, an amount and a discount; the price check runs before anything is escrowed. Share the deal link or its Blink.
 5. **Buy or fill:** take a deal from **Open deals**, or place a **Buy tokens** request that any holder can fill. Both lists already hold listings in the faucet token, open until 22 December: **Buy requests** wants 1,000 tokens each, exactly one faucet claim, so you can sell into one without any USDC.
@@ -221,7 +227,7 @@ A price is signed only if every check passes:
 
 ### The Pump Test
 
-[`/replay`](https://midpoint-fsd3.onrender.com/replay) replays a real spike through the same code, each minute evaluated exactly as the live signer would have seen it at that minute's close: **Punch / SOL on PumpSwap, 11 December 2026**.
+[`/replay`](https://midpoint-otc.netlify.app/replay) replays a real spike through the same code, each minute evaluated exactly as the live signer would have seen it at that minute's close: **Punch / SOL on PumpSwap, 11 December 2026**.
 
 - **08:03 UTC:** all checks pass; Midpoint would sign at **$0.0006251** ($416,782.59 of reserves across two pools).
 - **08:13 UTC:** the pool closed **173.0% above its estimate**; check 2 refuses.
@@ -242,7 +248,7 @@ The page is labelled **HISTORICAL REPLAY**, and nothing reachable from it can si
 - **Top-level only.** Settlement instructions refuse to run through CPI, so another program cannot wrap them.
 - **Atomic settlement.** USDC to the seller and tokens to the buyer in one transaction, only after both the seller's minimum and the buyer's maximum hold.
 - **SPL Token and Token-2022.** The `token2022` build accepts Token-2022 mints with metadata-only extensions; the classic build refuses them.
-- **Solana Actions (Blinks).** [`/actions.json`](https://midpoint-fsd3.onrender.com/actions.json) and `/api/actions/deal/{deal}` let any Blink client unfurl a deal and build the `take` transaction for the buyer's wallet.
+- **Solana Actions (Blinks).** [`/actions.json`](https://midpoint-otc.netlify.app/actions.json) and `/api/actions/deal/{deal}` let any Blink client unfurl a deal and build the `take` transaction for the buyer's wallet.
 - **Wallets** connect through Wallet Standard (Phantom, Solflare, Backpack).
 - **In-browser verification** reads the settlement transaction and the order account over RPC, checks the Ed25519 signature with `@noble/curves`, and re-runs the checks on the logged CoinGecko responses.
 
@@ -488,8 +494,9 @@ It refuses to run without `CONFIRM=mainnet` and an explicit `TOKEN2022` choice, 
 
 The app is a standard Next.js project in `app/`.
 
-- **Render** (the live demo): [`render.yaml`](render.yaml) is a Blueprint for the web service. It expects an existing Render Postgres database named `midpoint` (create it first in the dashboard); `DATABASE_URL` comes from it over the private network, and Render generates the attester and faucet seeds, so no secret is typed anywhere except `COINGECKO_API_KEY`. Migrations run at start.
-- **Vercel or any Node host:** set the root directory to `app`, provide the variables from [`.env.example`](.env.example), and run `pnpm --filter @midpoint/scripts migrate` once against the database.
+- **API on Railway** (the live demo): [`api.Dockerfile`](api.Dockerfile) builds the app and runs migrations at start. Set the variables from [`.env.example`](.env.example) with `TRUSTED_PROXY=railway`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` and `FRONTEND_ORIGIN` set to the pages origin. Generate the attester and faucet seeds with Railway's `${{secret(43, "A-Za-z0-9+/")}}=` function, so no key is ever typed or seen; the only secret entered by hand is `COINGECKO_API_KEY`.
+- **Pages on Netlify** (the live demo): [`netlify.toml`](netlify.toml) builds the same app with `MIDPOINT_ROLE=frontend` and `NEXT_PUBLIC_API_URL` pointing at the API. The browser calls the API directly, and `/api/*` on the pages host is rewritten there too.
+- **One Node host instead:** set the root directory to `app`, provide the variables from `.env.example`, and run `pnpm --filter @midpoint/scripts migrate` once against the database. [`render.yaml`](render.yaml) is the Blueprint the first demo used on Render.
 
 On startup the server checks the cluster, USDC mint, program, config attester and database, and refuses to serve if any check fails.
 
