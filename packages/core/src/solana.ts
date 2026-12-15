@@ -126,16 +126,6 @@ export class SolanaRpc {
     return this.call<string>("getGenesisHash");
   }
 
-  /** Newest first. Each entry is a signature and whether that transaction failed. */
-  async getSignaturesForAddress(address: string, limit = 25): Promise<{ signature: string; failed: boolean }[]> {
-    const rows = await this.call<{ signature: string; err: unknown }[]>("getSignaturesForAddress", [
-      address,
-      { limit, commitment: this.commitmentAtLeastConfirmed() },
-    ]);
-    if (!Array.isArray(rows)) throw new RpcError("getSignaturesForAddress", "expected an array");
-    return rows.map((r) => ({ signature: r.signature, failed: r.err !== null && r.err !== undefined }));
-  }
-
   /** The raw `getTransaction` result (encoding "json", versions up to 0), or null when unknown. */
   getTransactionJson(signature: string): Promise<unknown> {
     return this.call<unknown>("getTransaction", [

@@ -17,8 +17,19 @@
  */
 import type { Candle, CoinGeckoClient, TokenSnapshot } from "./coingecko";
 import { type Ratio } from "./decimal";
-import { type EvaluationMode, type Evaluation, CANDLE_SECS, replayLivePrice, runGuards, selectCandidates } from "./guards";
+import { ATTESTATION } from "./config";
+import {
+  type EvaluationMode,
+  type Evaluation,
+  CANDLE_SECS,
+  GUARD_ENGINE,
+  replayLivePrice,
+  runGuards,
+  selectCandidates,
+  toHex,
+} from "./guards";
 import { HttpError, type RawResponse } from "./http";
+import { poolsHashV2 } from "./pools";
 import { checkMintRules, type MintCheck, type MintRuleOptions, type SolanaRpc } from "./solana";
 
 /** Host of the fixture client's base URL (a reserved name that never resolves). */
@@ -68,6 +79,38 @@ function source(kind: SourceRecord["kind"], pool: string | null, raw: RawRespons
   return { kind, pool, url: raw.url, sha256: raw.sha256, fetchedAtMs: raw.fetchedAtMs, text: raw.text };
 }
 
+/**
+ * Turns an accepted method-1 evaluation into method 2 (ATTESTATION.METHOD_CANDLE_VWAP_BOUND):
+ * args.poolsHash becomes poolsHashV2 over the pool-list hash, `sources` in the
+ * order given (the log's order), `evaluatedAt` and GUARD_ENGINE. The report's
+ * poolsHashHex becomes the signed value and poolListHashHex keeps the pool-list
+ * hash. Anything not accepted is returned unchanged.
+ */
+export function bindProvenance<E extends Evaluation>(
+  evaluation: E,
+  sources: readonly Pick<SourceRecord, "kind" | "pool" | "sha256" | "fetchedAtMs">[],
+  evaluatedAt: number,
+): E {
+  const args = evaluation.args;
+  if (args === null || evaluation.report.decision !== "accepted") return evaluation;
+  const bound = poolsHashV2({
+    poolListHash: args.poolsHash,
+    sources: sources.map(({ kind, pool, sha256, fetchedAtMs }) => ({ kind, pool, sha256, fetchedAtMs })),
+    evaluatedAt,
+    engine: GUARD_ENGINE,
+  });
+  return {
+    ...evaluation,
+    args: { ...args, method: ATTESTATION.METHOD_CANDLE_VWAP_BOUND, poolsHash: bound },
+    report: {
+      ...evaluation.report,
+      poolsHashHex: toHex(bound),
+      poolListHashHex: evaluation.report.poolsHashHex,
+      method: ATTESTATION.METHOD_CANDLE_VWAP_BOUND,
+    },
+  };
+}
+
 function assertTime(name: string, value: number): void {
   if (!Number.isSafeInteger(value) || value <= 0) throw new RangeError(`${name} must be positive unix seconds`);
 }
@@ -113,6 +156,7 @@ async function run(deps: EvaluateDeps, mint: string, now: number, replay: boolea
   );
   if (fetched.length > 0 && fetched.every((f) => f.error !== null)) throw fetched[0]!.error!;
   const candles = new Map<string, readonly Candle[]>();
+  const candleFetchedAt = new Map<string, number>();
   const unavailable = new Set<string>();
   for (const { pool, res } of fetched) {
     if (res === null) {
@@ -120,6 +164,8 @@ async function run(deps: EvaluateDeps, mint: string, now: number, replay: boolea
       continue;
     }
     candles.set(pool, res.data);
+    // When the response was received upstream (not when read from the cache): it bounds the pool's window.
+    candleFetchedAt.set(pool, res.source.fetchedAtMs / 1000);
     sources.push(source("candles", pool, res.source));
   }
 
@@ -129,8 +175,10 @@ async function run(deps: EvaluateDeps, mint: string, now: number, replay: boolea
   }
   const snapshotFetchedAt = mode === "live" ? Math.floor(tokenRes.source.fetchedAtMs / 1000) : undefined;
 
+  // The signer signs method 2 only: pools_hash also commits to these exact responses, now and the engine.
+  const evaluation = runGuards({ mint, mode, now, mintCheck, token, candles, unavailable, livePrices, snapshotFetchedAt, candleFetchedAt });
   return {
-    ...runGuards({ mint, mode, now, mintCheck, token, candles, unavailable, livePrices, snapshotFetchedAt }),
+    ...bindProvenance(evaluation, sources, now),
     sources,
     mintCheck,
     tokenMeta: { name: token.name, symbol: token.symbol },

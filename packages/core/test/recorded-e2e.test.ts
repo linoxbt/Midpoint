@@ -12,6 +12,7 @@ import { CoinGeckoClient } from "../src/coingecko";
 import { evaluateLive } from "../src/evaluate";
 import type { FetchLike } from "../src/http";
 import { FIXTURE_MARKET, fixtureCoinGecko } from "../src/fixture-market";
+import { CANDLE_FETCH_LAG_SECS } from "../src/guards";
 import type { MintCheck } from "../src/solana";
 import { addr, mintCheckFor } from "./builders";
 
@@ -41,6 +42,12 @@ const expected = JSON.parse(files["expected.json"]!) as {
   poolsHashHex: string;
 };
 
+/**
+ * The oracle evaluates at `now` with every response counted as fetched CANDLE_FETCH_LAG_SECS later
+ * (scripts/guard_oracle.py FETCHED_AT), so the minute ending at `now` is complete.
+ */
+const fetchedAtMs = () => (expected.now + CANDLE_FETCH_LAG_SECS) * 1000;
+
 const recordedFetch: FetchLike = async (url) => {
   const pool = /\/pools\/([^/]+)\/ohlcv\//.exec(url)?.[1];
   const body = pool ? files[`ohlcv-${pool}.json`] : url.includes(`/tokens/${expected.mint}?`) ? files["token.json"] : undefined;
@@ -49,7 +56,7 @@ const recordedFetch: FetchLike = async (url) => {
 
 describe("recorded BONK market, checked against the Python oracle", () => {
   it("reproduces every value of scripts/guard_oracle.py", async () => {
-    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: () => expected.now * 1000 });
+    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: fetchedAtMs });
     const result = await evaluateLive(
       { coingecko, checkMint: async (m) => bonkMintCheck(m) },
       expected.mint,
@@ -62,7 +69,8 @@ describe("recorded BONK market, checked against the Python oracle", () => {
     expect(r.liquidityUsdCents).toBe(expected.liquidityUsdCents);
     expect(r.poolCount).toBe(expected.poolCount);
     expect(r.flags).toBe(expected.flags);
-    expect(r.poolsHashHex).toBe(expected.poolsHashHex);
+    // The oracle computes the pool-list hash (method 1); the signed method-2 hash is built on it.
+    expect(r.poolListHashHex).toBe(expected.poolsHashHex);
     expect(
       r.pools.map(({ address, status, reason, candleCount, estimateUsdE18 }) => ({
         address,
@@ -89,7 +97,7 @@ describe("recorded BONK market, checked against the Python oracle", () => {
     expect(result.report.mint).toBe(devnetMint);
     expect(result.report.decision).toBe(expected.decision);
     expect(result.report.priceUsdE18).toBe(expected.priceUsdE18);
-    expect(result.report.poolsHashHex).toBe(expected.poolsHashHex);
+    expect(result.report.poolListHashHex).toBe(expected.poolsHashHex);
     expect(result.sources.every((s) => s.url.startsWith("https://fixture.invalid/"))).toBe(true);
     // B20: fixture data is reported as such, and its decimals are not compared with the stand-in mint's.
     expect(result.report.mode).toBe("fixture");
@@ -97,7 +105,7 @@ describe("recorded BONK market, checked against the Python oracle", () => {
   });
 
   it("refuses when CoinGecko's decimals differ from the mint account's (L6)", async () => {
-    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: () => expected.now * 1000 });
+    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: fetchedAtMs });
     const result = await evaluateLive(
       { coingecko, checkMint: async (m) => mintCheckFor("classic-revoked", m) },
       expected.mint,

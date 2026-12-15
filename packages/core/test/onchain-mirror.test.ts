@@ -53,6 +53,12 @@ describe("constants.rs mirror", () => {
     expect(BigInt(onchain[name])).toBe(rustInt(name));
   });
 
+  it("METHOD_CANDLE_VWAP_BOUND matches constants.rs once the program declares it", () => {
+    expect(onchain.METHOD_CANDLE_VWAP_BOUND).toBe(2);
+    expect(ATTESTATION.METHOD_CANDLE_VWAP_BOUND).toBe(onchain.METHOD_CANDLE_VWAP_BOUND);
+    if (source.includes("METHOD_CANDLE_VWAP_BOUND")) expect(rustInt("METHOD_CANDLE_VWAP_BOUND")).toBe(2n);
+  });
+
   it("the on-chain liquidity floor is the signer's liquidity guard", () => {
     expect(onchain.MIN_LIQUIDITY_USD_CENTS).toBe(GUARDS.MIN_TOTAL_LIQUIDITY_USD * 100);
   });

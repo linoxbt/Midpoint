@@ -1,8 +1,8 @@
 import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "@noble/hashes/utils.js";
+import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
 import { describe, expect, it } from "vitest";
 import { base58Decode } from "../src/base58";
-import { type PoolEntry, PoolsHashError, poolsHash } from "../src/pools";
+import { type PoolEntry, POOLS_V2_DOMAIN, PoolsHashError, poolsHash, poolsHashV2, sourcesDigest } from "../src/pools";
 import { messageVectors, type VectorPool } from "./vectors";
 
 const entry = (p: VectorPool): PoolEntry => ({
@@ -62,5 +62,41 @@ describe("poolsHash", () => {
     expect(bad({ address: "1111" })).toThrow(expect.objectContaining({ code: "InvalidPool" }));
     expect(bad({ reserveUsdCents: -1n })).toThrow(expect.objectContaining({ code: "InvalidPool" }));
     expect(bad({ estimateUsdE18: 1n << 128n })).toThrow(expect.objectContaining({ code: "InvalidPool" }));
+  });
+});
+
+describe("poolsHashV2 (method 2)", () => {
+  it.each(messageVectors.pools_hash_v2.map((c) => [c.name, c] as const))("golden vector: %s", (_, c) => {
+    const sources = c.sources.map((s) => ({ kind: s.kind, pool: s.pool, sha256: s.sha256, fetchedAtMs: Number(s.fetched_at_ms) }));
+    expect(bytesToHex(sourcesDigest(sources))).toBe(c.expected.sources_digest);
+    const hash = poolsHashV2({ poolListHash: hexToBytes(c.pool_list_hash), sources, evaluatedAt: Number(c.evaluated_at), engine: c.engine });
+    expect(bytesToHex(hash)).toBe(c.expected.pools_hash);
+  });
+
+  it("is domain-separated, and binds every field", () => {
+    expect(new TextDecoder().decode(POOLS_V2_DOMAIN)).toBe("MIDPOINT_POOLS_V2");
+    const c = messageVectors.pools_hash_v2[0]!;
+    const sources = c.sources.map((s) => ({ kind: s.kind, pool: s.pool, sha256: s.sha256, fetchedAtMs: Number(s.fetched_at_ms) }));
+    const base = { poolListHash: hexToBytes(c.pool_list_hash), sources, evaluatedAt: Number(c.evaluated_at), engine: c.engine };
+    const h = (p: typeof base) => bytesToHex(poolsHashV2(p));
+    const variants = [
+      { ...base, evaluatedAt: base.evaluatedAt + 1 },
+      { ...base, engine: 2 },
+      { ...base, sources: sources.map((s, i) => (i === 1 ? { ...s, fetchedAtMs: s.fetchedAtMs + 1 } : s)) },
+      { ...base, sources: sources.map((s, i) => (i === 1 ? { ...s, pool: sources[2]!.pool } : s)) },
+      { ...base, sources: sources.slice(1) },
+    ];
+    for (const v of variants) expect(h(v)).not.toBe(c.expected.pools_hash);
+    // The method-1 list hash is not the method-2 hash.
+    expect(c.pool_list_hash).not.toBe(c.expected.pools_hash);
+  });
+
+  it("refuses malformed evidence", () => {
+    const ok = { kind: "token" as const, pool: null, sha256: "00".repeat(32), fetchedAtMs: 1 };
+    expect(() => sourcesDigest([{ ...ok, sha256: "AB".repeat(32) }])).toThrow(PoolsHashError);
+    expect(() => sourcesDigest([{ ...ok, pool: "x" }])).toThrow(PoolsHashError);
+    expect(() => sourcesDigest([{ ...ok, kind: "candles", pool: "not-a-pool" }])).toThrow(PoolsHashError);
+    expect(() => sourcesDigest([{ ...ok, fetchedAtMs: 1.5 }])).toThrow(PoolsHashError);
+    expect(() => poolsHashV2({ poolListHash: new Uint8Array(31), sources: [], evaluatedAt: 1, engine: 3 })).toThrow(PoolsHashError);
   });
 });
