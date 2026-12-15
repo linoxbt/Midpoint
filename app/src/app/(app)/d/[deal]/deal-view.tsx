@@ -17,16 +17,18 @@ import { GuardReportView } from "@/components/guard-report";
 import { usePublicConfig } from "@/components/providers";
 import { SavingsMeter } from "@/components/savings-meter";
 import { SettlementSlip, Stamp, type StampTone } from "@/components/settlement-slip";
+import { SigningCountdown } from "@/components/signing-countdown";
 import { Term } from "@/components/term";
 import { type Failure, FailureNote, failureOf, messageOnly } from "@/components/tx-failure";
 import { WalletButton } from "@/components/wallet-button";
 import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
-import { type AttestRejectedBody, isRejected, requestAttestation } from "@/lib/api";
+import type { AttestRejectedBody } from "@/lib/api";
 import { defaultMaxPayment, expectedPayment } from "@/lib/deal-math";
 import { decimalE18, utc } from "@/lib/order-format";
 import type { PublicConfig } from "@/lib/public-config";
 import { impostorWarning } from "@/lib/symbol-check";
-import { attestationClock, localMs, planTake, TakeCheckError } from "@/lib/take";
+import { planTake, TakeCheckError } from "@/lib/take";
+import { requestSignedPrice } from "@/lib/signed-price";
 import { sendInstructions } from "@/lib/tx";
 import { useTokenBalance } from "@/lib/use-balance";
 import { usePassed } from "@/lib/use-now";
@@ -149,6 +151,8 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
   const [failed, setFailed] = useState<WalletScoped<Failure> | null>(null);
   const [refused, setRefused] = useState<WalletScoped<AttestRejectedBody> | null>(null);
   const [lastTx, setLastTx] = useState<string | null>(null);
+  // Local time (ms) until which the signed price being approved stays usable; set while the wallet is open.
+  const [deadline, setDeadline] = useState<number | null>(null);
 
   const open = deal.status === "Open";
   const expired = usePassed(deal.expiresAt) === true;
@@ -198,26 +202,28 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
     // The preview catches up with the price about to be signed.
     preview.refresh();
     try {
-      const requestedAt = localMs();
-      const res = await requestAttestation(address);
-      if (!res.ok) {
-        setFailed({ wallet: me, value: messageOnly(`Midpoint could not sign a price: ${res.error.message}.`) });
+      const signed = await requestSignedPrice(connection, cfg.programId, address);
+      if (signed.state === "error") {
+        setFailed({ wallet: me, value: messageOnly(signed.message) });
         return;
       }
-      if (isRejected(res.body)) {
-        setRefused({ wallet: me, value: res.body });
+      if (signed.state === "rejected") {
+        setRefused({ wallet: me, value: signed.body });
         return;
       }
       const plan = planTake({
-        attestation: res.body,
+        attestation: signed.body,
+        attester: signed.attester,
         deal,
         dealAddress: address,
         buyer: me,
         programId: cfg.programId,
         cluster: cfg.info,
         maxPaymentUsdc: maxPayment,
-        nowSecs: attestationClock(res.body.messageB64, requestedAt),
+        nowSecs: signed.now(),
       });
+      // The wallet popup is open from here: show how long the price stays usable.
+      setDeadline(signed.deadlineMs(plan.usableUntil));
       const { signature } = await sendInstructions(connection, publicKey, sendTransaction, plan.instructions);
       setLastTx(signature);
       reload();
@@ -231,6 +237,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
     } finally {
       inFlight.current = false;
       setBusy(null);
+      setDeadline(null);
     }
   }
 
@@ -446,6 +453,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
                 >
                   {busy === "take" ? "Signing price and settling…" : "Take deal"}
                 </button>
+                {busy === "take" && deadline !== null ? <SigningCountdown deadlineMs={deadline} /> : null}
                 <p className="text-xs text-slate">
                   Taking asks Midpoint to sign a fresh reference price, then sends one transaction that pays the seller and delivers the
                   tokens together, or does nothing.

@@ -52,6 +52,8 @@ export interface AttestOkBody extends Labelled {
   args: AttestArgsBody;
   guardReport: GuardReport;
   expiresAt: number;
+  /** Seconds since the server signed this price: a repeat request within ~15 s gets the same one. Absent from older servers (treat as 0). */
+  ageSecs?: number;
 }
 
 export interface AttestRejectedBody extends Labelled {

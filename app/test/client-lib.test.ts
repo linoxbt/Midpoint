@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { base58Encode } from "@midpoint/core/base58";
+import { signedAttestation, TEST_ATTESTER } from "./support/signed";
+
 import { CLUSTER_INFO } from "@midpoint/core/clusters";
 import { ED25519_PROGRAM_ID } from "@midpoint/core/instructions";
 import { paymentUsdc } from "@midpoint/core/math";
@@ -22,7 +23,7 @@ import { planFill } from "@/lib/fill";
 import { describeFailure, findProgramError } from "@/lib/program-errors";
 import { ConfigError, explorerUrl, parsePublicConfig } from "@/lib/public-config";
 import { savingsFromQuote } from "@/lib/savings";
-import { attestationClock, fromBase64, planTake, TakeCheckError } from "@/lib/take";
+import { attestationClock, fromBase64, planTake, TakeCheckError, usableUntil } from "@/lib/take";
 import { expiryFromNow, field, parseDiscount, parseHours, parseWallet } from "@/lib/terms";
 
 describe("amounts", () => {
@@ -221,12 +222,7 @@ describe("planTake", () => {
     issuedAt: 1_797_000_180n,
     expiresAt: 1_797_000_240n,
   };
-  const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
-  const attestation = (m: AttestationMessage = message) => ({
-    messageB64: b64(encodeMessage(m)),
-    signatureB64: b64(new Uint8Array(64).fill(9)),
-    attesterPubkey: base58Encode(new Uint8Array(32).fill(3)),
-  });
+  const attestation = (m: AttestationMessage = message) => signedAttestation(m);
   const payment = paymentUsdc({
     tokenAmount: deal.tokenAmount,
     tokenDecimals: 5,
@@ -236,6 +232,7 @@ describe("planTake", () => {
   const plan = (over: Partial<Parameters<typeof planTake>[0]> = {}) =>
     planTake({
       attestation: attestation(),
+      attester: TEST_ATTESTER,
       deal,
       dealAddress,
       buyer,
@@ -297,6 +294,7 @@ describe("planTake", () => {
       try {
         planTake({
           attestation: longLived,
+          attester: TEST_ATTESTER,
           deal,
           dealAddress,
           buyer,
@@ -320,6 +318,52 @@ describe("planTake", () => {
     // A device clock that steps backwards never makes a price younger than signed.
     expect(attestationClock(longLived.messageB64, 10_000, 5_000)).toBe(Number(message.issuedAt));
     expect(() => attestationClock("AAAA", 0, 0)).toThrow(TakeCheckError);
+  });
+
+  it("checks the signature, the signer and the arguments before the wallet is asked", () => {
+    const code = (f: () => unknown) => {
+      try {
+        f();
+      } catch (e) {
+        return e instanceof TakeCheckError ? e.code : String(e);
+      }
+      return "no error";
+    };
+    const good = attestation();
+    // A signature over other bytes.
+    const forged = { ...good, signatureB64: signedAttestation({ ...message, priceUsdE18: message.priceUsdE18 * 2n }).signatureB64 };
+    expect(code(() => plan({ attestation: forged }))).toBe("SignatureInvalid");
+    expect(code(() => plan({ attestation: { ...good, signatureB64: "AAAA" } }))).toBe("SignatureInvalid");
+    // A valid signature, by a key the program's config does not accept.
+    const otherKey = signedAttestation(message, new Uint8Array(32).fill(6));
+    expect(code(() => plan({ attestation: otherKey }))).toBe("WrongAttester");
+    expect(code(() => plan({ attester: otherKey.attesterPubkey }))).toBe("WrongAttester");
+    // Arguments or an expiry that differ from the signed message.
+    expect(code(() => plan({ attestation: { ...good, args: { ...good.args, priceUsdE18: "1" } } }))).toBe("ArgsMismatch");
+    expect(code(() => plan({ attestation: { ...good, args: { ...good.args, poolsHashHex: "00".repeat(32) } } }))).toBe("ArgsMismatch");
+    expect(code(() => plan({ attestation: { ...good, expiresAt: good.expiresAt + 60 } }))).toBe("ArgsMismatch");
+    expect(code(() => plan())).toBe("no error");
+  });
+
+  it("counts the server's cache age when judging a price's age", () => {
+    const longLived = attestation({ ...message, expiresAt: message.issuedAt + 180n });
+    const t0 = 5_000_000;
+    // A price the server signed 15 s before handing it out: 50 s later locally it is 65 s old.
+    const now = attestationClock(longLived.messageB64, t0, t0 + 50_000, 15);
+    expect(now).toBe(Number(message.issuedAt) + 65);
+    expect(() =>
+      planTake({ attestation: longLived, attester: TEST_ATTESTER, deal, dealAddress, buyer, programId, cluster, maxPaymentUsdc: 10n ** 12n, nowSecs: now }),
+    ).toThrow(expect.objectContaining({ code: "AttestationTooOld" }) as unknown as Error);
+    // Missing or nonsense ages count as zero.
+    expect(attestationClock(longLived.messageB64, t0, t0 + 50_000)).toBe(Number(message.issuedAt) + 50);
+    expect(attestationClock(longLived.messageB64, t0, t0 + 50_000, Number.NaN)).toBe(Number(message.issuedAt) + 50);
+    expect(attestationClock(longLived.messageB64, t0, t0 + 50_000, -9)).toBe(Number(message.issuedAt) + 50);
+  });
+
+  it("knows the last second the program would take the price", () => {
+    expect(usableUntil({ issuedAt: 100n, expiresAt: 160n })).toBe(159n);
+    expect(usableUntil({ issuedAt: 100n, expiresAt: 400n })).toBe(160n);
+    expect(plan().usableUntil).toBe(message.expiresAt - 1n);
   });
 
   it("decodes base64", () => {
@@ -375,15 +419,11 @@ describe("planFill", () => {
     issuedAt: 1_797_000_180n,
     expiresAt: 1_797_000_240n,
   };
-  const b64 = (b: Uint8Array) => Buffer.from(b).toString("base64");
-  const attestation = (m: AttestationMessage = message) => ({
-    messageB64: b64(encodeMessage(m)),
-    signatureB64: b64(new Uint8Array(64).fill(9)),
-    attesterPubkey: base58Encode(new Uint8Array(32).fill(3)),
-  });
+  const attestation = (m: AttestationMessage = message) => signedAttestation(m);
   const plan = (over: Partial<Parameters<typeof planFill>[0]> = {}) =>
     planFill({
       attestation: attestation(),
+      attester: TEST_ATTESTER,
       bid,
       bidAddress,
       seller,
