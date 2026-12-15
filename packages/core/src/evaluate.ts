@@ -113,6 +113,7 @@ async function run(deps: EvaluateDeps, mint: string, now: number, replay: boolea
   );
   if (fetched.length > 0 && fetched.every((f) => f.error !== null)) throw fetched[0]!.error!;
   const candles = new Map<string, readonly Candle[]>();
+  const candleFetchedAt = new Map<string, number>();
   const unavailable = new Set<string>();
   for (const { pool, res } of fetched) {
     if (res === null) {
@@ -120,6 +121,8 @@ async function run(deps: EvaluateDeps, mint: string, now: number, replay: boolea
       continue;
     }
     candles.set(pool, res.data);
+    // When the response was received upstream (not when read from the cache): it bounds the pool's window.
+    candleFetchedAt.set(pool, res.source.fetchedAtMs / 1000);
     sources.push(source("candles", pool, res.source));
   }
 
@@ -130,7 +133,7 @@ async function run(deps: EvaluateDeps, mint: string, now: number, replay: boolea
   const snapshotFetchedAt = mode === "live" ? Math.floor(tokenRes.source.fetchedAtMs / 1000) : undefined;
 
   return {
-    ...runGuards({ mint, mode, now, mintCheck, token, candles, unavailable, livePrices, snapshotFetchedAt }),
+    ...runGuards({ mint, mode, now, mintCheck, token, candles, unavailable, livePrices, snapshotFetchedAt, candleFetchedAt }),
     sources,
     mintCheck,
     tokenMeta: { name: token.name, symbol: token.symbol },

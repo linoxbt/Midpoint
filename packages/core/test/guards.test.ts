@@ -7,12 +7,25 @@ import { describe, expect, it } from "vitest";
 import { base58Decode } from "../src/base58";
 import { type AttestationSigner, keypairSigner, signAttestation, SignerError } from "../src/attest";
 import { evaluateLive, evaluateReplay, replayMoment } from "../src/evaluate";
-import { estimatePool, median, replayLivePrice, SINGLE_POOL_NOTE, toHex } from "../src/guards";
+import { estimatePool, median, replayLivePrice, runGuards, SINGLE_POOL_NOTE, toHex } from "../src/guards";
 import { decodeMessage, FLAG_SINGLE_POOL, type MessageContext, messageDigest } from "../src/message";
 import { MAX_ATTESTATION_TTL_SECS, WINDOW_SECS } from "../src/onchain";
 import { poolsHash } from "../src/pools";
-import { CoinGeckoResponseError, parseCandles } from "../src/coingecko";
-import { addr, type CandleRow, flatCandles, marketDeps, MINT, NOW, ohlcvDoc, simplePools, type Market } from "./builders";
+import { CoinGeckoResponseError, parseCandles, parseTokenSnapshot } from "../src/coingecko";
+import {
+  addr,
+  type CandleRow,
+  FETCHED_AT,
+  flatCandles,
+  marketDeps,
+  type Market,
+  MINT,
+  mintCheckFor,
+  NOW,
+  ohlcvDoc,
+  simplePools,
+  tokenDoc,
+} from "./builders";
 
 const SEED = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const SECRET = new Uint8Array([...SEED, ...ed25519.getPublicKey(SEED)]);
@@ -360,40 +373,68 @@ describe("completed candles and bounded candle weight (S2, SIMULATED TEST DATA)"
 });
 
 describe("data freshness (L8, SIMULATED TEST DATA)", () => {
-  it("SIMULATED TEST DATA: refuses when no candidate traded in the last 3 minutes; exactly 3 passes", async () => {
+  it("SIMULATED TEST DATA: refuses when no candidate's newest candle ended under 3 minutes before now (B13: measured from now, strict)", async () => {
     const stale = simplePools([{ reserve: "100000", price: "1.00" }]);
-    stale.candles[addr(100)] = flatCandles("1.00", { count: 20, end: NOW - 240 });
+    stale.candles[addr(100)] = flatCandles("1.00", { count: 20, end: NOW - 180 });
     const a = await live(stale);
     expect(a.report).toMatchObject({ decision: "rejected", reason: "stale_data" });
     expect(a.report.guards.dataFreshness).toEqual({
       status: "fail",
-      detail: "newest completed candle ended 240 s before the window end (limit 180 s)",
+      detail: "newest completed candle ended 180 s before the evaluation (limit: under 180 s)",
     });
+    // 179 s before now passes: the newest candle ended at NOW - 120, evaluated at NOW + 59.
     const edge = simplePools([{ reserve: "100000", price: "1.00" }]);
-    edge.candles[addr(100)] = flatCandles("1.00", { count: 20, end: NOW - 180 });
-    const b = await live(edge);
+    edge.candles[addr(100)] = flatCandles("1.00", { count: 20, end: NOW - 120 });
+    const m = marketDeps(edge);
+    const b = await evaluateLive(m.deps, m.mint, NOW + 59);
     expect(b.report.decision).toBe("accepted");
-    expect(b.report.guards.dataFreshness?.status).toBe("pass");
+    expect(b.report.guards.dataFreshness).toEqual({
+      status: "pass",
+      detail: "newest completed candle ended 179 s before the evaluation (limit: under 180 s)",
+    });
+    // Engine 2 measured from the window end and allowed exactly 180 s: unchanged for recomputing old logs.
+    const old = estimatePool(parseCandles(ohlcvDoc(flatCandles("1.00", { count: 20, end: NOW - 180 }))), NOW, 2);
+    expect(old.lastCandleEnd).toBe(NOW - 180);
   });
 
-  it("SIMULATED TEST DATA: refuses a live token snapshot fetched over 60 s before the evaluation", async () => {
+  it("SIMULATED TEST DATA: refuses a live token snapshot 60 s old or more (B13: strictly under 60 s)", async () => {
+    // marketDeps' upstream answers at FETCHED_AT = NOW + 5.
     const m = marketDeps(simplePools([{ reserve: "100000", price: "1.00" }]));
-    const result = await evaluateLive(m.deps, m.mint, NOW + 61);
+    const result = await evaluateLive(m.deps, m.mint, FETCHED_AT + 60);
     expect(result.report).toMatchObject({ decision: "rejected", reason: "stale_data" });
-    expect(result.report.guards.dataFreshness?.detail).toBe("pool data fetched 61 s before the evaluation (limit 60 s)");
-    expect((await evaluateLive(m.deps, m.mint, NOW + 60)).report.decision).toBe("accepted");
+    expect(result.report.guards.dataFreshness?.detail).toBe("pool data fetched 60 s before the evaluation (limit: under 60 s)");
+    expect((await evaluateLive(m.deps, m.mint, FETCHED_AT + 59)).report.decision).toBe("accepted");
+  });
+
+  it("SIMULATED TEST DATA: refuses a snapshot timestamped more than 5 s after the evaluation (B13)", async () => {
+    const m = marketDeps(simplePools([{ reserve: "100000", price: "1.00" }]));
+    // FETCHED_AT = NOW + 5: evaluating at NOW is exactly 5 s of skew and passes; NOW - 1 is 6 s and is refused.
+    expect((await evaluateLive(m.deps, m.mint, NOW)).report.decision).toBe("accepted");
+    const future = await evaluateLive(m.deps, m.mint, NOW - 1);
+    expect(future.report).toMatchObject({ decision: "rejected", reason: "stale_data" });
+    expect(future.report.guards.dataFreshness?.detail).toBe("pool data timestamped 6 s after the evaluation (limit 5 s)");
+    // The audit's reproduction: a snapshot 60 s in the future used to pass.
+    const token = parseTokenSnapshot(tokenDoc(MINT, [{ address: addr(100), reserve: "100000", live: "1" }]));
+    const candles = new Map([[addr(100), parseCandles(ohlcvDoc(flatCandles("1")))]]);
+    const r = runGuards({ mint: MINT, mode: "live", now: NOW, mintCheck: mintCheckFor("classic-revoked"), token, candles, snapshotFetchedAt: NOW + 60 });
+    expect(r.report).toMatchObject({ decision: "rejected", reason: "stale_data" });
   });
 });
 
 describe("decimals cross-check (L6, SIMULATED TEST DATA)", () => {
-  it("SIMULATED TEST DATA: refuses when CoinGecko's decimals differ from the mint's; passes when CoinGecko gives none", async () => {
+  it("SIMULATED TEST DATA: refuses when CoinGecko's decimals differ from the mint's, or when CoinGecko gives none (B13)", async () => {
     const market = simplePools([{ reserve: "100000", price: "1.00" }]);
     const bad = await live({ ...market, decimals: 9 });
     expect(bad.report).toMatchObject({ decision: "rejected", reason: "decimals_mismatch" });
     expect(bad.report.guards.guard4TokenRules.status).toBe("fail");
     const none = await live({ ...market, decimals: null });
-    expect(none.report.decision).toBe("accepted");
-    expect(none.report.guards.guard4TokenRules.detail).toContain("no decimals to compare");
+    expect(none.report).toMatchObject({ decision: "rejected", reason: "decimals_mismatch" });
+    expect(none.report.guards.guard4TokenRules).toEqual({ status: "fail", detail: "CoinGecko reports no decimals; the mint account has 6" });
+    // Engine 2 passed it: unchanged for recomputing old logs.
+    const token = parseTokenSnapshot(tokenDoc(MINT, market.pools, NOW, null));
+    const candles = new Map(Object.entries(market.candles).map(([k, v]) => [k, parseCandles(ohlcvDoc(v))]));
+    const old = runGuards({ mint: MINT, mode: "live", now: NOW, mintCheck: mintCheckFor("classic-revoked"), token, candles, engine: 2 });
+    expect(old.report.decision).toBe("accepted");
   });
 });
 
@@ -566,6 +607,8 @@ describe("inputs", () => {
     const m = marketDeps({ ...simplePools([{ reserve: "100000", price: "1" }]), mint: addr(8) });
     await expect(evaluateLive(m.deps, addr(8), NOW)).resolves.toBeDefined();
     const wrong = { ...m.deps, coingecko: { ...m.deps.coingecko, token: (_: string) => m.deps.coingecko.token(addr(8)), candles: m.deps.coingecko.candles.bind(m.deps.coingecko) } };
-    await expect(evaluateLive(wrong, MINT, NOW)).rejects.toThrow(/not/);
+    // B11: malformed upstream data is an upstream failure (CoinGeckoResponseError), not a RangeError.
+    await expect(evaluateLive(wrong, MINT, NOW)).rejects.toBeInstanceOf(CoinGeckoResponseError);
+    await expect(evaluateLive(wrong, MINT, NOW)).rejects.toThrow(/is for .*, not /);
   });
 });

@@ -12,6 +12,7 @@ import { CoinGeckoClient } from "../src/coingecko";
 import { evaluateLive } from "../src/evaluate";
 import type { FetchLike } from "../src/http";
 import { FIXTURE_MARKET, fixtureCoinGecko } from "../src/fixture-market";
+import { CANDLE_FETCH_LAG_SECS } from "../src/guards";
 import type { MintCheck } from "../src/solana";
 import { addr, mintCheckFor } from "./builders";
 
@@ -41,6 +42,12 @@ const expected = JSON.parse(files["expected.json"]!) as {
   poolsHashHex: string;
 };
 
+/**
+ * The oracle evaluates at `now` with every response counted as fetched CANDLE_FETCH_LAG_SECS later
+ * (scripts/guard_oracle.py FETCHED_AT), so the minute ending at `now` is complete.
+ */
+const fetchedAtMs = () => (expected.now + CANDLE_FETCH_LAG_SECS) * 1000;
+
 const recordedFetch: FetchLike = async (url) => {
   const pool = /\/pools\/([^/]+)\/ohlcv\//.exec(url)?.[1];
   const body = pool ? files[`ohlcv-${pool}.json`] : url.includes(`/tokens/${expected.mint}?`) ? files["token.json"] : undefined;
@@ -49,7 +56,7 @@ const recordedFetch: FetchLike = async (url) => {
 
 describe("recorded BONK market, checked against the Python oracle", () => {
   it("reproduces every value of scripts/guard_oracle.py", async () => {
-    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: () => expected.now * 1000 });
+    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: fetchedAtMs });
     const result = await evaluateLive(
       { coingecko, checkMint: async (m) => bonkMintCheck(m) },
       expected.mint,
@@ -97,7 +104,7 @@ describe("recorded BONK market, checked against the Python oracle", () => {
   });
 
   it("refuses when CoinGecko's decimals differ from the mint account's (L6)", async () => {
-    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: () => expected.now * 1000 });
+    const coingecko = new CoinGeckoClient({ apiKey: "unused", fetch: recordedFetch, nowMs: fetchedAtMs });
     const result = await evaluateLive(
       { coingecko, checkMint: async (m) => mintCheckFor("classic-revoked", m) },
       expected.mint,

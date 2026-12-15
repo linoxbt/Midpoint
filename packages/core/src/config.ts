@@ -38,9 +38,40 @@ export const ATTESTATION = {
    * signed price is not a long free option.
    */
   TTL_SECS: 60,
-  /** Method id written into the message: 1 = volume-weighted candle estimate, 30 x 1-minute. */
+  /**
+   * Method 1: volume-weighted candle estimate, 30 x 1-minute; pools_hash covers
+   * the pool list only. Signed until the provenance binding; still verified.
+   */
   METHOD_CANDLE_ESTIMATE: 1,
+  /**
+   * Method 2: the same estimate, with pools_hash also committing to the raw
+   * upstream responses, the evaluation time and the guard engine (pools.ts,
+   * poolsHashV2). The signer signs only method 2.
+   */
+  METHOD_CANDLE_VWAP_BOUND: 2,
 } as const;
+
+/**
+ * Quote assets a pool must be paired against for its reserves to count
+ * (guards.ts, eligibility): wrapped SOL, USDC and USDT on Solana mainnet.
+ *
+ * Why: CoinGecko prices a pool's reserve_in_usd, and its USD volume, through
+ * the pool's quote token. Pair a token against a quote token you created and
+ * whose price you control, and the pool reports any reserve and any volume
+ * you like: five $1 candles then make it eligible, and its inflated reserve
+ * would dominate guard 1 and the reserve-weighted price P. Only quote assets
+ * whose price an attacker cannot move make reserves real capital, so a pool
+ * with any other quote token is ineligible ("untrusted_quote") and counts
+ * nowhere: not in guard 1, guard 2's share, guard 3 or P.
+ *
+ * "Quote" here means the pool's other token, the side that is not the traded
+ * mint, whichever side CoinGecko lists it on.
+ */
+export const TRUSTED_QUOTE_MINTS: readonly string[] = [
+  "So11111111111111111111111111111111111111112",
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+];
 
 export const CACHE = {
   /** Upstream response cache per URL, for CoinGecko responses. RPC reads are not cached. */
