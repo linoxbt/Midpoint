@@ -123,7 +123,12 @@ async function takeViaBlink(deal) {
   };
 
   const rules = await (await fetch(`${APP}/actions.json`)).json();
-  expect(rules.rules?.[0]?.pathPattern === "/d/*" && rules.rules[0].apiPath === "/api/actions/deal/*", "actions.json maps /d/*");
+  // Same host: a relative apiPath. Split hosting (pages and API apart): an absolute https URL to the API.
+  const apiPath = rules.rules?.[0]?.apiPath ?? "";
+  expect(
+    rules.rules?.[0]?.pathPattern === "/d/*" && /^(https:\/\/[^/]+)?\/api\/actions\/deal\/\*$/.test(apiPath),
+    "actions.json maps /d/*",
+  );
 
   // The preflight goes through curl, not Node's fetch: behind some outbound proxies
   // Node's bodiless OPTIONS gets a 502 from the proxy itself (no host headers),
