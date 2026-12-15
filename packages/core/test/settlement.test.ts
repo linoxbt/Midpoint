@@ -320,6 +320,21 @@ describe("verifySettlement: deals (recorded market, SIMULATED TEST DATA settleme
       expect(result.steps.at(-1)).toMatchObject({ id: "provenance", status: "skipped" });
     });
 
+    it("F12: a browser without exact JSON numbers: recomputation partial, not failed", async () => {
+      const { input } = await setup();
+      const result = verifySettlement({ ...input, exactJson: false });
+      expect(result.verdict).toBe("partial");
+      expect(result.ok).toBe(false);
+      expect(result.steps.filter((s) => s.status === "fail")).toEqual([]);
+      expect(result.steps.at(-2)).toMatchObject({ id: "sources", status: "skipped" });
+      expect(result.steps.at(-2)?.detail).toMatch(/^Partial: this browser cannot parse exact numbers/);
+      // Tampered bodies still fail: the hashes are checked first.
+      const sources = input.sources!.map((s, i) => (i === 1 ? { ...s, body: `${s.body} ` } : s));
+      expect(failedAt({ ...input, exactJson: false, sources }).id).toBe("sources");
+      // Default: this runtime has source text access.
+      expect(verifySettlement(input).verdict).toBe("verified");
+    });
+
     it("a record whose bodies are not stored: step 7 skipped, verdict partial", async () => {
       const { input } = await setup();
       const result = verifySettlement({ ...input, sources: [] });

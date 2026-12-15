@@ -53,6 +53,7 @@ import {
   runGuards,
   selectCandidates,
 } from "./guards";
+import { jsonSourceSupported } from "./decimal";
 import { sha256Hex } from "./http";
 import { ED25519_PROGRAM_ID, discriminator, encodeAttestationArgs } from "./instructions";
 import { type AttestationMessage, MessageError, decodeMessage, messageDigest } from "./message";
@@ -621,6 +622,12 @@ export interface VerifyInput {
   logged: LoggedEvidence | null;
   /** The logged raw responses; null when they could not be downloaded. */
   sources: readonly RawSource[] | null;
+  /**
+   * Whether this runtime's JSON.parse exposes number source text (decimal.ts
+   * jsonSourceSupported, the default). Without it the guards are not
+   * recomputed: the step is reported as partial, never as a failure.
+   */
+  exactJson?: boolean;
 }
 
 /** verified: every step passed. partial: none failed but some could not be checked. failed: a step failed. */
@@ -662,6 +669,10 @@ const LABELS: Record<StepId, string> = {
 };
 
 const ORDER: StepId[] = ["extract", "signature", "attester", "message", "payment", "pools", "sources", "provenance"];
+
+/** The sources step's detail when the browser's JSON.parse cannot give exact number text. */
+export const PARTIAL_NO_EXACT_JSON =
+  "Partial: this browser cannot parse exact numbers (JSON.parse source text access), so the recomputation would not be exact.";
 
 /** The provenance step's detail for a method-1 price: reported as partial, never verified. */
 export const PROVENANCE_PARTIAL =
@@ -901,6 +912,15 @@ export function verifySettlement(input: VerifyInput): VerifyResult {
   const hashes = checkSourceHashes(logged, input.sources);
   if (hashes.mismatched.length > 0) {
     return fail("sources", `${hashes.matched} of ${hashes.total} responses match their logged hashes. Mismatched: ${hashes.mismatched.join(", ")}.`);
+  }
+  if (!(input.exactJson ?? jsonSourceSupported())) {
+    skip(
+      "sources",
+      `${PARTIAL_NO_EXACT_JSON} All ${hashes.total} responses hash to the logged values, but the guards were not recomputed on them.`,
+    );
+    skip("provenance", "Not checked: the guards could not be recomputed in this browser.");
+    result.verdict = "partial";
+    return result;
   }
   const re = recomputeFromSources({ sources: input.sources, logged, message: m, tokenDecimals: order.tokenDecimals });
   result.recomputed = re.report;

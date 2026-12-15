@@ -10,6 +10,8 @@ import {
   NumberText,
   parseDecimal,
   parseJsonExact,
+  detectJsonSourceSupport,
+  jsonSourceSupported,
   ratio,
   sub,
   toDecimalString,
@@ -103,6 +105,20 @@ describe("parseJsonExact", () => {
   it("keeps digits a double would lose", () => {
     const v = parseJsonExact("[0.1000000000000000055511151231257827]") as NumberText[];
     expect(v[0]?.text).toBe("0.1000000000000000055511151231257827");
+  });
+
+  it("F12: detects whether the runtime gives the reviver number source text", () => {
+    expect(detectJsonSourceSupport()).toBe(true); // Node 22
+    expect(jsonSourceSupported()).toBe(true);
+    // An older engine: the reviver gets no context argument.
+    const old = ((text: string, reviver: (this: unknown, k: string, v: unknown) => unknown) =>
+      JSON.parse(text, function (this: unknown, k: string, v: unknown) {
+        return reviver.call(this, k, v);
+      })) as typeof JSON.parse;
+    expect(detectJsonSourceSupport(old)).toBe(false);
+    expect(detectJsonSourceSupport((() => {
+      throw new SyntaxError("no");
+    }) as typeof JSON.parse)).toBe(false);
   });
 
   it("decimalFrom rejects other types", () => {
