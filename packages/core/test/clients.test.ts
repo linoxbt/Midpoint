@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { CoinGeckoClient, COINGECKO_KEY_HEADER, CoinGeckoResponseError, parseCandles, parseTokenSnapshot } from "../src/coingecko";
+import {
+  CoinGeckoClient,
+  COINGECKO_KEY_HEADER,
+  CoinGeckoResponseError,
+  parseCandles,
+  parseTimestamp,
+  parseTokenSnapshot,
+} from "../src/coingecko";
 import { cmp, parseDecimal, sum, toDecimalString } from "../src/decimal";
 import { type FetchLike, HttpError, parseRetryAfter, sha256Hex, TtlCache } from "../src/http";
 import { JupiterClient, parsePrices, parseQuote } from "../src/jupiter";
@@ -35,6 +42,26 @@ describe("parseTokenSnapshot (recorded)", () => {
     expect(toDecimalString(p.quoteTokenPriceUsd!)).toBe("57.815");
     expect(p.createdAt).toBe(Date.parse("2026-05-01T00:00:04Z") / 1000);
     expect(toDecimalString(p.volumeUsd.m5!)).toBe("115.3491691724");
+  });
+});
+
+describe("parseTimestamp (F13)", () => {
+  it("reads a timestamp without a zone as UTC, whatever the machine's time zone", () => {
+    const saved = process.env.TZ;
+    try {
+      process.env.TZ = "America/New_York";
+      expect(new Date(2024, 0, 1).getTimezoneOffset()).toBe(300);
+      expect(parseTimestamp("2024-01-01T00:00:00")).toBe(1_704_067_200);
+      expect(parseTimestamp("2024-01-01T00:00:00.5")).toBe(1_704_067_200);
+      expect(parseTimestamp("2024-01-01 00:00")).toBe(1_704_067_200);
+      expect(parseTimestamp("2024-01-01T00:00:00Z")).toBe(1_704_067_200);
+      expect(parseTimestamp("2024-01-01T02:00:00+02:00")).toBe(1_704_067_200);
+      expect(parseTimestamp("not a date")).toBeNull();
+      expect(parseTimestamp(null)).toBeNull();
+    } finally {
+      if (saved === undefined) delete process.env.TZ;
+      else process.env.TZ = saved;
+    }
   });
 });
 

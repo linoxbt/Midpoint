@@ -97,6 +97,3 @@ export const UI_DEFAULTS = {
   /** Buyer form: default max_payment_usdc = expected payment x this. */
   MAX_PAYMENT_FACTOR: "1.01",
 } as const;
-
-/** Number of upstream CoinGecko calls budgeted per attestation: 1 token call + N pool candle calls. */
-export const COINGECKO_CALLS_PER_ATTESTATION = 1 + GUARDS.MAX_POOLS;

@@ -536,13 +536,34 @@ describe("replay (SIMULATED TEST DATA)", () => {
   });
 
   it("S13 SIMULATED TEST DATA: the replay path cannot reach the signer", () => {
-    // Structural guarantee: the evaluator and guard modules import no signing code.
-    for (const file of ["../src/evaluate.ts", "../src/guards.ts"]) {
-      const source = readFileSync(fileURLToPath(new URL(file, import.meta.url)), "utf8");
-      const imports = [...source.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
-      expect(imports).not.toContain("./attest");
-      expect(imports.some((i) => i!.includes("@noble/curves"))).toBe(false);
+    // Structural guarantee: nothing the evaluator or the guards import, directly or transitively, by a
+    // static import, a side-effect import, an export-from, a dynamic import() or a require(), is signing code.
+    const specifiers = (source: string): string[] =>
+      [
+        ...source.matchAll(/\bfrom\s*["']([^"']+)["']/g),
+        ...source.matchAll(/\bimport\s*["']([^"']+)["']/g),
+        ...source.matchAll(/\bimport\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g),
+        ...source.matchAll(/\brequire\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g),
+      ].map((m) => m[1]!);
+    // A dynamic import or require of a computed name could not be followed: refuse it outright.
+    const computed = /\bimport\s*\(\s*[^"'`\s)]|\brequire\s*\(\s*[^"'`\s)]/;
+    const seen = new Set<string>();
+    const external = new Set<string>();
+    const queue = ["evaluate.ts", "guards.ts", "replay.ts"];
+    while (queue.length > 0) {
+      const file = queue.pop()!;
+      if (seen.has(file)) continue;
+      seen.add(file);
+      const source = readFileSync(fileURLToPath(new URL(`../src/${file}`, import.meta.url)), "utf8");
+      expect(computed.test(source), `${file} imports a computed module name`).toBe(false);
+      for (const spec of specifiers(source)) {
+        if (spec.startsWith("./")) queue.push(`${spec.slice(2).replace(/\.js$/, "")}.ts`);
+        else external.add(spec);
+      }
     }
+    expect(seen.has("guards.ts") && seen.has("coingecko.ts")).toBe(true);
+    expect([...seen].filter((f) => f === "attest.ts")).toEqual([]);
+    expect([...external].filter((s) => s.includes("@noble/curves") || s.includes("ed25519"))).toEqual([]);
   });
 
   it("S13 SIMULATED TEST DATA: replay evaluates asOf's minute at its close, from data completed by then, and is never signed", async () => {

@@ -105,10 +105,15 @@ function stripNetwork(id: string, what: string): string {
   return id.slice(ID_PREFIX.length);
 }
 
-function parseTimestamp(value: unknown): number | null {
+/** An ISO date-time without a zone designator: Date.parse would read it as the machine's local time. */
+const ZONELESS = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)$/;
+
+/** Unix seconds from an ISO timestamp; one without a zone is UTC, whatever the machine's time zone. */
+export function parseTimestamp(value: unknown): number | null {
   const text = optString(value);
   if (text === null) return null;
-  const ms = Date.parse(text);
+  const zoneless = ZONELESS.exec(text);
+  const ms = Date.parse(zoneless ? `${zoneless[1]}T${zoneless[2]}Z` : text);
   return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
 }
 
