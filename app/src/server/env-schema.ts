@@ -77,6 +77,12 @@ export const serverEnvSchema = z
     COINGECKO_API_KEY: filled.optional(),
     /** CoinGecko calls per minute across all instances; previews may use 60% of it. */
     COINGECKO_CALLS_PER_MINUTE: z.coerce.number().int().min(10).max(100_000).optional(),
+    /**
+     * A mainnet RPC for reading mainnet token mints in live previews
+     * (network=mainnet), whatever SOLANA_CLUSTER is. Defaults to RPC_URL on
+     * mainnet, else the public mainnet endpoint (rate limited; set your own).
+     */
+    MAINNET_READ_RPC_URL: httpsOrLocalUrl.optional(),
     /** Optional: keyless Jupiter requests work at a lower rate limit. */
     JUPITER_API_KEY: filled.optional(),
     /** The attester's Ed25519 key: either the base58 64-byte secret key... */
@@ -218,6 +224,15 @@ export function attesterSecretKey(env: Pick<ServerEnv, "ATTESTER_SECRET_KEY" | "
   secretKey.set(seed, 0);
   secretKey.set(ed25519.getPublicKey(seed), 32);
   return secretKey;
+}
+
+/** The public mainnet RPC, the fallback for MAINNET_READ_RPC_URL off mainnet. */
+export const PUBLIC_MAINNET_RPC_URL = "https://api.mainnet-beta.solana.com";
+
+/** The RPC that live mainnet previews read mints from. */
+export function mainnetReadRpcUrl(env: Pick<ServerEnv, "MAINNET_READ_RPC_URL" | "SOLANA_CLUSTER" | "RPC_URL">): string {
+  if (env.MAINNET_READ_RPC_URL) return env.MAINNET_READ_RPC_URL;
+  return env.SOLANA_CLUSTER === "mainnet-beta" ? env.RPC_URL : PUBLIC_MAINNET_RPC_URL;
 }
 
 export class EnvError extends Error {

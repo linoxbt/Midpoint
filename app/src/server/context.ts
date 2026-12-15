@@ -15,7 +15,7 @@ import { JupiterClient } from "@midpoint/core/jupiter";
 
 import { coingeckoBudget, DEFAULT_COINGECKO_CALLS_PER_MINUTE, previewCallsPerMinute } from "./coingecko-budget";
 import { getServerEnv, type ServerEnv } from "./env";
-import { attesterSecretKey } from "./env-schema";
+import { attesterSecretKey, mainnetReadRpcUrl } from "./env-schema";
 import type { KvStore, RateLimiter } from "./limits";
 import { type AttestationLog, memoryLog, sqlLog } from "./log";
 import { ServerRpc } from "./rpc";
@@ -25,7 +25,7 @@ import type { BidsDeps } from "./services/bids";
 import type { DealsDeps } from "./services/deals";
 import { MINE_PER_IP_PER_MINUTE } from "./services/order-index";
 import { type AttestationReadDeps, type PriceDeps, READ_PER_IP_PER_MINUTE } from "./services/attestation";
-import { PREVIEW_PER_IP_PER_MINUTE, type PreviewDeps } from "./services/preview";
+import { LIVE_PREVIEW_PER_IP_PER_MINUTE, PREVIEW_PER_IP_PER_MINUTE, type PreviewDeps } from "./services/preview";
 import { QUOTE_PER_IP_PER_MINUTE, type QuoteDeps } from "./services/quote";
 import { getSharedStore } from "./store";
 
@@ -37,6 +37,12 @@ export interface ServerContext {
   evaluator: EvaluateDeps;
   /** The same for previews, held to their share of the CoinGecko budget. */
   previewEvaluator: EvaluateDeps;
+  /**
+   * Live previews of MAINNET tokens (network=mainnet), whatever cluster this
+   * deployment signs for: real CoinGecko on the preview budget, token rules
+   * over a mainnet read RPC. Null without a CoinGecko key.
+   */
+  liveMainnetEvaluator: EvaluateDeps | null;
   jupiter: JupiterClient;
   log: AttestationLog;
   kv: KvStore;
@@ -47,6 +53,8 @@ export interface ServerContext {
     read: RateLimiter;
     blink: RateLimiter;
     refusalBodies: RateLimiter;
+    /** network=mainnet live previews (LIVE_PREVIEW_PER_IP_PER_MINUTE). */
+    livePreview: RateLimiter;
     /** scope=mine list reads on a cache miss (S8). */
     mine: RateLimiter;
   };
@@ -67,22 +75,41 @@ function buildContext(env: ServerEnv): ServerContext {
   const signer = keypairSigner(attesterSecretKey(env));
   const store = getSharedStore();
 
-  const checkMint = mintChecker(rpc, { usdcMint: cluster.usdcMint, token2022Enabled: env.TOKEN2022_ENABLED === "true" });
+  const token2022Enabled = env.TOKEN2022_ENABLED === "true";
+  const checkMint = mintChecker(rpc, { usdcMint: cluster.usdcMint, token2022Enabled });
   let evaluator: EvaluateDeps;
   let previewEvaluator: EvaluateDeps;
-  if (env.ATTESTER_MODE === "fixture") {
+  let liveMainnetEvaluator: EvaluateDeps | null = null;
+  // Real CoinGecko clients whenever a key is set: for signing in live mode,
+  // and for live mainnet previews in either mode. They share one response
+  // cache (what one fetched, the others reuse for free) and one budget.
+  const apiKey = env.COINGECKO_API_KEY;
+  const real = apiKey
+    ? (() => {
+        const total = env.COINGECKO_CALLS_PER_MINUTE ?? DEFAULT_COINGECKO_CALLS_PER_MINUTE;
+        const budget = coingeckoBudget({
+          all: store.limiter("coingecko", total),
+          preview: store.limiter("coingecko-preview", previewCallsPerMinute(total)),
+        });
+        const cache = new TtlCache(CACHE.UPSTREAM_TTL_SECS * 1000);
+        return {
+          attest: new CoinGeckoClient({ apiKey, cache, beforeFetch: budget.attest }),
+          preview: new CoinGeckoClient({ apiKey, cache, beforeFetch: budget.preview }),
+        };
+      })()
+    : null;
+  if (env.ATTESTER_MODE === "fixture" || !real) {
     evaluator = previewEvaluator = { coingecko: fixtureCoinGecko(), checkMint };
   } else {
-    // Two clients over one response cache: what one fetched, the other reuses for free.
-    const total = env.COINGECKO_CALLS_PER_MINUTE ?? DEFAULT_COINGECKO_CALLS_PER_MINUTE;
-    const budget = coingeckoBudget({
-      all: store.limiter("coingecko", total),
-      preview: store.limiter("coingecko-preview", previewCallsPerMinute(total)),
-    });
-    const cache = new TtlCache(CACHE.UPSTREAM_TTL_SECS * 1000);
-    const apiKey = env.COINGECKO_API_KEY!;
-    evaluator = { coingecko: new CoinGeckoClient({ apiKey, cache, beforeFetch: budget.attest }), checkMint };
-    previewEvaluator = { coingecko: new CoinGeckoClient({ apiKey, cache, beforeFetch: budget.preview }), checkMint };
+    evaluator = { coingecko: real.attest, checkMint };
+    previewEvaluator = { coingecko: real.preview, checkMint };
+  }
+  if (real) {
+    const mainnetRpc = env.SOLANA_CLUSTER === "mainnet-beta" && !env.MAINNET_READ_RPC_URL ? rpc : new ServerRpc(mainnetReadRpcUrl(env));
+    liveMainnetEvaluator = {
+      coingecko: real.preview,
+      checkMint: mintChecker(mainnetRpc, { usdcMint: CLUSTER_INFO["mainnet-beta"].usdcMint, token2022Enabled }),
+    };
   }
   const jupiter = new JupiterClient({ apiKey: env.JUPITER_API_KEY });
 
@@ -103,6 +130,7 @@ function buildContext(env: ServerEnv): ServerContext {
     signer,
     evaluator,
     previewEvaluator,
+    liveMainnetEvaluator,
     jupiter,
     log,
     kv: store.kv,
@@ -113,6 +141,7 @@ function buildContext(env: ServerEnv): ServerContext {
       read: store.limiter("read", READ_PER_IP_PER_MINUTE),
       blink: store.limiter("blink", BLINK_PER_IP_PER_MINUTE),
       refusalBodies: store.limiter("refusal-bodies", REFUSAL_BODIES_PER_MINT_PER_MINUTE),
+      livePreview: store.limiter("preview-live", LIVE_PREVIEW_PER_IP_PER_MINUTE),
       mine: store.limiter("mine", MINE_PER_IP_PER_MINUTE),
     },
     backends: { log: store.logSql ? "postgres" : "memory", limits: store.backend },
@@ -142,7 +171,13 @@ export function attestDeps(ctx: ServerContext): AttestDeps {
 }
 
 export function previewDeps(ctx: ServerContext): PreviewDeps {
-  return { mode: ctx.env.ATTESTER_MODE, evaluator: ctx.previewEvaluator, limiter: ctx.limiters.preview, nowSecs };
+  return {
+    mode: ctx.env.ATTESTER_MODE,
+    evaluator: ctx.previewEvaluator,
+    limiter: ctx.limiters.preview,
+    nowSecs,
+    live: ctx.liveMainnetEvaluator ? { evaluator: ctx.liveMainnetEvaluator, limiter: ctx.limiters.livePreview } : null,
+  };
 }
 
 export function quoteDeps(ctx: ServerContext): QuoteDeps {
