@@ -8,9 +8,22 @@ const MAX_U64 = (1n << 64n) - 1n;
 
 export class AmountError extends Error {}
 
-/** "1,250.5" with 6 decimals -> 1250500000n. Rejects more decimals than the token has. */
+/** Commas only as thousands separators: "1,250.5" and "38,000" but never "1,5" or "38.000,00". */
+const GROUPED = /^\d{1,3}(,\d{3})+(\.\d*)?$/;
+
+/**
+ * "1,250.5" with 6 decimals -> 1250500000n. Rejects more decimals than the
+ * token has. A comma is accepted only as a thousands separator; "1,5" or
+ * "38.000,00" are refused rather than read as 15 or 38, since the decimal
+ * comma people use in much of the world would otherwise move the amount by
+ * orders of magnitude.
+ */
 export function parseUnits(text: string, decimals: number): bigint {
-  const t = text.trim().replaceAll(",", "").replaceAll("_", "");
+  let t = text.trim().replaceAll("_", "");
+  if (t.includes(",")) {
+    if (!GROUPED.test(t)) throw new AmountError("use . for decimals");
+    t = t.replaceAll(",", "");
+  }
   if (!/^\d+(\.\d*)?$|^\.\d+$/.test(t)) throw new AmountError("enter a positive number");
   const [whole = "", frac = ""] = t.split(".");
   if (frac.length > decimals) throw new AmountError(`at most ${decimals} decimal places`);

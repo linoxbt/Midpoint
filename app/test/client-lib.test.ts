@@ -42,6 +42,20 @@ describe("amounts", () => {
     expect(parseUnits("18446744073709551615", 0)).toBe(2n ** 64n - 1n);
   });
 
+  it("reads a comma only as a thousands separator, never as a decimal point", () => {
+    expect(parseUnits("1,250.5", 6)).toBe(1_250_500_000n);
+    expect(parseUnits("38,000", 6)).toBe(38_000_000_000n);
+    expect(parseUnits("1,234,567.25", 2)).toBe(123_456_725n);
+    // Read as 38.00 and 15 before: a decimal comma moved the amount by orders of magnitude.
+    expect(() => parseUnits("38.000,00", 6)).toThrow("use . for decimals");
+    expect(() => parseUnits("1,5", 6)).toThrow("use . for decimals");
+    expect(() => parseUnits("12,34", 6)).toThrow("use . for decimals");
+    expect(() => parseUnits("1,2345", 6)).toThrow("use . for decimals");
+    expect(() => parseUnits(",500", 6)).toThrow("use . for decimals");
+    expect(() => parseUnits("1000,000", 6)).toThrow("use . for decimals");
+    expect(() => parseDiscount("2,5")).toThrow("use . for decimals");
+  });
+
   it("formats without floating point", () => {
     expect(formatUnits(1_250_500_000n, 6)).toBe("1,250.5");
     expect(formatUnits(1_999_999n, 6, 2)).toBe("1.99");
