@@ -163,6 +163,26 @@ async function fetchOrders(kinds: readonly OrderKind[], q: OrdersQuery): Promise
   };
 }
 
+/**
+ * fetchOrders, asked again (up to twice, 2 s apart) while the server answers 503 ListBusy: the index is being
+ * rebuilt and has an answer moments later. Any other answer, or the last busy one, is returned as it is, so
+ * the list shows its error with a retry rather than an empty list.
+ */
+export async function fetchOrdersPatiently(
+  kinds: readonly OrderKind[],
+  q: OrdersQuery,
+  stillWanted: () => boolean = () => true,
+  fetcher: (kinds: readonly OrderKind[], q: OrdersQuery) => Promise<ApiResult<OrderList>> = fetchOrders,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<ApiResult<OrderList>> {
+  let result = await fetcher(kinds, q);
+  for (let retry = 0; retry < 2 && !result.ok && result.status === 503 && result.error.code === "ListBusy" && stillWanted(); retry++) {
+    await wait(2_000);
+    result = await fetcher(kinds, q);
+  }
+  return result;
+}
+
 export interface OrdersState {
   /** Null while the first answer for this query is on its way. */
   result: ApiResult<OrderList> | null;
@@ -180,7 +200,7 @@ export function useOrders(query: OrdersQuery | null, kinds: readonly OrderKind[]
   useEffect(() => {
     if (!query || !key) return;
     let live = true;
-    void fetchOrders(kinds, query).then((result) => {
+    void fetchOrdersPatiently(kinds, query, () => live).then((result) => {
       if (!live) return;
       setState({ key, result });
       setRefreshing(false);

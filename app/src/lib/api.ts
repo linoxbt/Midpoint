@@ -222,8 +222,11 @@ export function fetchFaucet(signal?: AbortSignal): Promise<ApiResult<FaucetInfo>
   return call("/api/faucet", { signal });
 }
 
-/** POST /api/faucet: sends test tokens and a little devnet SOL to `wallet`. 429 when already claimed, 503 when unavailable. */
-export function claimFaucet(wallet: string): Promise<ApiResult<{ signature: string }>> {
+/**
+ * POST /api/faucet: sends test tokens and a little devnet SOL to `wallet`. 200 confirmed, 202 sent but not yet
+ * confirmed (`pending`); 429 when already claimed or busy, 503 when unavailable or empty, 502 when sending failed.
+ */
+export function claimFaucet(wallet: string): Promise<ApiResult<{ signature: string; pending?: boolean }>> {
   return call("/api/faucet", {
     method: "POST",
     headers: { "content-type": "application/json" },

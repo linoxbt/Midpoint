@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import { formatUsdc, formatUsdcExact } from "@/lib/amounts";
 import { orderLinkFrom } from "@/lib/deal-link";
-import { decimalE18, remaining, utc } from "@/lib/order-format";
+import { dealSlipBuyerWording, decimalE18, remaining, utc } from "@/lib/order-format";
 import { impostorWarning } from "@/lib/symbol-check";
 import { field, parseHours } from "@/lib/terms";
 import { readTokenBalance } from "@/lib/use-balance";
@@ -128,5 +128,21 @@ describe("orderLinkFrom", () => {
 
   it("returns null for text without an address", () => {
     expect(orderLinkFrom("hello")).toBeNull();
+  });
+});
+
+describe("dealSlipBuyerWording", () => {
+  const seller = "S";
+  it("addresses only a wallet that may take the deal, and shows it a maximum", () => {
+    expect(dealSlipBuyerWording({ wallet: "B", seller, allowedBuyer: null })).toMatchObject({ heading: "You would pay today", showMaximum: true });
+  });
+  it("is neutral for a visitor with no wallet, the seller, or a wallet the deal is not reserved for", () => {
+    for (const wallet of [null, seller, "C"]) {
+      expect(dealSlipBuyerWording({ wallet, seller, allowedBuyer: wallet === "C" ? "B" : null })).toEqual({
+        heading: "A buyer would pay today",
+        showMaximum: false,
+        priceDetail: "Signed afresh when a buyer takes the deal",
+      });
+    }
   });
 });

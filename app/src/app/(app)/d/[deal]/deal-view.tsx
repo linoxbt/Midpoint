@@ -24,7 +24,7 @@ import { WalletButton } from "@/components/wallet-button";
 import { formatBps, formatPrice, formatUnits, formatUsdc, parseUnits } from "@/lib/amounts";
 import type { AttestRejectedBody } from "@/lib/api";
 import { defaultMaxPayment, expectedPayment } from "@/lib/deal-math";
-import { decimalE18, utc } from "@/lib/order-format";
+import { dealSlipBuyerWording, decimalE18, utc } from "@/lib/order-format";
 import type { PublicConfig } from "@/lib/public-config";
 import { impostorWarning } from "@/lib/symbol-check";
 import { planTake, TakeCheckError } from "@/lib/take";
@@ -157,6 +157,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
   const open = deal.status === "Open";
   const expired = usePassed(deal.expiresAt) === true;
   const isSeller = wallet === deal.seller;
+  const slipWording = dealSlipBuyerWording({ wallet, seller: deal.seller, allowedBuyer: deal.allowedBuyer });
   const allowed = deal.allowedBuyer === null || wallet === deal.allowedBuyer;
   const maxText = typedMax?.wallet === wallet ? typedMax.value : null;
   const failure = failed?.wallet === wallet ? failed.value : null;
@@ -329,16 +330,20 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
             midpoint={{
               label: "Reference price now",
               value: body ? formatPrice(body.guardReport.priceUsd) : "…",
-              detail: "Signed afresh when you take the deal",
+              detail: slipWording.priceDetail,
             }}
             buyer={{
-              heading: "You would pay today",
+              heading: slipWording.heading,
               primary: payment === null ? "—" : formatUsdc(payment),
               rows: [
-                {
-                  label: "Your maximum",
-                  value: maxPayment === null ? "—" : formatUsdc(maxPayment),
-                },
+                ...(slipWording.showMaximum
+                  ? [
+                      {
+                        label: "Your maximum",
+                        value: maxPayment === null ? "—" : formatUsdc(maxPayment),
+                      },
+                    ]
+                  : []),
                 {
                   label: "Closes",
                   value: <Countdown to={deal.expiresAt} />,

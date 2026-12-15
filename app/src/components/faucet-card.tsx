@@ -16,6 +16,12 @@ function amount(v: string | number): string {
   return /^\d+$/.test(s) ? s.replace(/\B(?=(\d{3})+(?!\d))/g, ",") : s;
 }
 
+/** The server's messages are lower-case fragments: "this wallet already claimed…" becomes a sentence. */
+function sentence(message: string): string {
+  const t = message.trim().replace(/\.+$/, "");
+  return `${t.charAt(0).toUpperCase()}${t.slice(1)}.`;
+}
+
 /**
  * Devnet only: one click for test tokens to sell and a little SOL for fees,
  * so anyone can try a deal end to end. Hidden on mainnet, without a wallet,
@@ -29,7 +35,7 @@ export function FaucetCard({ className = "" }: { className?: string }) {
   const [info, setInfo] = useState<ApiResult<FaucetInfo> | null>(null);
   const [claim, setClaim] = useState<
     | { wallet: string; state: "sending" }
-    | { wallet: string; state: "done"; signature: string }
+    | { wallet: string; state: "done"; signature: string; pending: boolean }
     | { wallet: string; state: "error"; message: string }
     | null
   >(null);
@@ -51,15 +57,15 @@ export function FaucetCard({ className = "" }: { className?: string }) {
     if (!wallet) return;
     setClaim({ wallet, state: "sending" });
     const r = await claimFaucet(wallet);
-    if (r.ok) setClaim({ wallet, state: "done", signature: r.body.signature });
+    if (r.ok) setClaim({ wallet, state: "done", signature: r.body.signature, pending: r.body.pending === true });
     else
       setClaim({
         wallet,
         state: "error",
-        message:
-          r.status === 429
-            ? r.error.message || `This wallet already claimed. Try again in ${f.cooldownHours} hours.`
-            : r.error.message || "The faucet is not available right now.",
+        message: sentence(
+          r.error.message ||
+            (r.status === 429 ? `This wallet already claimed. Try again in ${f.cooldownHours} hours` : "The faucet is not available right now"),
+        ),
       });
   }
 
@@ -83,7 +89,7 @@ export function FaucetCard({ className = "" }: { className?: string }) {
         <div aria-live="polite" className="text-sm">
           {mine?.state === "done" ? (
             <p className="mt-2 text-pass">
-              Sent. Transaction <Address value={mine.signature} kind="tx" />.{" "}
+              {mine.pending ? "Sent, still confirming on devnet" : "Sent"}. Transaction <Address value={mine.signature} kind="tx" />.{" "}
               <Link href={`/app/sell?mint=${encodeURIComponent(f.mint)}`} className="text-ink underline underline-offset-2">
                 Sell them
               </Link>

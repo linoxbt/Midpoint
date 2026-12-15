@@ -19,3 +19,21 @@ export function decimalE18(v: bigint): string {
   return `${s.slice(0, -18)}.${s.slice(-18)}`;
 }
 
+
+/**
+ * The buyer side of an open deal's slip, worded for who is looking: only a
+ * connected wallet that may take the deal is addressed as "you" and shown its
+ * maximum (the input for it is shown only to that wallet). A visitor with no
+ * wallet, the seller, or a wallet the deal is not reserved for reads neutral wording.
+ */
+export function dealSlipBuyerWording(viewer: { wallet: string | null; seller: string; allowedBuyer: string | null }): {
+  heading: string;
+  showMaximum: boolean;
+  priceDetail: string;
+} {
+  const taker =
+    viewer.wallet !== null && viewer.wallet !== viewer.seller && (viewer.allowedBuyer === null || viewer.allowedBuyer === viewer.wallet);
+  return taker
+    ? { heading: "You would pay today", showMaximum: true, priceDetail: "Signed afresh when you take the deal" }
+    : { heading: "A buyer would pay today", showMaximum: false, priceDetail: "Signed afresh when a buyer takes the deal" };
+}
