@@ -59,7 +59,9 @@ describe("fixture market data", () => {
     expect(e.report.mode).toBe("fixture");
     expect(e.report.priceUsdE18).toBe(expected.priceUsdE18);
     expect(e.report.liquidityUsdCents).toBe(expected.liquidityUsdCents);
-    expect(e.report.poolsHashHex).toBe(expected.poolsHashHex);
+    // The oracle computes the pool-list hash; the signed method-2 hash is built on it.
+    expect(e.report.poolListHashHex).toBe(expected.poolsHashHex);
+    expect(e.args?.method).toBe(2);
     // The served bodies are the recorded texts (the mint is the recorded one here, so nothing is rewritten).
     expect(e.sources.find((s) => s.kind === "token")?.text).toBe(read("token.json"));
   });

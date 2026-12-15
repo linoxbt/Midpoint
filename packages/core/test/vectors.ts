@@ -49,6 +49,15 @@ export interface MessageFile {
   messages: { name: string; fields: MessageFields; expected: { message_hex: string; digest_hex: string } }[];
   decode_errors: { name: string; message_hex: string; error: string }[];
   pools_hash: { name: string; pools: VectorPool[]; expected: Outcome<"pools_hash"> }[];
+  /** Method 2: pools_hash bound to the logged responses, evaluation time and engine. */
+  pools_hash_v2: {
+    name: string;
+    pool_list_hash: string;
+    sources: { kind: "token" | "candles"; pool: string | null; sha256: string; fetched_at_ms: string }[];
+    evaluated_at: string;
+    engine: number;
+    expected: { sources_digest: string; pools_hash: string };
+  }[];
   /** Buy requests: the bid PDA (from buyer and bid_id) sits in the deal field. */
   bid_messages: {
     name: string;

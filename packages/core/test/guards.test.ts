@@ -470,8 +470,11 @@ describe("estimate formula (SIMULATED TEST DATA)", () => {
       { address: addr(100), reserveUsdCents: 10_000_012n, estimateUsdE18: 1_000_000_000_000_000_000n },
       { address: addr(101), reserveUsdCents: 6_000_000n, estimateUsdE18: 1_010_000_000_000_000_000n },
     ]);
-    expect(report.poolsHashHex).toBe(toHex(poolsHash(result.poolEntries)));
+    expect(report.poolListHashHex).toBe(toHex(poolsHash(result.poolEntries)));
+    // The signed value is the method-2 hash over that list and the evidence (pools.ts poolsHashV2).
     expect(toHex(result.args!.poolsHash)).toBe(report.poolsHashHex);
+    expect(report.poolsHashHex).not.toBe(report.poolListHashHex);
+    expect(result.args!.method).toBe(2);
     // The report is plain JSON: no bigint, no class instances.
     expect(JSON.parse(JSON.stringify(report))).toEqual(report);
   });
@@ -489,6 +492,9 @@ describe("single pool and signing (SIMULATED TEST DATA)", () => {
     const signed = await signAttestation(result, context(), signer, NOW + 5);
     const decoded = decodeMessage(signed.message);
     expect(decoded.flags & FLAG_SINGLE_POOL).toBe(FLAG_SINGLE_POOL);
+    // The signer signs method 2 only: pools_hash is bound to the evidence (S3).
+    expect(decoded.method).toBe(2);
+    expect(toHex(decoded.poolsHash)).toBe(report.poolsHashHex);
     expect(decoded.poolCount).toBe(1);
     expect(decoded.priceUsdE18).toBe(4_200_000_000_000_000n);
     expect(decoded.liquidityUsdCents).toBe(8_000_000n);

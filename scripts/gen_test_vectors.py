@@ -308,6 +308,76 @@ def pools_cases(rng: random.Random) -> dict[str, list[dict]]:
     return {"cases": cases, "by_name": {c["name"]: c for c in cases}}
 
 
+# ---------------------------------------------------------------- pools_hash, method 2
+
+POOLS_V2_DOMAIN = b"MIDPOINT_POOLS_V2"
+METHOD_CANDLE_ESTIMATE = 1
+METHOD_CANDLE_VWAP_BOUND = 2
+SOURCE_KINDS = {"token": 0, "candles": 1}
+
+
+def sources_digest(sources: list[dict]) -> bytes:
+    """SHA-256 over the logged responses in log order, each
+    kind (u8) || pool (32, zeros for the token) || sha256(body) (32) || fetched_at_ms (u64 LE)."""
+    h = hashlib.sha256()
+    for s in sources:
+        pool = bytes(32) if s["kind"] == "token" else key32(s["pool"])
+        assert (s["pool"] is None) == (s["kind"] == "token")
+        fetched = int(s["fetched_at_ms"])
+        assert 0 <= fetched <= 2**53 - 1
+        h.update(bytes([SOURCE_KINDS[s["kind"]]]) + pool + bytes.fromhex(s["sha256"]) + fetched.to_bytes(8, "little"))
+    return h.digest()
+
+
+def pools_hash_v2(pool_list_hash: bytes, sources: list[dict], evaluated_at: int, engine: int) -> bytes:
+    """SHA-256("MIDPOINT_POOLS_V2" || pool_list_hash || sources_digest || evaluated_at (i64 LE) || engine (u8))."""
+    assert len(pool_list_hash) == 32 and 0 <= engine <= U8_MAX
+    return hashlib.sha256(
+        POOLS_V2_DOMAIN + pool_list_hash + sources_digest(sources) + struct.pack("<q", evaluated_at) + bytes([engine])
+    ).digest()
+
+
+def pools_v2_cases(rng: random.Random, pools: dict) -> list[dict]:
+    three = pools["by_name"]["three pools, unsorted input"]
+    single = pools["by_name"]["single pool"]
+    digest = lambda: rng.randbytes(32).hex()  # noqa: E731
+
+    def src(kind: str, pool: str | None, fetched: int) -> dict:
+        return {"kind": kind, "pool": pool, "sha256": digest(), "fetched_at_ms": str(fetched)}
+
+    raw = [
+        ("three pools: token and three candle responses", three, 1_797_090_960, 3, [
+            src("token", None, 1_797_090_961_204),
+            *[src("candles", p["address"], 1_797_090_961_530 + i) for i, p in enumerate(three["pools"])],
+        ]),
+        ("single pool, one candle response unreadable (absent)", single, 1_797_091_020, 3, [
+            src("token", None, 1_797_091_020_001),
+            src("candles", single["pools"][0]["address"], 1_797_091_020_377),
+        ]),
+        ("order matters: the same responses reversed", three, 1_797_090_960, 3, None),
+        ("no responses, boundary values", single, 0, U8_MAX, []),
+        ("largest fetch time", single, 2**53 - 1, 3, [src("token", None, 2**53 - 1)]),
+    ]  # fmt: skip
+    cases = []
+    for name, pset, evaluated_at, engine, sources in raw:
+        if sources is None:
+            sources = list(reversed(cases[0]["sources"]))
+        list_hash = bytes.fromhex(pset["expected"]["pools_hash"])
+        cases.append({
+            "name": name,
+            "pool_list_hash": list_hash.hex(),
+            "sources": sources,
+            "evaluated_at": str(evaluated_at),
+            "engine": engine,
+            "expected": {
+                "sources_digest": sources_digest(sources).hex(),
+                "pools_hash": pools_hash_v2(list_hash, sources, evaluated_at, engine).hex(),
+            },
+        })  # fmt: skip
+    assert cases[0]["expected"]["pools_hash"] != cases[2]["expected"]["pools_hash"]
+    return cases
+
+
 # ---------------------------------------------------------------- message
 
 
@@ -396,6 +466,36 @@ def message_cases(rng: random.Random, pools: dict) -> list[dict]:
                 "expected": {"message_hex": msg.hex(), "digest_hex": hashlib.sha256(msg).hexdigest()},
             }
         )
+    return cases
+
+
+def method2_message_cases(rng: random.Random, v2: list[dict]) -> list[dict]:
+    """Messages signed with method 2: the same layout, pools_hash from pools_hash_v2."""
+    cases = []
+    for name, cluster, v2case, flags in [
+        ("devnet, method 2 (provenance-bound pools_hash)", "devnet", v2[0], 0),
+        ("mainnet, method 2, single pool flag", "mainnet-beta", v2[1], 1),
+    ]:
+        issued = int(v2case["evaluated_at"]) + 3
+        f = {
+            "genesis_hash": GENESIS[cluster],
+            "program_id": PROGRAM_ID,
+            "deal": b58encode(rng.randbytes(32)),
+            "token_mint": b58encode(rng.randbytes(32)),
+            "created_at": str(issued - 7_200),
+            "price_usd_e18": str(rng.randint(1, MAX_PRICE_E18)),
+            "liquidity_usd_cents": str(rng.randint(5_000_000, 10**10)),
+            "pool_count": 3 if flags == 0 else 1,
+            "pools_hash": v2case["expected"]["pools_hash"],
+            "method": METHOD_CANDLE_VWAP_BOUND,
+            "flags": flags,
+            "window_secs": 1_800,
+            "issued_at": str(issued),
+            "expires_at": str(issued + 60),
+        }
+        msg = encode_message(f)
+        assert msg[OFFSETS["method"]] == METHOD_CANDLE_VWAP_BOUND
+        cases.append({"name": name, "fields": f, "expected": {"message_hex": msg.hex(), "digest_hex": hashlib.sha256(msg).hexdigest()}})
     return cases
 
 
@@ -489,6 +589,10 @@ def build() -> dict[str, dict]:
     pools = pools_cases(rng)
     messages = message_cases(rng, pools)
     bid_messages = bid_message_cases(rng, pools)
+    # Method 2 vectors draw from their own generator, so the method-1 vectors above stay byte-identical.
+    rng2 = random.Random(0x4D5032)  # "MP2"
+    pools_v2 = pools_v2_cases(rng2, pools)
+    messages = messages + method2_message_cases(rng2, pools_v2)
     header = {
         "generator": "scripts/gen_test_vectors.py",
         "note": "Generated. Do not edit by hand; rerun the generator. Integers wider than 32 bits are decimal strings.",
@@ -506,6 +610,7 @@ def build() -> dict[str, dict]:
             "messages": messages,
             "decode_errors": decode_error_cases(messages[0]["expected"]["message_hex"]),
             "pools_hash": pools["cases"],
+            "pools_hash_v2": pools_v2,
             "bid_messages": bid_messages,
         },
     }

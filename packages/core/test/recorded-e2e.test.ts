@@ -69,7 +69,8 @@ describe("recorded BONK market, checked against the Python oracle", () => {
     expect(r.liquidityUsdCents).toBe(expected.liquidityUsdCents);
     expect(r.poolCount).toBe(expected.poolCount);
     expect(r.flags).toBe(expected.flags);
-    expect(r.poolsHashHex).toBe(expected.poolsHashHex);
+    // The oracle computes the pool-list hash (method 1); the signed method-2 hash is built on it.
+    expect(r.poolListHashHex).toBe(expected.poolsHashHex);
     expect(
       r.pools.map(({ address, status, reason, candleCount, estimateUsdE18 }) => ({
         address,
@@ -96,7 +97,7 @@ describe("recorded BONK market, checked against the Python oracle", () => {
     expect(result.report.mint).toBe(devnetMint);
     expect(result.report.decision).toBe(expected.decision);
     expect(result.report.priceUsdE18).toBe(expected.priceUsdE18);
-    expect(result.report.poolsHashHex).toBe(expected.poolsHashHex);
+    expect(result.report.poolListHashHex).toBe(expected.poolsHashHex);
     expect(result.sources.every((s) => s.url.startsWith("https://fixture.invalid/"))).toBe(true);
     // B20: fixture data is reported as such, and its decimals are not compared with the stand-in mint's.
     expect(result.report.mode).toBe("fixture");

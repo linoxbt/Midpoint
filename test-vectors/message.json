@@ -135,6 +135,52 @@
         "message_hex": "4d4944504f494e545f41545445535400014d4944504f494e545f4c4f43414c4e45545f47454e455349535f484153485f5f6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d3f2ab53dd745a217710c2848dbc5b073de61f9c204c9a9877ccc2d149ca38e86656321bb44fd2de9767458dd3b4e45dff74167deac0483305ba958e00f4806ca7000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
         "digest_hex": "a019c22ab817899485f361879ed8e04aef635b1df0d15719aac53885aa091b7a"
       }
+    },
+    {
+      "name": "devnet, method 2 (provenance-bound pools_hash)",
+      "fields": {
+        "genesis_hash": "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "9Zx2BkCEiiZwitS4rtWSYkqrunWU5BkQ37Aj4yzZ9s2t",
+        "token_mint": "3AFCTB2i2CBEeYtCfBLCykmbS9f6jZypCgqKaHM8iKtt",
+        "created_at": "1797083763",
+        "price_usd_e18": "947241542320544519327706906488",
+        "liquidity_usd_cents": "7600860846",
+        "pool_count": 3,
+        "pools_hash": "40f66f2b7ec799dd5017942c4432aeae04ebd2425f0135445ea91086343abc4d",
+        "method": 2,
+        "flags": 0,
+        "window_secs": 1800,
+        "issued_at": "1797090963",
+        "expires_at": "1797091023"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f4154544553540001ce59db5080fc2c6d3bcf7ca90712d3c2e5e6c28f27f0dfbb9953bdb0894c03ab6e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d37f4e4b08fc8abd70687e7a48c4ccaca103d3feea2523db745a732876cfe1fed52015a77b584d1b8a4179ae170c2e48cf1f58e09fa12f15e7cc51476efed0292173521d6b0000000078ff0deaf21b6a9fd6d6b3f40b000000aeee0bc5010000000340f66f2b7ec799dd5017942c4432aeae04ebd2425f0135445ea91086343abc4d020008070000936e1d6b00000000cf6e1d6b00000000",
+        "digest_hex": "2b30e3193e051485892d34a67e913fb5ba9431032f11d40237fc37bfab351484"
+      }
+    },
+    {
+      "name": "mainnet, method 2, single pool flag",
+      "fields": {
+        "genesis_hash": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+        "program_id": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC",
+        "deal": "A2TQsWnyKW6EfAz3zQpWWguNeNN4wPWxC5wyVUBUD2CL",
+        "token_mint": "CWNTgcTwhs37nGPE2kd1YQcqkTZtHyCTM4wFC5Xeeurq",
+        "created_at": "1797083823",
+        "price_usd_e18": "403463605184973669842835798241",
+        "liquidity_usd_cents": "7416224081",
+        "pool_count": 1,
+        "pools_hash": "afa4b85b72b07bbf90381534b9d34ebdbc2dabdddf2637858fbef68ca3a5afa7",
+        "method": 2,
+        "flags": 1,
+        "window_secs": 1800,
+        "issued_at": "1797091023",
+        "expires_at": "1797091083"
+      },
+      "expected": {
+        "message_hex": "4d4944504f494e545f415454455354000145296998a6f8e2a784db5d9f95e18fc23f70441a1039446801089879b08c7ef06e9c89441c1f9c184214ef586b131ebeeaaf2488eb7f8d3feea63f7d5ac489d38618a0760832b188ad4fdbe1f0f1c9b5e9a530c175a7dd6131c585d8961a1d45aaf6aa23e23336695a069a3f1b7c4390821983701bc25e769494551483352cf2af521d6b00000000e1f8bc0df7aae404a745a9170500000051990aba0100000001afa4b85b72b07bbf90381534b9d34ebdbc2dabdddf2637858fbef68ca3a5afa7020108070000cf6e1d6b000000000b6f1d6b00000000",
+        "digest_hex": "5c73d7c2f8cf03e8623026abdabfc3fe072ea144da4e0b99f1430298066fca15"
+      }
     }
   ],
   "decode_errors": [
@@ -288,6 +334,133 @@
       ],
       "expected": {
         "error": "DuplicatePool"
+      }
+    }
+  ],
+  "pools_hash_v2": [
+    {
+      "name": "three pools: token and three candle responses",
+      "pool_list_hash": "5e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf",
+      "sources": [
+        {
+          "kind": "token",
+          "pool": null,
+          "sha256": "381f68af4a960dfe9cc82b924550c6394855e30a779dc032768aa4dddcbb2d0e",
+          "fetched_at_ms": "1797090961204"
+        },
+        {
+          "kind": "candles",
+          "pool": "5UKX5GF8GQb6121agvwaaca1MMFvaPm3bFEZjXEKXvVH",
+          "sha256": "4a595d36cc0033f411240d8ce4202072896822cffc5dc12a7e9a4739651c1db5",
+          "fetched_at_ms": "1797090961530"
+        },
+        {
+          "kind": "candles",
+          "pool": "8XdL3Zdww2VYWU3N43ZuZopupXnjRTm8aDLkL7yiEqyz",
+          "sha256": "90566ec568ec8bbd4c7944acd022824db299f8f71188ccfbb75c4a5b95d02427",
+          "fetched_at_ms": "1797090961531"
+        },
+        {
+          "kind": "candles",
+          "pool": "Hs6muE1vvF9H7P4U7Cg43uCm9XrQxGw2S68qXRbhnDdh",
+          "sha256": "d2b256bdb35677b53ea95b3da14a28accf5e2383afd59bcec3e381bfef65cba8",
+          "fetched_at_ms": "1797090961532"
+        }
+      ],
+      "evaluated_at": "1797090960",
+      "engine": 3,
+      "expected": {
+        "sources_digest": "855f6c6934513eaf4fdf27a5677f0661d50e20e4e4165f6535ce0062625020b4",
+        "pools_hash": "40f66f2b7ec799dd5017942c4432aeae04ebd2425f0135445ea91086343abc4d"
+      }
+    },
+    {
+      "name": "single pool, one candle response unreadable (absent)",
+      "pool_list_hash": "880cd83491148d0e5eba164641a9735132bcd83a0593f61053c8dfacac72444b",
+      "sources": [
+        {
+          "kind": "token",
+          "pool": null,
+          "sha256": "d702a383f31ccf8321027b250de02982164f38769e489a564de862581075899d",
+          "fetched_at_ms": "1797091020001"
+        },
+        {
+          "kind": "candles",
+          "pool": "6YjzvSDCrWPUocnPoznMsHsf8DZZU3vifQ8qUZFEYqWD",
+          "sha256": "3f6f573bb0e43ea20dc7a185991b3347953c3c44378fe6dd1dae61f6f6483849",
+          "fetched_at_ms": "1797091020377"
+        }
+      ],
+      "evaluated_at": "1797091020",
+      "engine": 3,
+      "expected": {
+        "sources_digest": "8d93463332adb3f7c3452d0394e97f86d3053fa21b7236698c261d692a1119f6",
+        "pools_hash": "afa4b85b72b07bbf90381534b9d34ebdbc2dabdddf2637858fbef68ca3a5afa7"
+      }
+    },
+    {
+      "name": "order matters: the same responses reversed",
+      "pool_list_hash": "5e7bed47fe41d32010c771775fea9cd5418f05420ea542937c6fb1f92f06c7bf",
+      "sources": [
+        {
+          "kind": "candles",
+          "pool": "Hs6muE1vvF9H7P4U7Cg43uCm9XrQxGw2S68qXRbhnDdh",
+          "sha256": "d2b256bdb35677b53ea95b3da14a28accf5e2383afd59bcec3e381bfef65cba8",
+          "fetched_at_ms": "1797090961532"
+        },
+        {
+          "kind": "candles",
+          "pool": "8XdL3Zdww2VYWU3N43ZuZopupXnjRTm8aDLkL7yiEqyz",
+          "sha256": "90566ec568ec8bbd4c7944acd022824db299f8f71188ccfbb75c4a5b95d02427",
+          "fetched_at_ms": "1797090961531"
+        },
+        {
+          "kind": "candles",
+          "pool": "5UKX5GF8GQb6121agvwaaca1MMFvaPm3bFEZjXEKXvVH",
+          "sha256": "4a595d36cc0033f411240d8ce4202072896822cffc5dc12a7e9a4739651c1db5",
+          "fetched_at_ms": "1797090961530"
+        },
+        {
+          "kind": "token",
+          "pool": null,
+          "sha256": "381f68af4a960dfe9cc82b924550c6394855e30a779dc032768aa4dddcbb2d0e",
+          "fetched_at_ms": "1797090961204"
+        }
+      ],
+      "evaluated_at": "1797090960",
+      "engine": 3,
+      "expected": {
+        "sources_digest": "333443f4ec5dda7b71cd684cec89f5f32b3f63c7bd1a9596d2775caa12e9cd87",
+        "pools_hash": "6473587e1134c59d35ca780e146434dfd945150bec0e270d8f3f081cddf6bed0"
+      }
+    },
+    {
+      "name": "no responses, boundary values",
+      "pool_list_hash": "880cd83491148d0e5eba164641a9735132bcd83a0593f61053c8dfacac72444b",
+      "sources": [],
+      "evaluated_at": "0",
+      "engine": 255,
+      "expected": {
+        "sources_digest": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "pools_hash": "7bb97dfa329f9b6a18349497c75e889e68550030495aa1445779ab4bbc8088e9"
+      }
+    },
+    {
+      "name": "largest fetch time",
+      "pool_list_hash": "880cd83491148d0e5eba164641a9735132bcd83a0593f61053c8dfacac72444b",
+      "sources": [
+        {
+          "kind": "token",
+          "pool": null,
+          "sha256": "ea52c3fc174abdf60cf89296db091c2bf181f1e14e83ad57f71b7c451362b62d",
+          "fetched_at_ms": "9007199254740991"
+        }
+      ],
+      "evaluated_at": "9007199254740991",
+      "engine": 3,
+      "expected": {
+        "sources_digest": "4286dbf76c90cfd827f1030023d4943ded2a3fd0a3813846bf62c83a3d8bc1c1",
+        "pools_hash": "3c1b364998ede48e38658cde01cdcaad14366ff69b848a89ec917fcb14b7c023"
       }
     }
   ],
