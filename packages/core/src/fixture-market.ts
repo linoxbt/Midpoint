@@ -11,7 +11,7 @@
 import { CoinGeckoClient } from "./coingecko";
 import { FIXTURE_BASE_URL } from "./evaluate";
 import { RECORDED_CANDLES, RECORDED_TOKEN } from "./fixture-market-data";
-import type { FetchLike } from "./http";
+import { type FetchLike, sha256Hex } from "./http";
 
 export const FIXTURE_LABEL =
   "SIMULATED TEST DATA: devnet prices come from a recorded mainnet BONK market (2026-12-12), not from this token.";
@@ -25,6 +25,55 @@ export const FIXTURE_MARKET = {
   token: RECORDED_TOKEN,
   candles: RECORDED_CANDLES,
 } as const;
+
+/**
+ * The label for every response body served in fixture mode, wherever it is shown or logged (S4): the bodies
+ * are not what CoinGecko returned for the token; they are the recording with the BONK address replaced.
+ */
+export const FIXTURE_NOTICE = "SIMULATED: recorded mainnet BONK responses (12 Dec 2026) with the token address rewritten";
+
+/** FIXTURE_NOTICE, naming the address the recording's BONK mint was rewritten to when it is given. */
+export function fixtureNotice(mint?: string): string {
+  if (mint === undefined || mint === FIXTURE_MARKET.recordedMint) return FIXTURE_NOTICE;
+  return `${FIXTURE_NOTICE} (${FIXTURE_MARKET.recordedMint} replaced by ${mint})`;
+}
+
+/** File names of the recording in fixtures/bonk-market/, sorted bytewise: ohlcv-<pool>.json, then token.json. */
+const RECORDING_FILES: readonly { file: string; text: string }[] = [
+  ...Object.keys(RECORDED_CANDLES).map((pool) => ({ file: `ohlcv-${pool}.json`, text: RECORDED_CANDLES[pool]! })),
+  { file: "token.json", text: RECORDED_TOKEN },
+].sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+
+/**
+ * The original recording, before any rewrite. `files` holds the SHA-256 of each recorded response
+ * (fixtures/bonk-market/<file>, byte for byte). `sha256` covers the whole recording: the SHA-256 of the
+ * text `sha256sum` prints for those files in this order, one "<hex>  <file>\n" line each, i.e.
+ *   cd packages/core/fixtures/bonk-market && sha256sum ohlcv-*.json token.json | sha256sum
+ */
+export const FIXTURE_RECORDING: {
+  readonly recordedMint: string;
+  readonly recordedOn: string;
+  readonly files: readonly { readonly file: string; readonly sha256: string }[];
+  readonly sha256: string;
+} = (() => {
+  const files = RECORDING_FILES.map(({ file, text }) => ({ file, sha256: sha256Hex(text) }));
+  return {
+    recordedMint: FIXTURE_MARKET.recordedMint,
+    recordedOn: "2026-12-12",
+    files,
+    sha256: sha256Hex(files.map((f) => `${f.sha256}  ${f.file}\n`).join("")),
+  };
+})();
+
+/**
+ * For a body served in fixture mode for `mint`: the recorded file it was rewritten from and that file's
+ * SHA-256, or null when undoing the rewrite does not give back a recorded response byte for byte.
+ */
+export function fixtureOriginal(text: string, mint: string): { file: string; sha256: string } | null {
+  const original = text.replaceAll(mint, FIXTURE_MARKET.recordedMint);
+  const found = RECORDING_FILES.find((f) => f.text === original);
+  return found ? { file: found.file, sha256: sha256Hex(found.text) } : null;
+}
 
 const BASE58_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 

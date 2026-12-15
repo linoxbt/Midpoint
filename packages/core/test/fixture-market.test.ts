@@ -14,7 +14,15 @@ import { describe, expect, it } from "vitest";
 
 import { evaluateLive } from "../src/evaluate";
 import { RECORDED_CANDLES, RECORDED_TOKEN } from "../src/fixture-market-data";
-import { FIXTURE_MARKET, fixtureCoinGecko } from "../src/fixture-market";
+import {
+  FIXTURE_MARKET,
+  FIXTURE_NOTICE,
+  FIXTURE_RECORDING,
+  fixtureCoinGecko,
+  fixtureNotice,
+  fixtureOriginal,
+} from "../src/fixture-market";
+import { sha256Hex } from "../src/http";
 import { mintCheckFor } from "./builders";
 
 const DIR = fileURLToPath(new URL("../fixtures/bonk-market/", import.meta.url));
@@ -64,5 +72,41 @@ describe("fixture market data", () => {
     expect(e.args?.method).toBe(2);
     // The served bodies are the recorded texts (the mint is the recorded one here, so nothing is rewritten).
     expect(e.sources.find((s) => s.kind === "token")?.text).toBe(read("token.json"));
+  });
+});
+
+describe("S4: fixture responses are labelled as rewritten recordings", () => {
+  const MINT = "So11111111111111111111111111111111111111112".replace("So1", "Tk1");
+
+  it("exports the notice, naming the rewrite", () => {
+    expect(FIXTURE_NOTICE).toBe("SIMULATED: recorded mainnet BONK responses (12 Dec 2026) with the token address rewritten");
+    expect(fixtureNotice()).toBe(FIXTURE_NOTICE);
+    expect(fixtureNotice(FIXTURE_MARKET.recordedMint)).toBe(FIXTURE_NOTICE);
+    expect(fixtureNotice(MINT)).toBe(`${FIXTURE_NOTICE} (${FIXTURE_MARKET.recordedMint} replaced by ${MINT})`);
+  });
+
+  it("exports the SHA-256 of each recorded file and of the whole recording", () => {
+    const names = [...candleFiles, "token.json"];
+    expect(FIXTURE_RECORDING.files).toEqual(names.map((file) => ({ file, sha256: sha256Hex(read(file)) })));
+    const sums = names.map((file) => `${sha256Hex(read(file))}  ${file}\n`).join("");
+    expect(FIXTURE_RECORDING.sha256).toBe(sha256Hex(sums));
+    expect(FIXTURE_RECORDING.recordedMint).toBe(FIXTURE_MARKET.recordedMint);
+  });
+
+  it("traces a served body back to the recorded file it was rewritten from", async () => {
+    const e = await evaluateLive(
+      { coingecko: fixtureCoinGecko(), checkMint: async (m) => mintCheckFor("classic-revoked", m) },
+      MINT,
+      FIXTURE_MARKET.now,
+    );
+    expect(e.sources.length).toBeGreaterThan(1);
+    for (const s of e.sources) {
+      // What was served is not the recording (the mint differs), but undoing the rewrite gives it back exactly.
+      expect(s.text).not.toBe(RECORDED_TOKEN);
+      const original = fixtureOriginal(s.text, MINT);
+      expect(original).not.toBeNull();
+      expect(original!.sha256).toBe(sha256Hex(read(original!.file)));
+    }
+    expect(fixtureOriginal(e.sources[0]!.text.replace("}", " }"), MINT)).toBeNull();
   });
 });
