@@ -6,6 +6,7 @@ import { configPda } from "@midpoint/core/pda";
 import { activeAttester, checkMintRules, decodeConfig, parseMint, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
 import { getServerContext, type ServerContext } from "./context";
+import { trustedProxy, type TrustedProxy } from "./http";
 import { describeError, logEvent } from "./observe";
 import { CLOCK_SYSVAR, clockUnixTimestamp } from "./rpc";
 
@@ -109,6 +110,8 @@ export async function runStartupChecks(build: () => StartupContext = getServerCo
     `mode ${env.ATTESTER_MODE}`,
     `log ${ctx.backends.log}`,
     `limits ${ctx.backends.limits}`,
+    // S9: which header the rate limits key clients by; "none" means one shared bucket.
+    `client address from ${proxyNote(trustedProxy())}`,
   ];
   if (config.paused) notes.push("program is PAUSED: /api/attest will refuse");
   const active = activeAttester(config, clusterNow);
@@ -118,6 +121,10 @@ export async function runStartupChecks(build: () => StartupContext = getServerCo
     notes.push(`attester rotation to ${config.pendingAttester} activates at ${when}; ${effect}`);
   }
   return notes;
+}
+
+function proxyNote(proxy: TrustedProxy): string {
+  return proxy === "none" ? "nowhere (TRUSTED_PROXY=none: every client shares one rate-limit bucket)" : `the ${proxy} proxy`;
 }
 
 function misconfigured<T>(check: () => T): T {

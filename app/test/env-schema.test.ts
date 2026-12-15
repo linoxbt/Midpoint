@@ -106,16 +106,15 @@ describe("parseServerEnv", () => {
     const PUBLIC_URL = { NEXT_PUBLIC_APP_URL: "https://midpoint.example" };
     const dev = { ...VALID, ...PUBLIC_URL, DATABASE_URL: undefined, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined };
     expect(issuesFor(dev)).toEqual([]);
-    expect(issuesFor({ ...dev, NODE_ENV: "production" })).toEqual(["DATABASE_URL: is required in production"]);
+    const PROD = { NODE_ENV: "production", TRUSTED_PROXY: "cloudflare" } as const;
+    expect(issuesFor({ ...dev, ...PROD })).toEqual(["DATABASE_URL: is required in production"]);
     // Upstash alone does not hold the attestation log.
-    expect(issuesFor({ ...VALID, ...PUBLIC_URL, DATABASE_URL: undefined, NODE_ENV: "production" })).toEqual([
+    expect(issuesFor({ ...VALID, ...PUBLIC_URL, DATABASE_URL: undefined, ...PROD })).toEqual([
       "DATABASE_URL: is required in production",
     ]);
     // Postgres alone also holds the rate limits.
-    expect(
-      issuesFor({ ...VALID, ...PUBLIC_URL, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined, NODE_ENV: "production" }),
-    ).toEqual([]);
-    expect(issuesFor({ ...VALID, ...PUBLIC_URL, NODE_ENV: "production" })).toEqual([]);
+    expect(issuesFor({ ...VALID, ...PUBLIC_URL, UPSTASH_REDIS_REST_URL: undefined, UPSTASH_REDIS_REST_TOKEN: undefined, ...PROD })).toEqual([]);
+    expect(issuesFor({ ...VALID, ...PUBLIC_URL, ...PROD })).toEqual([]);
     expect(issuesFor({ ...VALID, UPSTASH_REDIS_REST_TOKEN: undefined })).toEqual([
       "UPSTASH_REDIS_REST_TOKEN: UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN must be set together",
     ]);
@@ -187,10 +186,33 @@ describe("parseServerEnv", () => {
   });
 
   it("S18: refuses a localhost app URL in production", () => {
-    expect(issuesFor({ ...VALID, NODE_ENV: "production" })).toEqual(["NEXT_PUBLIC_APP_URL: must be the public URL in production, not localhost"]);
+    expect(issuesFor({ ...VALID, NODE_ENV: "production", TRUSTED_PROXY: "cloudflare" })).toEqual([
+      "NEXT_PUBLIC_APP_URL: must be the public URL in production, not localhost",
+    ]);
     expect(issuesFor({ ...VALID, RENDER: "true" })).toEqual(["NEXT_PUBLIC_APP_URL: must be the public URL in production, not localhost"]);
-    // A fully local production build (local validator, as in end-to-end tests) is allowed off a host.
-    expect(issuesFor({ ...VALID, NODE_ENV: "production", RPC_URL: "http://127.0.0.1:8899" })).toEqual([]);
+    // A fully local production build (local validator, as in end-to-end tests) is allowed off a host,
+    // with the shared rate-limit bucket accepted explicitly.
+    const local = { ...VALID, NODE_ENV: "production", RPC_URL: "http://127.0.0.1:8899", TRUSTED_PROXY: "none", ALLOW_SHARED_RATE_LIMIT: "1" };
+    expect(issuesFor(local)).toEqual([]);
+  });
+
+  it("S9: in production off Render and Vercel, TRUSTED_PROXY must be set, and none accepted explicitly", () => {
+    const prod = { ...VALID, NEXT_PUBLIC_APP_URL: "https://midpoint.example", NODE_ENV: "production" };
+    expect(issuesFor(prod)).toEqual([
+      "TRUSTED_PROXY: is required in production off Render and Vercel: render, vercel, cloudflare, or none with ALLOW_SHARED_RATE_LIMIT=1",
+    ]);
+    expect(issuesFor({ ...prod, TRUSTED_PROXY: "none" })).toEqual([
+      "TRUSTED_PROXY: none makes every client share one rate-limit bucket; in production also set ALLOW_SHARED_RATE_LIMIT=1 to accept that",
+    ]);
+    expect(issuesFor({ ...prod, TRUSTED_PROXY: "none", ALLOW_SHARED_RATE_LIMIT: "1" })).toEqual([]);
+    for (const proxy of ["render", "vercel", "cloudflare"]) expect(issuesFor({ ...prod, TRUSTED_PROXY: proxy })).toEqual([]);
+    // The platforms are detected.
+    expect(issuesFor({ ...prod, RENDER: "true" })).toEqual([]);
+    expect(issuesFor({ ...prod, VERCEL: "1" })).toEqual([]);
+    // Render with an explicit none still needs the opt-in.
+    expect(issuesFor({ ...prod, RENDER: "true", TRUSTED_PROXY: "none" })).toHaveLength(1);
+    // Development is unchanged.
+    expect(issuesFor({ ...VALID })).toEqual([]);
   });
 
   it("rejects malformed keys and addresses", () => {

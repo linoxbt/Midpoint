@@ -34,14 +34,57 @@ export interface KvStore {
 }
 
 /**
- * Any failure of a limiter or store becomes a StoreError, which every route
- * answers 503 with Retry-After instead of a bare 500.
+ * The longest any one store call may take, client side, before it fails
+ * (S11): a database pool that is exhausted queues callers, and an Upstash
+ * call that hangs never returns, so without a deadline requests pile up
+ * unbounded. Longer than the 5 s statement timeout, so the database's own
+ * limit normally fires first.
  */
-export function guardLimiter(limiter: RateLimiter): RateLimiter {
+export const STORE_CALL_TIMEOUT_MS = 6_000;
+
+/** Raised when a store call outlives its deadline. */
+export class StoreTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`store call timed out after ${ms} ms`);
+    this.name = "StoreTimeoutError";
+  }
+}
+
+/** `promise`, or a StoreTimeoutError after `ms` (then `onTimeout` runs, e.g. to cancel the query). */
+export function withDeadline<T>(promise: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> {
+  if (!(ms > 0)) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new StoreTimeoutError(ms));
+      try {
+        onTimeout?.();
+      } catch {
+        // Cancelling is best effort.
+      }
+    }, ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+/**
+ * Any failure of a limiter or store, a call past its deadline included,
+ * becomes a StoreError, which every route answers 503 with Retry-After
+ * instead of a bare 500 (or a request that never ends).
+ */
+export function guardLimiter(limiter: RateLimiter, timeoutMs: number = STORE_CALL_TIMEOUT_MS): RateLimiter {
   return {
     async limit(key) {
       try {
-        return await limiter.limit(key);
+        return await withDeadline(limiter.limit(key), timeoutMs);
       } catch (cause) {
         throw new StoreError("limits", "rate limiter unavailable", { cause });
       }
@@ -49,12 +92,12 @@ export function guardLimiter(limiter: RateLimiter): RateLimiter {
   };
 }
 
-export function guardKv(kv: KvStore): KvStore {
+export function guardKv(kv: KvStore, timeoutMs: number = STORE_CALL_TIMEOUT_MS): KvStore {
   const wrap =
     <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
     async (...a: A): Promise<R> => {
       try {
-        return await f(...a);
+        return await withDeadline(f(...a), timeoutMs);
       } catch (cause) {
         throw new StoreError("kv", "short-lived store unavailable", { cause });
       }
@@ -291,16 +334,37 @@ export function upstashRedis(url: string, token: string, deserialize = false): R
   return new Redis({ url, token, automaticDeserialization: deserialize });
 }
 
-export function upstashRateLimiter(redis: Redis, prefix: string, max: number, windowSecs: number): RateLimiter {
-  const rl = new Ratelimit({
+/** The slice of @upstash/ratelimit's Ratelimit this app uses. */
+export interface UpstashLimit {
+  limit(key: string): Promise<{ success: boolean; reset: number; reason?: string }>;
+}
+type RatelimitConfig = ConstructorParameters<typeof Ratelimit>[0];
+
+/**
+ * An Upstash sliding-window limiter. @upstash/ratelimit lets a request
+ * through (success: true, reason "timeout") when Redis takes longer than its
+ * `timeout`, 5 s by default: a slow Upstash would switch every limit off
+ * (S10). Its timeout is turned off (0) and any "timeout" answer is refused
+ * as a store failure; the deadline is guardLimiter's, which fails closed.
+ */
+export function upstashRateLimiter(
+  redis: Redis,
+  prefix: string,
+  max: number,
+  windowSecs: number,
+  make: (config: RatelimitConfig) => UpstashLimit = (config) => new Ratelimit(config),
+): RateLimiter {
+  const rl = make({
     redis,
     prefix: `midpoint:rl:${prefix}`,
     limiter: Ratelimit.slidingWindow(max, `${windowSecs} s`),
     analytics: false,
+    timeout: 0,
   });
   return {
     async limit(key) {
       const r = await rl.limit(key);
+      if (r.reason === "timeout") throw new StoreError("limits", "rate limiter timed out (refused, not let through)");
       return { ok: r.success, retryAfterSecs: r.success ? 0 : Math.max(0, (r.reset - Date.now()) / 1000) };
     },
   };

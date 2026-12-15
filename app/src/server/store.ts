@@ -18,6 +18,7 @@ import {
   postgresKv,
   postgresRateLimiter,
   type RateLimiter,
+  STORE_CALL_TIMEOUT_MS,
   upstashKv,
   upstashRateLimiter,
   upstashRedis,
@@ -26,8 +27,14 @@ import { postgresJsExecutor, type SqlExecutor } from "./log";
 
 export interface SharedStore {
   backend: "upstash" | "postgres" | "memory";
-  /** The Postgres executor when DATABASE_URL is set (the attestation log lives there). */
+  /** The Postgres executor for rate limits and the KV store, when DATABASE_URL is set. */
   sql: SqlExecutor | null;
+  /**
+   * The attestation log's executor, on a pool of its own (S11): a flood of
+   * limiter and cache queries can exhaust theirs, never the log's, so a
+   * signature that passed every limit can still be logged.
+   */
+  logSql: SqlExecutor | null;
   kv: KvStore;
   /** A per-minute limiter under `prefix`, on the shared backend; failures become StoreError. */
   limiter(prefix: string, perMinute: number): RateLimiter;
@@ -44,9 +51,15 @@ export function getSharedStore(): SharedStore {
 
 const nonEmpty = (v: string | undefined) => (v && v.trim() !== "" ? v.trim() : undefined);
 
-export function buildSharedStore(env: Env): SharedStore {
+/** Opens a postgres.js pool (tests pass a fake). */
+export type Connect = (url: string, options: PgOptions) => Pick<postgres.Sql, "unsafe">;
+const connectPostgres: Connect = (url, options) => postgres(url, options);
+
+export function buildSharedStore(env: Env, connect: Connect = connectPostgres): SharedStore {
   const url = nonEmpty(env.DATABASE_URL);
-  const sql = url ? postgresJsExecutor(postgres(url, postgresOptions(url, env))) : null;
+  const timeoutMs = queryTimeoutMs(env);
+  const sql = url ? postgresJsExecutor(connect(url, postgresOptions(url, env)), { timeoutMs }) : null;
+  const logSql = url ? postgresJsExecutor(connect(url, postgresOptions(url, env, "log")), { timeoutMs }) : null;
   const upstashUrl = nonEmpty(env.UPSTASH_REDIS_REST_URL);
   const upstashToken = nonEmpty(env.UPSTASH_REDIS_REST_TOKEN);
 
@@ -56,6 +69,7 @@ export function buildSharedStore(env: Env): SharedStore {
     return {
       backend: "upstash",
       sql,
+      logSql,
       kv: guardKv(upstashKv(upstashRedis(upstashUrl, upstashToken))),
       limiter: (prefix, perMinute) => guardLimiter(upstashRateLimiter(forLimits, prefix, perMinute, 60)),
     };
@@ -64,6 +78,7 @@ export function buildSharedStore(env: Env): SharedStore {
     return {
       backend: "postgres",
       sql,
+      logSql,
       kv: guardKv(postgresKv(sql)),
       limiter: (prefix, perMinute) => guardLimiter(postgresRateLimiter(sql, prefix, perMinute, 60_000)),
     };
@@ -71,6 +86,7 @@ export function buildSharedStore(env: Env): SharedStore {
   return {
     backend: "memory",
     sql: null,
+    logSql: null,
     kv: memoryKv(),
     limiter: (_prefix, perMinute) => memoryRateLimiter(perMinute, 60_000),
   };
@@ -84,14 +100,18 @@ export function buildSharedStore(env: Env): SharedStore {
  * - statement_timeout (DATABASE_STATEMENT_TIMEOUT_MS, default 5 s; 0 turns it
  *   off, for poolers that refuse startup parameters) bounds every query, so
  *   a stuck database fails a request instead of hanging it.
- * - A pool of DATABASE_POOL_MAX (default 5) connections: one attestation
- *   makes about six short queries, and a page of visitors many reads.
+ * - A pool of DATABASE_POOL_MAX (default 5) connections for rate limits
+ *   and the KV store: a page of visitors makes many short queries. The
+ *   attestation log has its own pool of DATABASE_LOG_POOL_MAX (default 2).
  * - prepare:false suits transaction poolers (Supabase, Neon).
+ * Every call also has a client-side deadline, DATABASE_QUERY_TIMEOUT_MS
+ * (default 6 s; 0 turns it off), covering the wait for a pooled connection.
  */
-export function postgresOptions(url: string, env: Env): postgres.Options<Record<string, postgres.PostgresType>> {
+export function postgresOptions(url: string, env: Env, pool: "shared" | "log" = "shared"): PgOptions {
   const statementTimeout = intOr(env.DATABASE_STATEMENT_TIMEOUT_MS, 5_000);
-  const opts: postgres.Options<Record<string, postgres.PostgresType>> = {
-    max: Math.max(1, Math.min(intOr(env.DATABASE_POOL_MAX, 5), 50)),
+  const max = pool === "log" ? intOr(env.DATABASE_LOG_POOL_MAX, 2) : intOr(env.DATABASE_POOL_MAX, 5);
+  const opts: PgOptions = {
+    max: Math.max(1, Math.min(max, 50)),
     prepare: false,
     idle_timeout: 20,
     connect_timeout: 10,
@@ -100,6 +120,13 @@ export function postgresOptions(url: string, env: Env): postgres.Options<Record<
   if (statementTimeout > 0) opts.connection = { statement_timeout: statementTimeout };
   if (needsTls(url)) opts.ssl = "require";
   return opts;
+}
+
+export type PgOptions = postgres.Options<Record<string, postgres.PostgresType>>;
+
+/** The client-side deadline for one database call (S11). */
+export function queryTimeoutMs(env: Env): number {
+  return intOr(env.DATABASE_QUERY_TIMEOUT_MS, STORE_CALL_TIMEOUT_MS);
 }
 
 function intOr(value: string | undefined, fallback: number): number {

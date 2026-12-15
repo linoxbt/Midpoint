@@ -20,6 +20,7 @@ import { sha256Hex } from "@midpoint/core/http";
 import type { Sql } from "postgres";
 
 import { StoreError, toJson } from "./http";
+import { withDeadline } from "./limits";
 import { describeError, logEvent } from "./observe";
 
 export interface AttestationRecord {
@@ -87,9 +88,22 @@ export class LogError extends StoreError {
 /** Runs one parameterised statement and returns its rows. */
 export type SqlExecutor = (text: string, params: readonly unknown[]) => Promise<readonly Record<string, unknown>[]>;
 
-/** The production executor: postgres.js, unprepared (transaction poolers). */
-export function postgresJsExecutor(sql: Sql): SqlExecutor {
-  return (text, params) => sql.unsafe(text, params as never[]);
+/**
+ * The production executor: postgres.js, unprepared (transaction poolers).
+ * With `timeoutMs`, a call that has not finished by then, whether still
+ * waiting for a pooled connection or running, is cancelled and rejects with
+ * StoreTimeoutError (S11): callers fail fast with a 503 instead of queueing
+ * without bound behind an exhausted pool.
+ */
+export function postgresJsExecutor(sql: Pick<Sql, "unsafe">, opts: { timeoutMs?: number } = {}): SqlExecutor {
+  return (text, params) => {
+    const query = sql.unsafe(text, params as never[]);
+    if (!opts.timeoutMs) return query;
+    return withDeadline(Promise.resolve(query), opts.timeoutMs, () => {
+      // The rejection after a cancel is already answered by the deadline.
+      void Promise.resolve(query.cancel()).catch(() => {});
+    });
+  };
 }
 
 /**

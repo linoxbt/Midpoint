@@ -103,10 +103,19 @@ export const serverEnvSchema = z
     /** Postgres pool size (default 5) and statement timeout in ms (default 5000; 0 turns it off). */
     DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).optional(),
     DATABASE_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(0).max(600_000).optional(),
+    /** The attestation log's own pool (default 2), apart from the limiter's. */
+    DATABASE_LOG_POOL_MAX: z.coerce.number().int().min(1).max(50).optional(),
+    /** Client-side deadline per database call in ms, pool wait included (default 6000; 0 turns it off). */
+    DATABASE_QUERY_TIMEOUT_MS: z.coerce.number().int().min(0).max(600_000).optional(),
     UPSTASH_REDIS_REST_URL: httpsOrLocalUrl.optional(),
     UPSTASH_REDIS_REST_TOKEN: filled.optional(),
     /** Which proxy sets the client address for rate limits; defaults to the platform (see http.ts). */
     TRUSTED_PROXY: z.enum(["render", "vercel", "cloudflare", "none"]).optional(),
+    /**
+     * "1" lets a production server run with TRUSTED_PROXY=none, where every
+     * client shares one rate-limit bucket (a single-user or local build).
+     */
+    ALLOW_SHARED_RATE_LIMIT: z.enum(["0", "1"]).optional(),
     NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
     /** Set by the hosts themselves; any value means a deployed server. */
     RENDER: z.string().optional(),
@@ -129,6 +138,23 @@ export const serverEnvSchema = z
       // A fully local production build (local RPC too, as in end-to-end tests) is allowed off a host.
       if (isLocalUrl(env.NEXT_PUBLIC_APP_URL) && (onHost || !isLocalUrl(env.RPC_URL))) {
         ctx.addIssue({ code: "custom", path: ["NEXT_PUBLIC_APP_URL"], message: "must be the public URL in production, not localhost" });
+      }
+      // S9: without a trusted client-address header every client shares one
+      // rate-limit bucket, so one visitor can lock out everyone. Render and
+      // Vercel are detected (http.ts trustedProxy); any other host must say.
+      const platformProxy = env.RENDER === "true" || env.VERCEL === "1";
+      if (!env.TRUSTED_PROXY && !platformProxy) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["TRUSTED_PROXY"],
+          message: "is required in production off Render and Vercel: render, vercel, cloudflare, or none with ALLOW_SHARED_RATE_LIMIT=1",
+        });
+      } else if (env.TRUSTED_PROXY === "none" && env.ALLOW_SHARED_RATE_LIMIT !== "1") {
+        ctx.addIssue({
+          code: "custom",
+          path: ["TRUSTED_PROXY"],
+          message: "none makes every client share one rate-limit bucket; in production also set ALLOW_SHARED_RATE_LIMIT=1 to accept that",
+        });
       }
     }
     if (onHost) {

@@ -84,8 +84,8 @@ function buildContext(env: ServerEnv): ServerContext {
   const jupiter = new JupiterClient({ apiKey: env.JUPITER_API_KEY });
 
   let log: AttestationLog;
-  if (store.sql) {
-    log = sqlLog(store.sql);
+  if (store.logSql) {
+    log = sqlLog(store.logSql);
   } else {
     warnDev("DATABASE_URL is unset: attestations are kept in memory and lost on restart");
     log = memoryLog();
@@ -111,7 +111,7 @@ function buildContext(env: ServerEnv): ServerContext {
       blink: store.limiter("blink", BLINK_PER_IP_PER_MINUTE),
       refusalBodies: store.limiter("refusal-bodies", REFUSAL_BODIES_PER_MINT_PER_MINUTE),
     },
-    backends: { log: store.sql ? "postgres" : "memory", limits: store.backend },
+    backends: { log: store.logSql ? "postgres" : "memory", limits: store.backend },
   };
 }
 

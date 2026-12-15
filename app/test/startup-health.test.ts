@@ -114,7 +114,9 @@ describe("B3: startup decides the active attester on the cluster clock", () => {
     // Before activation on the cluster clock, this key is still the active one.
     const before = ctx({ pendingAttester: OTHER, attesterActivatesAt: BigInt(activatesAt) }, activatesAt - 1);
     const notes = await runStartupChecks(() => before);
-    expect(notes.join("; ")).toMatch(/this server's key stops being accepted then/);
+    expect(notes.join("; ")).toMatch(/this server.s key stops being accepted then/);
+    // S9: the chosen proxy is in the startup report.
+    expect(notes.join("; ")).toMatch(/client address from /);
   });
 });
 
