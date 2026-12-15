@@ -3,7 +3,7 @@
  * @midpoint/core/settlement. Every chain read goes straight to the RPC node.
  * The Midpoint server supplies only the attestation log's record and the raw
  * CoinGecko responses; the checks re-hash those responses and re-run the
- * guards on them, so the server cannot make a check pass, and a check that
+ * guards on them; the signed method-2 pools_hash commits to them (method 1: partial), and a check that
  * cannot run is reported as not verified.
  */
 import { bytesToHex } from "@noble/hashes/utils.js";
@@ -117,6 +117,7 @@ export async function runVerification(
   const [tx, attester, chainGenesis, recordRes, sourcesRes] = await Promise.all([
     findSettlementTransaction(rpc, cfg.programId, order.kind, order.address, {
       knownSignature,
+      settledAt: order.settledAt,
       retryDelaysMs: INDEXING_RETRY_MS,
     }),
     currentAttester(rpc, cfg.programId),

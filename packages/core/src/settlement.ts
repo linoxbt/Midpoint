@@ -19,12 +19,19 @@
  *  5. Recompute the payment; compare it with the order's record, both limits,
  *     the USDC that moved, the escrow and the tokens the buyer received.
  *  6. The logged record carries the same message and signer, and its pool
- *     list hashes to the signed pools_hash.
+ *     list hashes to the signed pools_hash. For method 2 the signed hash also
+ *     covers the logged responses' digests and fetch times, the evaluation
+ *     time and the guard engine (pools.ts poolsHashV2).
  *  7. Each logged raw response hashes to the value logged at fetch time, and
- *     the guard pipeline re-run on them accepts with exactly the signed price,
- *     liquidity, pool count, flags and pools_hash.
+ *     the guard pipeline re-run on them, under the engine the signed message
+ *     implies (never the log's claim), accepts with exactly the signed price,
+ *     liquidity, pool count, flags and pools_hash. Logged fixture data is
+ *     refused unless the message is for devnet or localnet.
+ *  8. Provenance: with method 2, steps 6 and 7 together prove the responses
+ *     are the ones the signer committed to when signing. Method 1 signed
+ *     nothing about them: the step is reported as partial.
  *
- * Steps 6 and 7 need the log; when it is unavailable they are "skipped" and
+ * Steps 6 to 8 need the log; when it is unavailable they are "skipped" and
  * the verdict is "partial", never "verified".
  *
  * The module needs no Solana SDK: transactions come from the JSON-RPC
@@ -35,22 +42,24 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 
 import { base58Decode, base58Encode } from "./base58";
 import { type Candle, parseCandles, parseTokenSnapshot, type TokenSnapshot } from "./coingecko";
+import { CLUSTER_INFO } from "./clusters";
+import { ATTESTATION } from "./config";
 import { CodedError } from "./errors";
 import {
   type Evaluation,
-  GUARD_ENGINE,
   type GuardEngine,
   type GuardReport,
   poolEntriesFromReport,
   runGuards,
   selectCandidates,
 } from "./guards";
+import { jsonSourceSupported } from "./decimal";
 import { sha256Hex } from "./http";
 import { ED25519_PROGRAM_ID, discriminator, encodeAttestationArgs } from "./instructions";
 import { type AttestationMessage, MessageError, decodeMessage, messageDigest } from "./message";
 import { MESSAGE_LEN, USDC_DECIMALS } from "./onchain";
 import { configPda } from "./pda";
-import { type PoolEntry, PoolsHashError, poolsHash } from "./pools";
+import { type PoolEntry, PoolsHashError, poolsHash, poolsHashV2, type SourceDigest } from "./pools";
 import { PaymentError, paymentUsdc } from "./math";
 import type { BidAccount, DealAccount, DealStatus, MintCheck, SolanaRpc } from "./solana";
 
@@ -364,13 +373,53 @@ export interface RawSource {
 export interface LoggedEvidence {
   messageHex: string;
   attester: string;
-  mode: "live" | "fixture";
+  /** As logged; anything but "live" is refused unless the message is for devnet or localnet. */
+  mode: "live" | "fixture" | "replay";
   report: GuardReport;
-  sourceHashes: readonly { kind: "token" | "candles"; pool: string | null; url: string; sha256: string }[];
+  /** In log order. fetchedAtMs is required for method 2 (it is bound into pools_hash). */
+  sourceHashes: readonly { kind: "token" | "candles"; pool: string | null; url: string; sha256: string; fetchedAtMs?: number }[];
 }
 
 /** How far the logged evaluation time may sit from issued_at for a live price. */
 export const MAX_EVALUATION_SKEW_SECS = 60;
+
+/**
+ * When guard engine 2 was introduced (2026-12-14T22:53:46Z). A method-1
+ * price issued before it was evaluated under engine 1; one issued after it
+ * under engine 2, or, within ENGINE_2_ROLLOUT_SECS of it, possibly still
+ * engine 1 on a server not yet updated. Method 2 is engine 3.
+ */
+export const ENGINE_2_SINCE = 1_797_288_826;
+export const ENGINE_2_ROLLOUT_SECS = 24 * 60 * 60;
+
+/**
+ * The guard engines that can have produced a signed message, from the signed
+ * method and issued_at alone (never from the log's report.engine), in the
+ * order to try them; empty for an unknown method.
+ */
+export function enginesForMessage(m: Pick<AttestationMessage, "method" | "issuedAt">): GuardEngine[] {
+  if (m.method === ATTESTATION.METHOD_CANDLE_VWAP_BOUND) return [3];
+  if (m.method !== ATTESTATION.METHOD_CANDLE_ESTIMATE) return [];
+  const issued = Number(m.issuedAt);
+  if (issued < ENGINE_2_SINCE) return [1];
+  return issued < ENGINE_2_SINCE + ENGINE_2_ROLLOUT_SECS ? [2, 1] : [2];
+}
+
+/** Clusters whose messages may carry logged fixture data (the recorded stand-in market is devnet-only). */
+const FIXTURE_GENESIS = new Set([CLUSTER_INFO.devnet.genesisHash, CLUSTER_INFO.localnet.genesisHash]);
+
+/** The method-2 pools_hash from a pool-list hash and the logged evidence. */
+function boundHash(poolListHash: Uint8Array, sources: readonly SourceDigest[], evaluatedAt: number): Uint8Array {
+  return poolsHashV2({ poolListHash, sources, evaluatedAt, engine: 3 });
+}
+
+/** The logged source hashes as SourceDigests; a missing fetch time is an error for method 2. */
+function loggedDigests(logged: Pick<LoggedEvidence, "sourceHashes">): SourceDigest[] {
+  return logged.sourceHashes.map((h, i) => {
+    if (typeof h.fetchedAtMs !== "number") throw new PoolsHashError("InvalidPool", `logged response ${i} has no fetch time`);
+    return { kind: h.kind, pool: h.pool, sha256: h.sha256, fetchedAtMs: h.fetchedAtMs };
+  });
+}
 
 export interface RecomputeResult {
   status: "pass" | "fail";
@@ -400,12 +449,20 @@ export function recomputeFromSources(p: {
   const tokenSource = tokenSources[0]!;
   const evaluatedAt = logged.report.evaluatedAt;
   if (!Number.isSafeInteger(evaluatedAt) || evaluatedAt <= 0) return fail("the logged evaluation time is not valid");
-  const mode = logged.mode === "fixture" ? "fixture" : "live";
+  // The log's mode is not signed: fixture data is accepted only for a devnet or localnet message, and a
+  // replay is never signed at all.
+  const loggedMode: string = logged.mode;
+  if (loggedMode !== "live" && loggedMode !== "fixture") return fail(`the log says mode "${loggedMode}", which is never signed`);
+  if (loggedMode === "fixture" && !FIXTURE_GENESIS.has(m.genesisHash)) {
+    return fail("the log says the price came from the recorded fixture market, which is refused outside devnet and localnet");
+  }
+  const mode = loggedMode;
   if (mode === "live" && Math.abs(Number(m.issuedAt) - evaluatedAt) > MAX_EVALUATION_SKEW_SECS) {
     return fail(`the logged evaluation time ${evaluatedAt} is more than ${MAX_EVALUATION_SKEW_SECS} s from issued_at ${m.issuedAt}`);
   }
-  const engine: GuardEngine = logged.report.engine === undefined ? 1 : (logged.report.engine as GuardEngine);
-  if (engine !== 1 && engine !== GUARD_ENGINE) return fail(`the log names guard engine ${String(logged.report.engine)}, which this page does not know`);
+  // The engine follows from the signed method and issued_at; the log's report.engine is not trusted.
+  const engines = enginesForMessage(m);
+  if (engines.length === 0) return fail(`the message names method ${m.method}, which this page does not know`);
 
   let token: TokenSnapshot;
   const candles = new Map<string, readonly Candle[]>();
@@ -421,9 +478,7 @@ export function recomputeFromSources(p: {
   }
   if (token.mint !== m.tokenMint) return fail(`the logged token response is for ${token.mint}, not the signed mint ${m.tokenMint}`);
 
-  // Candidates without a candle response were unreadable when evaluated (they count against guard 2).
-  const { candidates } = selectCandidates(token, m.tokenMint, evaluatedAt, engine);
-  const unavailable = new Set(candidates.map((c) => c.address).filter((a) => !candles.has(a)));
+  const candleFetchedAt = new Map(sources.filter((s) => s.kind === "candles").map((s) => [s.pool!, s.fetchedAtMs / 1000]));
   const mintCheck: MintCheck = {
     ok: true,
     mint: {
@@ -436,41 +491,67 @@ export function recomputeFromSources(p: {
       extensions: [],
     },
   };
-  let evaluation: Evaluation;
-  try {
-    evaluation = runGuards({
-      mint: m.tokenMint,
-      mode,
-      now: evaluatedAt,
-      mintCheck,
-      token,
-      candles,
-      unavailable,
-      snapshotFetchedAt: mode === "live" ? Math.floor(tokenSource.fetchedAtMs / 1000) : undefined,
-      engine,
-    });
-  } catch (e) {
-    return fail(`the guards cannot run on the logged responses: ${(e as Error).message}`);
+  let first: RecomputeResult | null = null;
+  for (const engine of engines) {
+    const attempt = recomputeWith(engine);
+    if (attempt.status === "pass") return attempt;
+    first ??= attempt;
   }
-  const r = evaluation.report;
-  const a = evaluation.args;
-  if (r.decision !== "accepted" || a === null) return fail(`on the logged responses the guards refuse (${r.reason}): ${r.message}`, r);
-  const diffs: string[] = [];
-  if (a.priceUsdE18 !== m.priceUsdE18) diffs.push(`price ${a.priceUsdE18} (signed ${m.priceUsdE18})`);
-  if (a.liquidityUsdCents !== m.liquidityUsdCents) diffs.push(`liquidity ${a.liquidityUsdCents} cents (signed ${m.liquidityUsdCents})`);
-  if (a.poolCount !== m.poolCount) diffs.push(`${a.poolCount} pools (signed ${m.poolCount})`);
-  if (a.flags !== m.flags) diffs.push(`flags ${a.flags} (signed ${m.flags})`);
-  if (a.method !== m.method) diffs.push(`method ${a.method} (signed ${m.method})`);
-  if (a.windowSecs !== m.windowSecs) diffs.push(`window ${a.windowSecs} s (signed ${m.windowSecs})`);
-  if (!same(a.poolsHash, m.poolsHash)) diffs.push(`pools_hash ${bytesToHex(a.poolsHash)} (signed ${bytesToHex(m.poolsHash)})`);
-  if (diffs.length > 0) return fail(`Recomputed from the logged responses: ${diffs.join("; ")}.`, r);
-  return {
-    status: "pass",
-    detail:
-      `Re-ran the guards (engine ${engine}) on the ${sources.length} logged responses at ${evaluatedAt}: accepted, with exactly ` +
-      `the signed price, liquidity, pool count, flags and pools_hash.`,
-    report: r,
-  };
+  return first!;
+
+  function recomputeWith(engine: GuardEngine): RecomputeResult {
+    // Candidates without a candle response were unreadable when evaluated (they count against guard 2).
+    const { candidates } = selectCandidates(token, m.tokenMint, evaluatedAt, engine);
+    const unavailable = new Set(candidates.map((c) => c.address).filter((a) => !candles.has(a)));
+    let evaluation: Evaluation;
+    try {
+      evaluation = runGuards({
+        mint: m.tokenMint,
+        mode,
+        now: evaluatedAt,
+        mintCheck,
+        token,
+        candles,
+        unavailable,
+        snapshotFetchedAt: mode === "live" ? Math.floor(tokenSource.fetchedAtMs / 1000) : undefined,
+        candleFetchedAt,
+        engine,
+      });
+    } catch (e) {
+      return fail(`the guards (engine ${engine}) cannot run on the logged responses: ${(e as Error).message}`);
+    }
+    const r = evaluation.report;
+    const a = evaluation.args;
+    if (r.decision !== "accepted" || a === null) {
+      return fail(`on the logged responses the guards (engine ${engine}) refuse (${r.reason}): ${r.message}`, r);
+    }
+    let method = a.method;
+    let hash = a.poolsHash;
+    if (m.method === ATTESTATION.METHOD_CANDLE_VWAP_BOUND) {
+      method = ATTESTATION.METHOD_CANDLE_VWAP_BOUND;
+      try {
+        hash = boundHash(a.poolsHash, sources, evaluatedAt);
+      } catch (e) {
+        return fail(`the logged responses cannot be bound into a pools_hash: ${(e as Error).message}`, r);
+      }
+    }
+    const diffs: string[] = [];
+    if (a.priceUsdE18 !== m.priceUsdE18) diffs.push(`price ${a.priceUsdE18} (signed ${m.priceUsdE18})`);
+    if (a.liquidityUsdCents !== m.liquidityUsdCents) diffs.push(`liquidity ${a.liquidityUsdCents} cents (signed ${m.liquidityUsdCents})`);
+    if (a.poolCount !== m.poolCount) diffs.push(`${a.poolCount} pools (signed ${m.poolCount})`);
+    if (a.flags !== m.flags) diffs.push(`flags ${a.flags} (signed ${m.flags})`);
+    if (method !== m.method) diffs.push(`method ${method} (signed ${m.method})`);
+    if (a.windowSecs !== m.windowSecs) diffs.push(`window ${a.windowSecs} s (signed ${m.windowSecs})`);
+    if (!same(hash, m.poolsHash)) diffs.push(`pools_hash ${bytesToHex(hash)} (signed ${bytesToHex(m.poolsHash)})`);
+    if (diffs.length > 0) return fail(`Recomputed from the logged responses (engine ${engine}): ${diffs.join("; ")}.`, r);
+    return {
+      status: "pass",
+      detail:
+        `Re-ran the guards (engine ${engine}, from the signed method ${m.method}) on the ${sources.length} logged responses at ` +
+        `${evaluatedAt}: accepted, with exactly the signed price, liquidity, pool count, flags and pools_hash.`,
+      report: r,
+    };
+  }
 }
 
 /** Re-hashes every downloaded body and compares it with the hash the log recorded at fetch time. */
@@ -483,7 +564,16 @@ export function checkSourceHashes(
   const total = logged.sourceHashes.length;
   logged.sourceHashes.forEach((expected, i) => {
     const got = sources[i];
-    if (got && got.url === expected.url && got.kind === expected.kind && got.pool === expected.pool && sha256Hex(got.body) === expected.sha256) {
+    const sameTime = expected.fetchedAtMs === undefined || got?.fetchedAtMs === expected.fetchedAtMs;
+    if (
+      got &&
+      got.url === expected.url &&
+      got.kind === expected.kind &&
+      got.pool === expected.pool &&
+      sameTime &&
+      got.sha256 === expected.sha256 &&
+      sha256Hex(got.body) === expected.sha256
+    ) {
       matched++;
     } else {
       mismatched.push(expected.url);
@@ -497,7 +587,7 @@ export function checkSourceHashes(
 // Verification
 // ---------------------------------------------------------------------------
 
-export type StepId = "extract" | "signature" | "attester" | "message" | "payment" | "pools" | "sources";
+export type StepId = "extract" | "signature" | "attester" | "message" | "payment" | "pools" | "sources" | "provenance";
 export type StepStatus = "pass" | "fail" | "skipped";
 
 export interface VerifyStep {
@@ -532,6 +622,12 @@ export interface VerifyInput {
   logged: LoggedEvidence | null;
   /** The logged raw responses; null when they could not be downloaded. */
   sources: readonly RawSource[] | null;
+  /**
+   * Whether this runtime's JSON.parse exposes number source text (decimal.ts
+   * jsonSourceSupported, the default). Without it the guards are not
+   * recomputed: the step is reported as partial, never as a failure.
+   */
+  exactJson?: boolean;
 }
 
 /** verified: every step passed. partial: none failed but some could not be checked. failed: a step failed. */
@@ -569,9 +665,19 @@ const LABELS: Record<StepId, string> = {
   payment: "Payment, tokens and limits match the transaction",
   pools: "Logged record matches: same message and signer, pool list hashes to the signed pools_hash",
   sources: "Logged CoinGecko responses: hashes match, and the guards recomputed on them give the signed price",
+  provenance: "The signature commits to those exact responses, the evaluation time and the guard rules",
 };
 
-const ORDER: StepId[] = ["extract", "signature", "attester", "message", "payment", "pools", "sources"];
+const ORDER: StepId[] = ["extract", "signature", "attester", "message", "payment", "pools", "sources", "provenance"];
+
+/** The sources step's detail when the browser's JSON.parse cannot give exact number text. */
+export const PARTIAL_NO_EXACT_JSON =
+  "Partial: this browser cannot parse exact numbers (JSON.parse source text access), so the recomputation would not be exact.";
+
+/** The provenance step's detail for a method-1 price: reported as partial, never verified. */
+export const PROVENANCE_PARTIAL =
+  "Partial: signed before provenance binding (method 1). The responses match the log and reproduce the signed price, " +
+  "but nothing signed commits to them, so the log could have been assembled after signing.";
 
 function same(a: Uint8Array, b: Uint8Array): boolean {
   return a.length === b.length && a.every((x, i) => x === b[i]);
@@ -759,31 +865,47 @@ export function verifySettlement(input: VerifyInput): VerifyResult {
   if (logged === null) {
     skip("pools", "The attestation log has no record for this signature, so the pool list cannot be checked.");
     skip("sources", "Not checked: there is no logged record.");
+    skip("provenance", "Not checked: there is no logged record.");
     result.verdict = "partial";
     return result;
   }
+  const bound = m.method === ATTESTATION.METHOD_CANDLE_VWAP_BOUND;
   if (logged.messageHex.toLowerCase() !== result.messageHex) return fail("pools", "The logged message differs from the one in the transaction.");
   if (logged.attester !== result.attester) {
     return fail("pools", `The log names signer ${logged.attester}; the transaction was signed by ${result.attester}.`);
   }
+  if (enginesForMessage(m).length === 0) return fail("pools", `The message names method ${m.method}, which this page does not know.`);
   let loggedPools: PoolEntry[];
   let hash: Uint8Array;
   try {
     loggedPools = poolEntriesFromReport(logged.report.pools);
     hash = poolsHash(loggedPools);
+    if (bound) hash = boundHash(hash, loggedDigests(logged), logged.report.evaluatedAt);
   } catch (e) {
-    return fail("pools", e instanceof PoolsHashError || e instanceof RangeError ? `The logged pool list is malformed: ${e.message}` : "The logged pool list is malformed.");
+    return fail(
+      "pools",
+      e instanceof PoolsHashError || e instanceof RangeError ? `The logged pool list or evidence is malformed: ${e.message}` : "The logged pool list is malformed.",
+    );
   }
   if (loggedPools.length !== m.poolCount) return fail("pools", `The log lists ${loggedPools.length} pools; the message says ${m.poolCount}.`);
   if (!same(hash, m.poolsHash)) {
-    return fail("pools", `The logged pools hash to ${bytesToHex(hash)}; the message signs ${bytesToHex(m.poolsHash)}.`);
+    const what = bound ? "The logged pools, response digests, fetch times and evaluation time" : "The logged pools";
+    return fail("pools", `${what} hash to ${bytesToHex(hash)}; the message signs ${bytesToHex(m.poolsHash)}.`);
   }
-  pass("pools", `Same message and signer; ${m.poolCount} logged pool${m.poolCount === 1 ? "" : "s"} hash to ${bytesToHex(hash)}, the signed value.`);
+  const plural = m.poolCount === 1 ? "" : "s";
+  pass(
+    "pools",
+    bound
+      ? `Same message and signer; ${m.poolCount} logged pool${plural}, the ${logged.sourceHashes.length} logged response digests and fetch times, ` +
+          `the evaluation time ${logged.report.evaluatedAt} and engine 3 hash to ${bytesToHex(hash)}, the signed value (method 2).`
+      : `Same message and signer; ${m.poolCount} logged pool${plural} hash to ${bytesToHex(hash)}, the signed value.`,
+  );
 
   // 7. The raw responses: hashes, then the guards recomputed on them.
   if (input.sources === null || (input.sources.length === 0 && logged.sourceHashes.length > 0)) {
     const why = input.sources === null ? "could not be downloaded" : "are not stored in the log for this record";
     skip("sources", `The logged responses ${why}, so their hashes were not checked and the guards were not recomputed.`);
+    skip("provenance", "Not checked: the responses were not available.");
     result.verdict = "partial";
     return result;
   }
@@ -791,10 +913,31 @@ export function verifySettlement(input: VerifyInput): VerifyResult {
   if (hashes.mismatched.length > 0) {
     return fail("sources", `${hashes.matched} of ${hashes.total} responses match their logged hashes. Mismatched: ${hashes.mismatched.join(", ")}.`);
   }
+  if (!(input.exactJson ?? jsonSourceSupported())) {
+    skip(
+      "sources",
+      `${PARTIAL_NO_EXACT_JSON} All ${hashes.total} responses hash to the logged values, but the guards were not recomputed on them.`,
+    );
+    skip("provenance", "Not checked: the guards could not be recomputed in this browser.");
+    result.verdict = "partial";
+    return result;
+  }
   const re = recomputeFromSources({ sources: input.sources, logged, message: m, tokenDecimals: order.tokenDecimals });
   result.recomputed = re.report;
   if (re.status === "fail") return fail("sources", `All ${hashes.total} responses match their logged hashes, but: ${re.detail}`);
   pass("sources", `All ${hashes.total} responses hash to the logged values. ${re.detail}`);
+
+  // 8. Provenance.
+  if (!bound) {
+    skip("provenance", PROVENANCE_PARTIAL);
+    result.verdict = "partial";
+    return result;
+  }
+  pass(
+    "provenance",
+    `Method 2: the signed pools_hash commits to the ${hashes.total} responses checked above (by SHA-256 and fetch time), ` +
+      `the evaluation time and the guard engine, so they are the evidence the signer priced from, not a log assembled later.`,
+  );
   result.verdict = "verified";
   result.ok = true;
   return result;
@@ -807,13 +950,28 @@ export function verifySettlement(input: VerifyInput): VerifyResult {
 /** Signatures read per getSignaturesForAddress page. */
 export const SIGNATURE_PAGE = 100;
 /** At most this many signatures are scanned before giving up. */
-export const MAX_SIGNATURES_SCANNED = 1_000;
+export const MAX_SIGNATURES_SCANNED = 10_000;
+/**
+ * With `settledAt` known, only transactions whose blockTime is within this
+ * many seconds of it can be the settlement (the program records settled_at
+ * from the clock of the settling slot; blockTime is that slot's time). Older
+ * pages end the scan; newer rows are skipped without fetching them. 120 s is
+ * twice the attestation lifetime: a settlement lands inside its validity window.
+ */
+export const SETTLEMENT_TIME_SLACK_SECS = 120;
 
 export interface FindOptions {
   /** A signature already known to hold the settlement (the one this browser just sent); checked first. */
   knownSignature?: string | null;
   /** Upper bound on signatures scanned; default MAX_SIGNATURES_SCANNED. */
   maxSignatures?: number;
+  /**
+   * The order's settled_at (unix seconds, from the order account). When given,
+   * rows newer than settledAt + SETTLEMENT_TIME_SLACK_SECS are skipped unread
+   * and the scan stops at the first row older than settledAt - slack, so a
+   * flood of transactions after the settlement cannot hide it.
+   */
+  settledAt?: bigint | number | null;
   /**
    * Retries when nothing is found yet: a transaction sent moments ago may not
    * be indexed by the RPC node. Delays in milliseconds; default none.
@@ -825,12 +983,16 @@ export interface FindOptions {
 type SignatureRpc = Pick<SolanaRpc, "call" | "getTransactionJson">;
 
 async function signaturePage(rpc: SignatureRpc, address: string, limit: number, before: string | null) {
-  const rows = await rpc.call<{ signature: string; err: unknown }[]>("getSignaturesForAddress", [
+  const rows = await rpc.call<{ signature: string; err: unknown; blockTime?: number | null }[]>("getSignaturesForAddress", [
     address,
     { limit, commitment: "confirmed", ...(before === null ? {} : { before }) },
   ]);
   if (!Array.isArray(rows)) throw new TransactionShapeError("getSignaturesForAddress did not return an array");
-  return rows.map((r) => ({ signature: r.signature, failed: r.err !== null && r.err !== undefined }));
+  return rows.map((r) => ({
+    signature: r.signature,
+    failed: r.err !== null && r.err !== undefined,
+    blockTime: typeof r.blockTime === "number" ? r.blockTime : null,
+  }));
 }
 
 async function settlementIn(rpc: SignatureRpc, signature: string, programId: string, kind: OrderKind, order: string) {
@@ -843,9 +1005,11 @@ async function settlementIn(rpc: SignatureRpc, signature: string, programId: str
 /**
  * The successful transaction that settled `order` (take for a deal, fill_bid
  * for a bid), or null. Checks `knownSignature` first, then pages backwards
- * through the order address's signatures, newest first, so a flood of
- * unrelated transactions touching the address cannot hide the settlement.
- * Stops at the first successful settlement or after `maxSignatures`.
+ * (`before`) through the order address's signatures, newest first, so a flood
+ * of unrelated transactions touching the address cannot hide the settlement.
+ * With `settledAt`, only rows within SETTLEMENT_TIME_SLACK_SECS of it are
+ * read, and the scan ends once the pages are older than that. Stops at the
+ * first successful settlement or after `maxSignatures` (default 10,000).
  */
 export async function findSettlementTransaction(
   rpc: SignatureRpc,
@@ -862,12 +1026,21 @@ export async function findSettlementTransaction(
       const tx = await settlementIn(rpc, opts.knownSignature, programId, kind, order);
       if (tx) return tx;
     }
+    const settled = opts.settledAt === undefined || opts.settledAt === null ? null : Number(opts.settledAt);
     let before: string | null = null;
     let scanned = 0;
-    while (scanned < max) {
+    let passedWindow = false;
+    while (scanned < max && !passedWindow) {
       const want = Math.min(SIGNATURE_PAGE, max - scanned);
       const page = await signaturePage(rpc, order, want, before);
-      for (const { signature, failed } of page) {
+      for (const { signature, failed, blockTime } of page) {
+        if (settled !== null && blockTime !== null) {
+          if (blockTime < settled - SETTLEMENT_TIME_SLACK_SECS) {
+            passedWindow = true;
+            break;
+          }
+          if (blockTime > settled + SETTLEMENT_TIME_SLACK_SECS) continue;
+        }
         if (failed || signature === opts.knownSignature) continue;
         const tx = await settlementIn(rpc, signature, programId, kind, order);
         if (tx) return tx;

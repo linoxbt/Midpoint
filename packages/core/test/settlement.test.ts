@@ -26,8 +26,12 @@ import {
 import { paymentUsdc } from "../src/math";
 import { associatedTokenAddress, bidPda, bidVaultPda, dealPda, vaultPda } from "../src/pda";
 import {
+  ENGINE_2_SINCE,
+  enginesForMessage,
+  MAX_SIGNATURES_SCANNED,
   findSettlementTransaction,
   type LoggedEvidence,
+  PROVENANCE_PARTIAL,
   type OrderKind,
   type ParsedTransaction,
   parseTransactionResponse,
@@ -59,7 +63,7 @@ interface Balance {
   post: bigint | null;
 }
 
-/** An evaluation of the recorded market under the given guard engine (2 = today's rules, 1 = the rules before them). */
+/** An evaluation of the recorded market: 2 = today's signer (engine 3, method 2), 1 = engine 1, method 1. */
 async function evaluate(engine: 1 | 2) {
   const now = FIXTURE_MARKET.now;
   const live = await evaluateLive(
@@ -154,7 +158,7 @@ async function fixture(kind: OrderKind = "deal", engine: 1 | 2 = 2) {
     attester: base58Encode(pub),
     mode: "fixture",
     report,
-    sourceHashes: sources.map(({ kind: k, pool, url, sha256 }) => ({ kind: k, pool, url, sha256 })),
+    sourceHashes: sources.map(({ kind: k, pool, url, sha256, fetchedAtMs }) => ({ kind: k, pool, url, sha256, fetchedAtMs })),
   };
   return { instructions, order, balances, logged, sources, payment, maxPayment, minProceeds, attester: base58Encode(pub), evaluation };
 }
@@ -248,10 +252,11 @@ const ALL_PASS = [
   ["payment", "pass"],
   ["pools", "pass"],
   ["sources", "pass"],
+  ["provenance", "pass"],
 ];
 
 describe("verifySettlement: deals (recorded market, SIMULATED TEST DATA settlement)", () => {
-  it("passes all seven steps on an honest settlement", async () => {
+  it("passes all eight steps on an honest settlement", async () => {
     const { f, input } = await setup();
     const result = verifySettlement(input);
     expect(result.steps.map((s) => [s.id, s.status])).toEqual(ALL_PASS);
@@ -267,10 +272,16 @@ describe("verifySettlement: deals (recorded market, SIMULATED TEST DATA settleme
     expect(result.recomputed?.priceUsdE18).toBe(f.evaluation.report.priceUsdE18);
   });
 
-  it("rebuilds the signed pools_hash from the report's JSON", async () => {
+  it("rebuilds the signed pools_hash from the report's JSON and the logged evidence (method 2)", async () => {
     const { f } = await setup();
-    const { poolsHash } = await import("../src/pools");
-    expect(bytesToHex(poolsHash(poolEntriesFromReport(f.logged.report.pools)))).toBe(f.evaluation.report.poolsHashHex);
+    const { poolsHash, poolsHashV2 } = await import("../src/pools");
+    const list = poolsHash(poolEntriesFromReport(f.logged.report.pools));
+    expect(bytesToHex(list)).toBe(f.evaluation.report.poolListHashHex);
+    const sources = f.logged.sourceHashes.map((h) => ({ kind: h.kind, pool: h.pool, sha256: h.sha256, fetchedAtMs: h.fetchedAtMs! }));
+    const bound = poolsHashV2({ poolListHash: list, sources, evaluatedAt: f.logged.report.evaluatedAt, engine: 3 });
+    expect(bytesToHex(bound)).toBe(f.evaluation.report.poolsHashHex);
+    expect(f.evaluation.args!.method).toBe(2);
+    expect(f.evaluation.report.method).toBe(2);
   });
 
   it("reads keys loaded from an address lookup table", async () => {
@@ -287,14 +298,15 @@ describe("verifySettlement: deals (recorded market, SIMULATED TEST DATA settleme
   });
 
   describe("an unchecked step is never reported as verified", () => {
-    it("no log record: steps 6 and 7 skipped, verdict partial", async () => {
+    it("no log record: steps 6 to 8 skipped, verdict partial", async () => {
       const { input } = await setup();
       const result = verifySettlement({ ...input, logged: null });
       expect(result.verdict).toBe("partial");
       expect(result.ok).toBe(false);
-      expect(result.steps.slice(-2).map((s) => [s.id, s.status])).toEqual([
+      expect(result.steps.slice(-3).map((s) => [s.id, s.status])).toEqual([
         ["pools", "skipped"],
         ["sources", "skipped"],
+        ["provenance", "skipped"],
       ]);
       expect(result.steps.slice(0, 5).every((s) => s.status === "pass")).toBe(true);
     });
@@ -304,14 +316,30 @@ describe("verifySettlement: deals (recorded market, SIMULATED TEST DATA settleme
       const result = verifySettlement({ ...input, sources: null });
       expect(result.verdict).toBe("partial");
       expect(result.ok).toBe(false);
-      expect(result.steps.at(-1)).toMatchObject({ id: "sources", status: "skipped" });
+      expect(result.steps.at(-2)).toMatchObject({ id: "sources", status: "skipped" });
+      expect(result.steps.at(-1)).toMatchObject({ id: "provenance", status: "skipped" });
+    });
+
+    it("F12: a browser without exact JSON numbers: recomputation partial, not failed", async () => {
+      const { input } = await setup();
+      const result = verifySettlement({ ...input, exactJson: false });
+      expect(result.verdict).toBe("partial");
+      expect(result.ok).toBe(false);
+      expect(result.steps.filter((s) => s.status === "fail")).toEqual([]);
+      expect(result.steps.at(-2)).toMatchObject({ id: "sources", status: "skipped" });
+      expect(result.steps.at(-2)?.detail).toMatch(/^Partial: this browser cannot parse exact numbers/);
+      // Tampered bodies still fail: the hashes are checked first.
+      const sources = input.sources!.map((s, i) => (i === 1 ? { ...s, body: `${s.body} ` } : s));
+      expect(failedAt({ ...input, exactJson: false, sources }).id).toBe("sources");
+      // Default: this runtime has source text access.
+      expect(verifySettlement(input).verdict).toBe("verified");
     });
 
     it("a record whose bodies are not stored: step 7 skipped, verdict partial", async () => {
       const { input } = await setup();
       const result = verifySettlement({ ...input, sources: [] });
       expect(result.verdict).toBe("partial");
-      expect(result.steps.at(-1)?.detail).toMatch(/not stored/);
+      expect(result.steps.at(-2)?.detail).toMatch(/not stored/);
     });
   });
 
@@ -490,10 +518,30 @@ describe("verifySettlement: deals (recorded market, SIMULATED TEST DATA settleme
       expect(failed.detail).toMatch(/3 of 4 responses match/);
     });
 
-    it("a raw response that was swapped for another with a matching logged hash", async () => {
+    it("a raw response that was swapped for another with a matching logged hash (method 2: the signed hash binds the digest)", async () => {
+      const { input } = await setup();
+      const i = input.sources!.findIndex((s) => s.kind === "candles");
+      const forged = `${input.sources![i]!.body} `;
+      const sources = input.sources!.map((s, j) => (j === i ? { ...s, body: forged, sha256: sha256Hex(forged) } : s));
+      const sourceHashes = input.logged!.sourceHashes.map((h, j) => (j === i ? { ...h, sha256: sha256Hex(forged) } : h));
+      const failed = failedAt({ ...input, sources, logged: { ...input.logged!, sourceHashes } });
+      expect(failed.id).toBe("pools");
+      expect(failed.detail).toMatch(/response digests, fetch times and evaluation time hash to/);
+    });
+
+    it("a logged fetch time other than the one signed (method 2)", async () => {
+      const { input } = await setup();
+      const sourceHashes = input.logged!.sourceHashes.map((h, j) => (j === 0 ? { ...h, fetchedAtMs: h.fetchedAtMs! - 1 } : h));
+      expect(failedAt({ ...input, logged: { ...input.logged!, sourceHashes } }).id).toBe("pools");
+      // A downloaded body whose fetch time differs from the log's fails the hash check.
+      const sources = input.sources!.map((s, j) => (j === 0 ? { ...s, fetchedAtMs: s.fetchedAtMs - 1 } : s));
+      expect(failedAt({ ...input, sources }).id).toBe("sources");
+    });
+
+    it("a method-1 raw response swapped for another with a matching logged hash", async () => {
       // A log that rewrites a body and its hash together passes the hash check;
       // re-running the guards on it no longer gives the signed price.
-      const { input } = await setup();
+      const { input } = await setup("deal", 1);
       const i = input.sources!.findIndex((s) => s.kind === "candles");
       const body = input.sources![i]!.body;
       const parsed = JSON.parse(body) as { data: { attributes: { ohlcv_list: number[][] } } };
@@ -505,18 +553,40 @@ describe("verifySettlement: deals (recorded market, SIMULATED TEST DATA settleme
       const sourceHashes = input.logged!.sourceHashes.map((h, j) => (j === i ? { ...h, sha256: sha256Hex(forged) } : h));
       const failed = failedAt({ ...input, sources, logged: { ...input.logged!, sourceHashes } });
       expect(failed.id).toBe("sources");
-      expect(failed.detail).toMatch(/Recomputed from the logged responses: price/);
+      expect(failed.detail).toMatch(/Recomputed from the logged responses \(engine 1\): price/);
     });
 
     it("a logged evaluation time other than the one the signed price came from", async () => {
       const { input } = await setup();
       const report = { ...input.logged!.report, evaluatedAt: input.logged!.report.evaluatedAt - 600 };
-      const failed = failedAt({ ...input, logged: { ...input.logged!, report } });
-      expect(failed.id).toBe("sources");
+      // Method 2 signs the evaluation time: caught at the pools hash.
+      expect(failedAt({ ...input, logged: { ...input.logged!, report } }).id).toBe("pools");
+      // Method 1 did not: caught by recomputing.
+      const old = await setup("deal", 1);
+      const oldReport = { ...old.input.logged!.report, evaluatedAt: old.input.logged!.report.evaluatedAt - 600 };
+      expect(failedAt({ ...old.input, logged: { ...old.input.logged!, report: oldReport } }).id).toBe("sources");
+    });
+
+    it("logged fixture data for a mainnet message, or a logged replay (S3)", async () => {
+      const { input } = await setup();
+      const replay = failedAt({ ...input, logged: { ...input.logged!, mode: "replay" } });
+      expect(replay).toMatchObject({ id: "sources" });
+      expect(replay.detail).toMatch(/mode "replay", which is never signed/);
+      // The audit's reproduction: logged mode "fixture" skipped the issued_at check, on any cluster.
+      const { recomputeFromSources } = await import("../src/settlement");
+      const { decodeMessage } = await import("../src/message");
+      const m = decodeMessage(Uint8Array.from(Buffer.from(input.logged!.messageHex, "hex")));
+      const mainnet = { ...m, genesisHash: CLUSTER_INFO["mainnet-beta"].genesisHash, issuedAt: m.issuedAt + 30n * 86_400n };
+      const res = recomputeFromSources({ sources: input.sources!, logged: input.logged!, message: mainnet, tokenDecimals: 6 });
+      expect(res.status).toBe("fail");
+      expect(res.detail).toMatch(/refused outside devnet and localnet/);
+      const local = { ...m, genesisHash: CLUSTER_INFO.localnet.genesisHash };
+      expect(recomputeFromSources({ sources: input.sources!, logged: input.logged!, message: local, tokenDecimals: 6 }).status).toBe("pass");
     });
 
     it("a live record whose evaluation time is far from issued_at", async () => {
-      const { input } = await setup();
+      // Method 1 (method 2 signs the evaluation time, so step 6 would catch it first).
+      const { input } = await setup("deal", 1);
       const report = { ...input.logged!.report, evaluatedAt: input.logged!.report.evaluatedAt - 3600 };
       const failed = failedAt({ ...input, logged: { ...input.logged!, mode: "live", report } });
       expect(failed.detail).toMatch(/more than 60 s from issued_at/);
@@ -538,31 +608,52 @@ describe("verifySettlement: deals (recorded market, SIMULATED TEST DATA settleme
       payment: "skipped",
       pools: "skipped",
       sources: "skipped",
+      provenance: "skipped",
     });
   });
 });
 
 describe("verifySettlement: logged under the previous guard rules", () => {
-  it("recomputes a record without an engine field under the rules it was signed with", async () => {
+  it("recomputes a method-1 record under the engine its issued_at implies; provenance is partial", async () => {
     const { f, input } = await setup("deal", 1);
     expect(f.logged.report.engine).toBeUndefined();
+    expect(f.evaluation.args!.method).toBe(1);
     // The price the recorded market gave before completed-candle windows and capped weights.
     expect(f.evaluation.report.priceUsdE18).toBe("1897047900778");
     const result = verifySettlement(input);
-    expect(result.steps.map((s) => [s.id, s.status])).toEqual(ALL_PASS);
-    expect(result.steps.at(-1)?.detail).toMatch(/engine 1/);
+    expect(result.steps.map((s) => [s.id, s.status])).toEqual([...ALL_PASS.slice(0, -1), ["provenance", "skipped"]]);
+    expect(result.verdict).toBe("partial");
+    expect(result.ok).toBe(false);
+    expect(result.steps.find((s) => s.id === "sources")?.detail).toMatch(/engine 1, from the signed method 1/);
+    expect(result.steps.at(-1)?.detail).toBe(PROVENANCE_PARTIAL);
+    expect(PROVENANCE_PARTIAL).toMatch(/^Partial: signed before provenance binding/);
   });
 
-  it("does not let a record claim the old rules for a price signed under the new ones", async () => {
+  it("derives the engine from the signed message, never from the log's report.engine", async () => {
+    // Method 2: engine 3 whatever the log claims.
     const { input } = await setup("deal", 2);
     const report = { ...input.logged!.report };
     delete report.engine;
-    expect(failedAt({ ...input, logged: { ...input.logged!, report } }).id).toBe("sources");
+    expect(verifySettlement({ ...input, logged: { ...input.logged!, report } }).verdict).toBe("verified");
+    // Method 1 issued before engine 2 existed: engine 1, even when the log claims engine 2.
+    const old = await setup("deal", 1);
+    const claims2 = { ...old.input.logged!.report, engine: 2 };
+    const r = verifySettlement({ ...old.input, logged: { ...old.input.logged!, report: claims2 } });
+    expect(r.steps.find((s) => s.id === "sources")).toMatchObject({ status: "pass" });
+    expect(r.steps.find((s) => s.id === "sources")?.detail).toMatch(/engine 1/);
+  });
+
+  it("maps method and issued_at to engines", () => {
+    expect(enginesForMessage({ method: 2, issuedAt: 1n })).toEqual([3]);
+    expect(enginesForMessage({ method: 1, issuedAt: BigInt(ENGINE_2_SINCE - 1) })).toEqual([1]);
+    expect(enginesForMessage({ method: 1, issuedAt: BigInt(ENGINE_2_SINCE) })).toEqual([2, 1]);
+    expect(enginesForMessage({ method: 1, issuedAt: BigInt(ENGINE_2_SINCE + 86_400) })).toEqual([2]);
+    expect(enginesForMessage({ method: 3, issuedAt: 1n })).toEqual([]);
   });
 });
 
 describe("verifySettlement: filled buy requests (fill_bid)", () => {
-  it("passes all seven steps, with the escrow split between seller and refund", async () => {
+  it("passes all eight steps, with the escrow split between seller and refund", async () => {
     const { f, input } = await setup("bid");
     const result = verifySettlement(input);
     expect(result.steps.map((s) => [s.id, s.status])).toEqual(ALL_PASS);
@@ -639,6 +730,7 @@ describe("findSettlementTransaction", () => {
   interface Row {
     signature: string;
     err: unknown;
+    blockTime?: number | null;
   }
 
   /** A node holding `rows` (newest first) and their transactions; records every call. */
@@ -700,6 +792,40 @@ describe("findSettlementTransaction", () => {
       { limit: 50, before: "spam99" },
     ]);
     expect(fetched).toHaveLength(150);
+  });
+
+  it("S15: pages past a flood of 5,000 newer transactions without reading them, using settled_at", async () => {
+    const f = await fixture();
+    const settledAt = Number(f.order.settledAt);
+    const spam = Array.from({ length: 5_000 }, (_, i) => ({ signature: `spam${i}`, err: null, blockTime: settledAt + 3_600 - i / 10 }));
+    const older = Array.from({ length: 50 }, (_, i) => ({ signature: `old${i}`, err: null, blockTime: settledAt - 600 - i }));
+    const store: Record<string, unknown> = { take: txJson(f.instructions, f.balances) };
+    const rows = [...spam, { signature: "take", err: null, blockTime: settledAt }, ...older];
+    const { rpc, calls, fetched } = node(rows, store);
+    // Without settled_at, the old 1,000-signature bound would have given up.
+    expect(await findSettlementTransaction(rpc, PROGRAM_ID, "deal", f.order.address, { maxSignatures: 1_000 })).toBeNull();
+    fetched.length = 0;
+    calls.length = 0;
+    const tx = await findSettlementTransaction(rpc, PROGRAM_ID, "deal", f.order.address, { settledAt: f.order.settledAt });
+    expect(tx?.signature).toBe("take");
+    // Only the settlement window is read: the 5,000 newer rows are skipped unread.
+    expect(fetched).toEqual(["take"]);
+    expect(calls).toHaveLength(51);
+    expect(calls[50]).toEqual({ limit: 100, before: "spam4999" });
+  });
+
+  it("S15: stops once the pages are older than the settlement window", async () => {
+    const settledAt = 1_800_000_000;
+    const rows = Array.from({ length: 500 }, (_, i) => ({ signature: `s${i}`, err: null, blockTime: settledAt + 60 - i * 10 }));
+    const { rpc, calls, fetched } = node(rows, {});
+    expect(await findSettlementTransaction(rpc, PROGRAM_ID, "deal", addr(1), { settledAt })).toBeNull();
+    // Rows from settledAt + 60 down to settledAt - 120 are read (19), then the scan stops inside the first page.
+    expect(fetched).toHaveLength(19);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("scans up to 10,000 signatures by default", () => {
+    expect(MAX_SIGNATURES_SCANNED).toBe(10_000);
   });
 
   it("finds a fill_bid for a buy request", async () => {
