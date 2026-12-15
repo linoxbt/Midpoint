@@ -1,6 +1,7 @@
-import type { GuardReport, GuardResult, PoolReason, PoolReport } from "@midpoint/core/guards";
+import type { GuardReport, GuardResult, PoolReport } from "@midpoint/core/guards";
 
 import { formatPrice } from "@/lib/amounts";
+import { POOL_REASONS, utcTime } from "@/lib/guard-text";
 
 import { CoinGeckoAttribution } from "./coingecko-attribution";
 import { type DataProvenance, DataBadge } from "./data-badge";
@@ -14,21 +15,6 @@ const GUARD_ROWS: { key: keyof GuardReport["guards"]; title: string }[] = [
   // Absent from reports logged before the freshness check existed; those rows are not shown.
   { key: "dataFreshness", title: "Fresh market data" },
 ];
-
-const POOL_REASONS: Record<PoolReason, string> = {
-  token_not_in_pool: "Token not in pool",
-  missing_reserve: "No reserve reported",
-  reserve_below_min: "Reserve under $10,000",
-  reserve_out_of_range: "Reserve figure not credible",
-  missing_created_at: "No creation time",
-  too_young: "Younger than 30 minutes",
-  beyond_pool_cap: "Not among the 5 pools checked",
-  too_few_candles: "Fewer than 5 trading minutes",
-  zero_estimate: "No usable estimate",
-  candles_unavailable: "Candle data unreadable",
-  no_live_price: "No live price",
-  deviation: "Live price strayed over 8%",
-};
 
 const STATUS_STYLE: Record<GuardResult["status"], { label: string; className: string; mark: string }> = {
   pass: { label: "Pass", className: "border-pass/40 bg-pass/10 text-pass", mark: "✓" },
@@ -53,13 +39,9 @@ function percent(value: string | null): string {
   return `${(Number(value) * 100).toFixed(2)}%`;
 }
 
-function utcTime(unix: number): string {
-  return new Date(unix * 1000).toISOString().slice(11, 19) + " UTC";
-}
-
 /**
  * The guard pipeline's result as the person deciding sees it: the decision,
- * each of the four checks, and every pool considered. All of it is Midpoint's
+ * each of the five checks, and every pool considered. All of it is Midpoint's
  * own calculation from CoinGecko data, and says so.
  */
 export function GuardReportView({

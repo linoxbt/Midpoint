@@ -19,6 +19,3 @@ export function decimalE18(v: bigint): string {
   return `${s.slice(0, -18)}.${s.slice(-18)}`;
 }
 
-export function unixNow(): number {
-  return Math.floor(Date.now() / 1000);
-}

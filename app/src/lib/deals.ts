@@ -192,10 +192,12 @@ export function useOrders(query: OrdersQuery | null, kinds: readonly OrderKind[]
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, tick]);
 
+  // With nothing to load (no query yet) there is no request to wait for, so nothing is marked refreshing.
   const refresh = useCallback(() => {
+    if (!key) return;
     setRefreshing(true);
     setTick((t) => t + 1);
-  }, []);
+  }, [key]);
 
   return { result: state && state.key === key ? state.result : null, refreshing, refresh };
 }

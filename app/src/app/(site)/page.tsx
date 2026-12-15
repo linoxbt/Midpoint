@@ -6,6 +6,7 @@ import { PUMP_REPLAY } from "@midpoint/core/pump-replay";
 
 import { CoinGeckoAttribution } from "@/components/coingecko-attribution";
 import { formatPrice } from "@/lib/amounts";
+import { GUARD_LIMITS } from "@/lib/guard-text";
 import { chartCandles } from "@/server/services/replay";
 
 import { direction, pct, replayRuns, spikeRow } from "./replay/runs";
@@ -40,7 +41,7 @@ export default async function Home() {
           </h1>
           <p className="rise mt-7 max-w-[34rem] text-lg leading-relaxed text-slate" style={delay(120)}>
             Selling a big block into a thin pool drags the price down as you go. Midpoint settles the whole block with one buyer, in one
-            Solana transaction, at a reference price that is signed only after it passes four manipulation checks.
+            Solana transaction, at a reference price that is signed only after it passes five manipulation checks.
           </p>
           <div className="rise mt-10 flex flex-wrap items-center gap-3" style={delay(220)}>
             <Link href="/app" className="btn-primary h-12 px-6 text-[15px]">
@@ -100,22 +101,27 @@ export default async function Home() {
       <section id="checks" aria-labelledby="checks-h" className="scroll-mt-28">
         <SectionHead
           id="checks-h"
-          title="Four checks before any price is signed."
+          title="Five checks before any price is signed."
           lede="They run in order on every request, and the program checks the signature again on-chain. The full report is shown to both sides."
         />
-        <dl className="mt-14 grid gap-px overflow-hidden rounded-2xl border border-rule bg-rule sm:grid-cols-2">
-          <Check title="Enough liquidity" limit="At least $50,000 pooled">
-            Pools under $10,000 or younger than thirty minutes are dropped. What remains must hold enough to price a block.
+        <dl className="mt-14 grid gap-px overflow-hidden rounded-2xl border border-rule bg-rule sm:grid-cols-2 sm:[&>*:last-child:nth-child(odd)]:col-span-2">
+          <Check title="Enough liquidity" limit={`At least ${GUARD_LIMITS.minLiquidity} pooled`}>
+            Pools under {GUARD_LIMITS.minPoolReserve}, younger than {GUARD_LIMITS.minPoolAgeMinutes} minutes or paired against anything but
+            SOL, USDC or USDT are dropped. What remains must hold enough to price a block.
           </Check>
-          <Check title="No pool spiking" limit="Within 8% of its own average">
-            A pool whose live price strays from its last thirty minutes is set aside. If those pools hold half the liquidity, the price is
-            refused.
+          <Check title="No pool spiking" limit={`Within ${GUARD_LIMITS.maxDeviation} of its own average`}>
+            A pool whose live price strays from its last {GUARD_LIMITS.windowMinutes} minutes is set aside. If those pools hold more than{" "}
+            {GUARD_LIMITS.maxExcludedShare} of the liquidity, the price is refused.
           </Check>
-          <Check title="Pools agree" limit="Within 15% of each other">
+          <Check title="Pools agree" limit={`Within ${GUARD_LIMITS.maxSpread} of each other`}>
             With two or more pools left, their averages must sit close together, so no single venue sets the price.
           </Check>
           <Check title="A token the program accepts" limit="Checked on-chain too">
-            No mint or freeze authority, at most 12 decimals, and no Token-2022 extensions beyond metadata.
+            No mint or freeze authority, at most {GUARD_LIMITS.maxDecimals} decimals, and no Token-2022 extensions beyond metadata.
+          </Check>
+          <Check title="Fresh market data" limit={`Traded in the last ${GUARD_LIMITS.maxCandleAgeMinutes} minutes`}>
+            The newest completed candle must be recent, and a pool whose own data is older counts as set aside, so a price is never signed
+            from a market that has gone quiet.
           </Check>
         </dl>
       </section>
@@ -129,8 +135,8 @@ export default async function Home() {
             you cancel.
           </p>
         </div>
-        <Link href="/app/sell" className="btn-primary h-12 shrink-0 px-6 text-[15px]">
-          Create a deal
+        <Link href="/app" className="btn-primary h-12 shrink-0 px-6 text-[15px]">
+          Launch app
         </Link>
       </section>
     </div>
@@ -142,7 +148,7 @@ export default async function Home() {
  * the signed price and the settlement. Illustrative numbers, labelled so.
  */
 function DealCard() {
-  const checks = ["Enough liquidity", "No pool spiking", "Pools agree", "Token accepted"];
+  const checks = ["Enough liquidity", "No pool spiking", "Pools agree", "Token accepted", "Fresh market data"];
   return (
     <figure className="rise relative mx-auto w-full max-w-md lg:mr-0" style={delay(300)}>
       <div className="card overflow-hidden">
@@ -167,6 +173,7 @@ function DealCard() {
             <li key={c} className="flex items-center justify-between text-sm">
               <span className="text-slate">{c}</span>
               <span
+                role="img"
                 aria-label="passed"
                 className="grid size-5 place-items-center rounded-full bg-pass text-surface [animation:tick_0.45s_var(--ease)_both]"
                 style={delay(800 + i * 220)}

@@ -21,6 +21,7 @@ import {
 import { activeAttester, decodeConfig, SolanaRpc } from "@midpoint/core/solana";
 
 import { fetchAttestation, fetchSources, type LoggedAttestationBody, type SourcesBody } from "./api";
+import { FIXTURE_NOTICE } from "./fixture-text";
 import type { PublicConfig } from "./public-config";
 
 export const METHODOLOGY =
@@ -59,7 +60,7 @@ export type VerificationOutcome =
     };
 
 /** What the raw responses are, in fixture mode: the recorded market, with only the token address changed. */
-export const SIMULATED_SOURCES_NOTICE = "SIMULATED: recorded mainnet BONK responses with the token address rewritten";
+export const SIMULATED_SOURCES_NOTICE = FIXTURE_NOTICE;
 
 /**
  * The simulated-data sentence for the logged responses: the server's own
@@ -72,7 +73,8 @@ export function simulatedSourcesNotice(
   const simulated = typeof sources?.simulated === "boolean" ? sources.simulated : record?.mode === "fixture";
   if (!simulated) return null;
   const notice = sources?.notice?.trim().replace(/\.+$/, "");
-  if (!notice || notice.startsWith(SIMULATED_SOURCES_NOTICE)) return notice || SIMULATED_SOURCES_NOTICE;
+  // The server's notice (core fixtureNotice) already starts with the label; keep it whole, it may name the rewritten mint.
+  if (!notice || notice.startsWith("SIMULATED")) return notice || SIMULATED_SOURCES_NOTICE;
   return `${SIMULATED_SOURCES_NOTICE}. ${notice}`;
 }
 
@@ -149,4 +151,37 @@ export async function runVerification(
   });
   const simulatedNotice = simulatedSourcesNotice(sourcesRes.ok ? sourcesRes.body : null, record);
   return { state: "done", tx, result, record, recordProblem, simulatedNotice };
+}
+
+const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten"];
+
+/** "1", "1 and 3", "1, 2, 4 and 5". */
+function listNumbers(ns: number[]): string {
+  return ns.length <= 1 ? ns.join("") : `${ns.slice(0, -1).join(", ")} and ${ns[ns.length - 1]}`;
+}
+
+/**
+ * The one-line verdict: verified only when every check ran and passed. A
+ * partial result names the checks that passed and those that could not run
+ * by number, wherever they sit in the list.
+ */
+export function verdictSummary(result: Pick<VerifyResult, "verdict" | "steps">): { text: string; className: string } {
+  const steps = result.steps;
+  const numbered = (status: string) => steps.flatMap((s, i) => (s.status === status ? [i + 1] : []));
+  if (result.verdict === "verified") return { text: `All ${NUMBER_WORDS[steps.length] ?? steps.length} checks passed.`, className: "text-pass" };
+  if (result.verdict === "partial") {
+    const passed = numbered("pass");
+    const skipped = numbered("skipped");
+    const passedText = passed.length === 0 ? "no check passed" : `${passed.length === 1 ? "check" : "checks"} ${listNumbers(passed)} passed`;
+    return {
+      text:
+        `Partially verified: ${passedText}; ${skipped.length === 1 ? "check" : "checks"} ${listNumbers(skipped)} ` +
+        `could not run, so the price evidence is not fully verified.`,
+      className: "text-warn",
+    };
+  }
+  return {
+    text: `Check ${steps.findIndex((s) => s.status === "fail") + 1} failed. Do not rely on this settlement.`,
+    className: "text-fail",
+  };
 }

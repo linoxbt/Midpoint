@@ -7,6 +7,7 @@ import { CoinGeckoAttribution } from "@/components/coingecko-attribution";
 import { DataBadge } from "@/components/data-badge";
 import { GuardReportView } from "@/components/guard-report";
 import { formatPrice } from "@/lib/amounts";
+import { publicConfig } from "@/lib/public-config";
 import { chartCandles, type ReplayBody } from "@/server/services/replay";
 
 import { direction as directionOf, pct, replayRuns, spikeRow } from "./runs";
@@ -19,6 +20,15 @@ export const metadata: Metadata = {
 };
 
 const FIXTURE_URL = "https://github.com/linoxbt/Midpoint/tree/HEAD/packages/core/fixtures/pump-replay";
+
+/** This deployment's own origin, for the copyable curl example (falls back to a placeholder when unset). */
+function siteOrigin(): string {
+  try {
+    return publicConfig().appUrl;
+  } catch {
+    return "https://<your-midpoint-host>";
+  }
+}
 
 function when(t: number): string {
   const d = new Date(t * 1000);
@@ -156,7 +166,7 @@ export default async function ReplayPage() {
           .
         </p>
         <pre className="overflow-x-auto rounded-md border border-rule bg-surface p-4 font-mono text-xs text-ink">
-          {`curl -X POST /api/replay -H 'content-type: application/json' \\
+          {`curl -X POST ${siteOrigin()}/api/replay -H 'content-type: application/json' \\
   -d '{"mint":"${PUMP_REPLAY.mint}","pool":"${event.pool}","asOf":${event.spikeAt}}'`}
         </pre>
         <CoinGeckoAttribution />

@@ -3,7 +3,7 @@
 /*
  * Midpoint tokens: soft white paper, ink for text and actions, and colour
  * only where it carries state: green for passed and settled, red for refused,
- * violet for simulated data, amber for replays and notices.
+ * plum for simulated data, amber for replays and notices.
  */
 :root {
   color-scheme: light;
@@ -21,7 +21,8 @@
   --pass: #0f7a5c;
   --fail: #c0362c;
   --warn: #9a5b00;
-  --simulated: #6a4fd6;
+  /* Plum, hue 318: clearly not blue. 6.4:1 on paper, 7.0:1 on surface, 5.5:1 on its own 10% tint over paper: WCAG AA. */
+  --simulated: #9b2a7a;
   --replay: #9a5b00;
   --focus: #18181a;
   --shadow-soft: 0 1px 2px rgb(24 24 26 / 0.04), 0 12px 32px -12px rgb(24 24 26 / 0.12);

@@ -4,7 +4,7 @@ import { bytesToHex } from "@noble/hashes/utils.js";
 import { useEffect, useMemo, useState } from "react";
 
 import type { BidAccount, DealAccount } from "@midpoint/core/solana";
-import { settledBid, settledDeal, type SettledOrder, type StepStatus, type VerifyResult } from "@midpoint/core/settlement";
+import { settledBid, settledDeal, type SettledOrder, type StepStatus } from "@midpoint/core/settlement";
 
 import { Address } from "@/components/address";
 import { CoinGeckoAttribution } from "@/components/coingecko-attribution";
@@ -14,7 +14,8 @@ import { formatBps, formatPrice, formatUnits, formatUsdc } from "@/lib/amounts";
 import { fetchSecondPrice, type SecondPriceBody, sourcesUrl } from "@/lib/api";
 import type { PublicConfig } from "@/lib/public-config";
 import { decimalE18 } from "@/lib/order-format";
-import { METHODOLOGY, runVerification, type VerificationOutcome } from "@/lib/verify";
+import { FIXTURE_LABEL } from "@/lib/fixture-text";
+import { METHODOLOGY, runVerification, type VerificationOutcome, verdictSummary } from "@/lib/verify";
 
 type Run = { key: string; outcome: VerificationOutcome } | { key: string; error: string };
 
@@ -26,28 +27,6 @@ const MARK: Record<StepStatus, { glyph: string; className: string; label: string
 
 function utc(secs: bigint | number | string): string {
   return new Date(Number(secs) * 1000).toISOString().replace("T", " ").slice(0, 19) + " UTC";
-}
-
-const NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven"];
-
-/** The one-line verdict: verified only when every check ran and passed. */
-function summary(result: VerifyResult): { text: string; className: string } {
-  const steps = result.steps;
-  if (result.verdict === "verified") return { text: `All ${NUMBER_WORDS[steps.length] ?? steps.length} checks passed.`, className: "text-pass" };
-  if (result.verdict === "partial") {
-    const passed = steps.filter((s) => s.status === "pass").length;
-    const skipped = steps.map((s, i) => (s.status === "skipped" ? i + 1 : null)).filter((n) => n !== null);
-    return {
-      text:
-        `Partially verified: checks 1 to ${passed} passed; ${skipped.length === 1 ? "check" : "checks"} ${skipped.join(" and ")} ` +
-        `could not run, so the price evidence is not verified.`,
-      className: "text-warn",
-    };
-  }
-  return {
-    text: `Check ${steps.findIndex((s) => s.status === "fail") + 1} failed. Do not rely on this settlement.`,
-    className: "text-fail",
-  };
 }
 
 type OrderProps = { address: string; deal: DealAccount; bid?: undefined } | { address: string; bid: BidAccount; deal?: undefined };
@@ -80,7 +59,7 @@ export function Verification(props: OrderProps & { cfg: PublicConfig; knownSigna
   const outcome = current && "outcome" in current ? current.outcome : null;
   const done = outcome?.state === "done" ? outcome : null;
   const record = done?.record ?? null;
-  const verdict = done ? summary(done.result) : null;
+  const verdict = done ? verdictSummary(done.result) : null;
   const instruction = order.kind === "deal" ? "take" : "fill_bid";
   const noun = order.kind === "deal" ? "deal" : "buy request";
 
@@ -153,7 +132,7 @@ export function Verification(props: OrderProps & { cfg: PublicConfig; knownSigna
             provenance={record.mode === "fixture" ? "simulated" : "live"}
             notice={
               record.mode === "fixture"
-                ? "SIMULATED TEST DATA: devnet prices come from a recorded mainnet BONK market (2026-12-12), not from this token."
+                ? FIXTURE_LABEL
                 : undefined
             }
             title="Price check at signing"
