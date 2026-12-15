@@ -6,6 +6,7 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID, associatedTokenAddress } from "@midpoint/c
 import { type AccountData, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
 import { EnvError, faucetSettings, parseServerEnv } from "@/server/env-schema";
+import { faucetNote } from "@/server/faucet-context";
 import { memoryKv, memoryRateLimiter } from "@/server/limits";
 import type { SignatureStatus } from "@/server/rpc";
 import { type FaucetConfig, type FaucetDeps, faucetClaim, faucetInfo, resetFaucetCache } from "@/server/services/faucet";
@@ -218,5 +219,13 @@ describe("D: faucet configuration", () => {
     expect(issues({ ...BASE, FAUCET_TOKEN_MINT: MINT, FAUCET_TOKEN_AMOUNT: "0" })).toEqual([
       "FAUCET_TOKEN_AMOUNT: must be a positive integer in base units",
     ]);
+  });
+
+  it("logs the faucet wallet's public key at startup, so the operator can fund it", () => {
+    const env = parseServerEnv({ ...BASE, FAUCET_SECRET_SEED: SEED_B64, FAUCET_TOKEN_MINT: MINT, FAUCET_TOKEN_AMOUNT: "1" });
+    const note = faucetNote(env);
+    expect(note).toContain(PAYER.publicKey.toBase58());
+    expect(note).not.toContain(SEED_B64);
+    expect(faucetNote(parseServerEnv(BASE))).toBe("faucet off");
   });
 });
