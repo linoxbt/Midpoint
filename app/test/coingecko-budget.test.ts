@@ -13,6 +13,7 @@ import { coingeckoBudget, previewCallsPerMinute } from "@/server/coingecko-budge
 import { errorResult } from "@/server/http";
 import { memoryRateLimiter } from "@/server/limits";
 import { preview, PreviewCache, type PreviewDeps } from "@/server/services/preview";
+import { migrationOptions } from "@/server/pg-options";
 import { isPrivateHost, needsTls, postgresOptions } from "@/server/store";
 
 import { FakeChain, fixtureMint } from "./support/chain";
@@ -179,5 +180,15 @@ describe("S14: Postgres connection options", () => {
     expect(tuned.ssl).toBeUndefined();
     expect(tuned.max).toBe(50);
     expect(tuned.connection).toBeUndefined();
+  });
+
+  it("S19: the migration script connects with the app's TLS rule, on one connection", () => {
+    expect(migrationOptions("postgres://u@db.example.com/x")).toMatchObject({ ssl: "require", max: 1, prepare: false });
+    expect(migrationOptions("postgres://u@dpg-x-a/x").ssl).toBeUndefined();
+    expect(migrationOptions("postgres://u@db.example.com/x?sslmode=disable").ssl).toBeUndefined();
+    // No statement_timeout: an index build may outlast a request's limit.
+    expect(migrationOptions("postgres://u@db.example.com/x").connection).toBeUndefined();
+    const script = readFileSync(join(__dirname, "../../scripts/src/migrate.ts"), "utf8");
+    expect(script).toMatch(/postgres\(url, migrationOptions\(url\)\)/);
   });
 });

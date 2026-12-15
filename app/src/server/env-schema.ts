@@ -39,6 +39,29 @@ function isLocalUrl(value: string): boolean {
  * path segment shaped like one (Alchemy /v2/<key>, QuickNode /<token>/,
  * Triton /<uuid>).
  */
+/**
+ * S19: the endpoint a URL names, for comparison: scheme and host in lower
+ * case, the default port dropped, trailing slashes trimmed from the path; the
+ * query and fragment ignored. Null for a string that is not a URL.
+ */
+export function endpointOf(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    return null;
+  }
+  // URL already lower-cases the scheme and host and drops the default port.
+  return `${url.protocol}//${url.host}${url.pathname.replace(/\/+$/, "")}`;
+}
+
+/** True when two URLs name the same endpoint (see endpointOf), or are the same string. */
+export function sameEndpoint(a: string, b: string): boolean {
+  if (a.trim() === b.trim()) return true;
+  const ea = endpointOf(a);
+  return ea !== null && ea === endpointOf(b);
+}
+
 export function urlEmbedsKey(value: string): boolean {
   let url: URL;
   try {
@@ -222,7 +245,7 @@ export const serverEnvSchema = z
         message: "must equal SOLANA_CLUSTER: the browser and the signer must use the same cluster",
       });
     }
-    if (env.NEXT_PUBLIC_RPC_URL === env.RPC_URL) {
+    if (sameEndpoint(env.NEXT_PUBLIC_RPC_URL, env.RPC_URL)) {
       ctx.addIssue({
         code: "custom",
         path: ["NEXT_PUBLIC_RPC_URL"],

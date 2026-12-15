@@ -24,7 +24,7 @@ import {
 
 const migration = (name: string) => readFileSync(new URL(`../db/migrations/${name}`, import.meta.url), "utf8");
 const V1 = migration("0001_attestations.sql");
-const MIGRATION = V1 + "\n" + migration("0003_source_bodies.sql");
+const MIGRATION = [V1, migration("0003_source_bodies.sql"), migration("0004_drop_unused_indexes.sql")].join("\n");
 
 function report(decision: "accepted" | "rejected"): GuardReport {
   const accepted = decision === "accepted";
@@ -441,6 +441,15 @@ function s9Suite(backend: PgBackend) {
 
     it("the migrations apply twice without error", async () => {
       await backend.migrate();
+    });
+
+    it("S19: leaves no unused deal or mint index on attestations (0004)", async () => {
+      await backend.migrate();
+      const rows = await exec("select indexname from pg_indexes where tablename = 'attestations' order by indexname", []);
+      const names = rows.map((r) => (r as { indexname: string }).indexname);
+      expect(names).not.toContain("attestations_deal_idx");
+      expect(names).not.toContain("attestations_mint_idx");
+      expect(names).toContain("attestations_digest_idx");
     });
   });
 }

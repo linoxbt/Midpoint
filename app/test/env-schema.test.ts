@@ -145,6 +145,23 @@ describe("parseServerEnv", () => {
     ]);
   });
 
+  it("S19: compares the browser and server RPC URLs as endpoints, not strings", () => {
+    const server = "https://rpc.example.com/v1/server-only-token";
+    for (const browser of [
+      "https://RPC.Example.COM/v1/server-only-token",
+      "https://rpc.example.com:443/v1/server-only-token",
+      "https://rpc.example.com/v1/server-only-token/",
+      "https://rpc.example.com/v1/server-only-token?x=1",
+    ]) {
+      expect(issuesFor({ ...VALID, RPC_URL: server, NEXT_PUBLIC_RPC_URL: browser }), browser).toEqual([
+        "NEXT_PUBLIC_RPC_URL: must not equal RPC_URL: the paid RPC endpoint never reaches the browser",
+      ]);
+    }
+    // A different path or host is a different endpoint.
+    expect(issuesFor({ ...VALID, RPC_URL: server, NEXT_PUBLIC_RPC_URL: "https://rpc.example.com/public" })).toEqual([]);
+    expect(issuesFor({ ...VALID, RPC_URL: server, NEXT_PUBLIC_RPC_URL: "https://api.devnet.solana.com/" })).toEqual([]);
+  });
+
   it("S18: refuses .env.example placeholders", () => {
     for (const [name, value] of [
       ["COINGECKO_API_KEY", "REPLACE_ME"],
