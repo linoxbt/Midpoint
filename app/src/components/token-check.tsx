@@ -16,7 +16,7 @@ function extensionLabel(type: number): string {
 }
 
 /** What the program's token rules say about a mint: accepted or refused, and why. */
-export function TokenCheck({ body }: { body: PreviewBody }) {
+export function TokenCheck({ body, refusal }: { body: PreviewBody; /** Replaces the rule's own message, e.g. for a mint not on this cluster. */ refusal?: string | null }) {
   const cfg = usePublicConfig();
   const t = body.token;
   // A mint that was never read (not found, wrong owner) has no program or decimals: say so instead of "None".
@@ -44,7 +44,9 @@ export function TokenCheck({ body }: { body: PreviewBody }) {
           <Address value={t.mint} />
         </span>
       </div>
-      {!t.rulesOk && t.rulesMessage ? (
+      {!t.rulesOk && refusal ? (
+        <p className="mt-2 text-sm text-fail">{refusal}</p>
+      ) : !t.rulesOk && t.rulesMessage ? (
         <p className="mt-2 text-sm text-fail">
           {t.rulesMessage}
           {t.rulesCode ? ` (${t.rulesCode})` : ""}

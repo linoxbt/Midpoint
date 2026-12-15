@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { type ApiResult, fetchQuote, type QuoteBody } from "@/lib/api";
+import { type ApiResult, fetchQuote, type PreviewNetwork, type QuoteBody } from "@/lib/api";
 import { formatUnits, formatUsdc } from "@/lib/amounts";
 import { savingsFromQuote } from "@/lib/savings";
 
@@ -11,7 +11,9 @@ import { usePublicConfig } from "./providers";
 /**
  * Two indicative Jupiter quotes against the Midpoint settlement: what selling
  * the same tokens on the market would return, and what the same USDC would
- * buy. Jupiter only routes mainnet tokens, so on devnet this says so plainly.
+ * buy. Jupiter only routes mainnet tokens, so on devnet this says so plainly,
+ * unless the token being shown is a mainnet token (`network="mainnet"`, the
+ * live price check), which Jupiter quotes on any deployment.
  */
 export function SavingsMeter({
   mint,
@@ -19,15 +21,17 @@ export function SavingsMeter({
   tokenDecimals,
   payment,
   symbol,
+  network,
 }: {
   mint: string;
   tokenAmount: bigint;
   tokenDecimals: number;
   payment: bigint | null;
   symbol: string;
+  network?: PreviewNetwork;
 }) {
   const cfg = usePublicConfig();
-  const quotable = cfg?.cluster === "mainnet-beta";
+  const quotable = network === "mainnet" || cfg?.cluster === "mainnet-beta";
   const [result, setResult] = useState<ApiResult<QuoteBody> | null>(null);
 
   useEffect(() => {
@@ -35,7 +39,7 @@ export function SavingsMeter({
     const ctrl = new AbortController();
     const t = setTimeout(() => {
       setResult(null);
-      void fetchQuote(mint, tokenAmount, payment, ctrl.signal).then((r) => {
+      void fetchQuote(mint, tokenAmount, payment, ctrl.signal, network).then((r) => {
         if (!ctrl.signal.aborted) setResult(r);
       });
     }, 400);
@@ -43,7 +47,7 @@ export function SavingsMeter({
       clearTimeout(t);
       ctrl.abort();
     };
-  }, [quotable, mint, tokenAmount, payment]);
+  }, [quotable, mint, tokenAmount, payment, network]);
 
   return (
     <section aria-label="Savings against the market" className="rounded-lg border border-rule bg-surface px-5 py-4">

@@ -106,14 +106,39 @@ async function call<T>(input: string, init?: RequestInit): Promise<ApiResult<T>>
   return { ok: true, status: res.status, body };
 }
 
-export function fetchPreview(mint: string, signal?: AbortSignal): Promise<ApiResult<PreviewBody>> {
-  return call(`/api/preview?mint=${encodeURIComponent(mint)}`, { signal });
+/**
+ * Which market a price check reads. Omitted: this deployment's own cluster
+ * (simulated test data on devnet). "mainnet": a live evaluation of a mainnet
+ * token from real CoinGecko data, never signed; 503 LiveUnavailable when the
+ * deployment has no live data configured.
+ */
+export type PreviewNetwork = "mainnet";
+
+export function previewUrl(mint: string, network?: PreviewNetwork): string {
+  const q = new URLSearchParams({ mint });
+  if (network) q.set("network", network);
+  return `/api/preview?${q}`;
 }
 
-export function fetchQuote(mint: string, amount: bigint, payment: bigint | null, signal?: AbortSignal): Promise<ApiResult<QuoteBody>> {
+export function fetchPreview(mint: string, signal?: AbortSignal, network?: PreviewNetwork): Promise<ApiResult<PreviewBody>> {
+  return call(previewUrl(mint, network), { signal });
+}
+
+export function quoteUrl(mint: string, amount: bigint, payment: bigint | null, network?: PreviewNetwork): string {
   const q = new URLSearchParams({ mint, amount: amount.toString() });
   if (payment !== null && payment > 0n) q.set("payment", payment.toString());
-  return call(`/api/quote?${q}`, { signal });
+  if (network) q.set("network", network);
+  return `/api/quote?${q}`;
+}
+
+export function fetchQuote(
+  mint: string,
+  amount: bigint,
+  payment: bigint | null,
+  signal?: AbortSignal,
+  network?: PreviewNetwork,
+): Promise<ApiResult<QuoteBody>> {
+  return call(quoteUrl(mint, amount, payment, network), { signal });
 }
 
 /** 200 = signed, 422 = rejected by a guard (body carries the report). */
@@ -147,6 +172,9 @@ export interface LoggedAttestationBody {
 
 export interface SourcesBody {
   digest: string;
+  /** True when the responses are the recorded market with the token address rewritten (fixture mode). Absent from older servers. */
+  simulated?: boolean;
+  notice?: string;
   sources: { kind: "token" | "candles"; pool: string | null; url: string; sha256: string; fetchedAtMs: number; body: string }[];
 }
 
