@@ -14,7 +14,7 @@ services:
     runtime: node
     plan: free
     region: virginia
-    branch: claude/jolly-mayer-4n6irs
+    branch: main
     buildCommand: corepack pnpm install --frozen-lockfile && corepack pnpm --filter @midpoint/app build
     startCommand: corepack pnpm --filter @midpoint/scripts migrate && corepack pnpm --filter @midpoint/app start
     healthCheckPath: /api/health
