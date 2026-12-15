@@ -811,6 +811,64 @@
       "args": []
     },
     {
+      "name": "recover_attester",
+      "docs": [
+        "Upgrade authority only: replace a lost attester key at once and",
+        "cancel any scheduled rotation (the admin cannot do this)."
+      ],
+      "discriminator": [
+        41,
+        17,
+        242,
+        186,
+        109,
+        47,
+        180,
+        173
+      ],
+      "accounts": [
+        {
+          "name": "authority",
+          "docs": [
+            "The program's upgrade authority, not the admin."
+          ],
+          "signer": true
+        },
+        {
+          "name": "config",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  99,
+                  111,
+                  110,
+                  102,
+                  105,
+                  103
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "name": "program",
+          "address": "8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC"
+        },
+        {
+          "name": "program_data"
+        }
+      ],
+      "args": [
+        {
+          "name": "attester",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
       "name": "set_config",
       "docs": [
         "Admin only: schedule an attester rotation (active after",

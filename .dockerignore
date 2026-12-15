@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/.next
+**/.netlify
+target
+test-programs/**/target
+docs/screenshots
+**/.env*
+!**/.env.example

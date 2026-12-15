@@ -136,6 +136,15 @@ export function initializeConfig(p: { programId: string; authority: string; atte
   };
 }
 
+/** Upgrade authority only: replace a lost attester key at once (no rotation delay). */
+export function recoverAttester(p: { programId: string; authority: string; attester: string }): Instruction {
+  return {
+    programId: p.programId,
+    keys: [signer(p.authority, false), w(configPda(p.programId)[0]), r(p.programId), r(programDataAddress(p.programId))],
+    data: ix("recover_attester").pubkey(p.attester).done(),
+  };
+}
+
 export function setConfig(p: {
   programId: string;
   admin: string;

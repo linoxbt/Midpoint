@@ -14,6 +14,7 @@
     "record-replay": "tsx src/record-replay.ts",
     "migrate": "tsx src/migrate.ts",
     "set-config": "tsx src/set-config.ts",
+    "recover-attester": "tsx src/recover-attester.ts",
     "migrate-config": "tsx src/set-config.ts --migrate"
   },
   "dependencies": {

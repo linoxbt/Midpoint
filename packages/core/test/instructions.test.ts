@@ -30,6 +30,7 @@ import {
   legacyTransactionSize,
   MAX_TRANSACTION_BYTES,
   programDataAddress,
+  recoverAttester,
   setComputeUnitLimit,
   setConfig,
   take,
@@ -182,6 +183,13 @@ describe("Midpoint instructions match the IDL", () => {
     const built = initializeConfig({ programId: PROGRAM, authority: ADDR(1), attester: ADDR(2), usdcMint: ADDR(3) });
     expectMatchesIdl("initialize_config", built, { attester: ADDR(2), usdc_mint: ADDR(3) });
     expect(built.keys[1]!.pubkey).toBe(fixtures.config.address);
+  });
+
+  it("recover_attester", () => {
+    const built = recoverAttester({ programId: PROGRAM, authority: ADDR(1), attester: ADDR(2) });
+    expectMatchesIdl("recover_attester", built, { attester: ADDR(2) });
+    expect(built.keys[1]!.pubkey).toBe(fixtures.config.address);
+    expect(built.keys[3]!.pubkey).toBe(programDataAddress(PROGRAM));
   });
 
   it("set_config with every combination of options", () => {
@@ -344,6 +352,7 @@ describe("Midpoint instructions match the IDL", () => {
       "fill_bid",
       "initialize_config",
       "migrate_config",
+      "recover_attester",
       "set_config",
       "take",
     ]);
