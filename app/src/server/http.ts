@@ -155,6 +155,12 @@ export const UNKNOWN_CLIENT = "unknown";
  * The caller's rate-limit key: a validated IPv4 address, or an IPv6 address
  * reduced to its /64 (one subscriber usually holds a whole /64). Anything
  * that is not an IP becomes UNKNOWN_CLIENT, so the key is always short.
+ *
+ * Known limits (audit F-15, accepted): grouping by /64 means a client given a
+ * larger block (a /56 or /48, common for home and cloud IPv6) can rotate
+ * through 256 or 65536 buckets; and clients behind one carrier-grade NAT or
+ * one /64 share a bucket. The global caps (signing, CoinGecko budget, list
+ * concurrency, faucet) bound what any rotation can cost.
  */
 export function clientIp(headers: Headers, proxy: TrustedProxy = trustedProxy()): string {
   const first = (v: string | null) => v?.split(",")[0]?.trim() ?? "";

@@ -272,6 +272,11 @@ export async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<{
   if (config.paused) throw new ApiError(503, "Paused", "the program is paused; no prices are being signed");
   // The program checks expiry, issued_at and which attester is active against
   // the cluster clock, so the server does too.
+  // Known limit (audit F-15, accepted): this is one RPC's view of the clock.
+  // A lagging or dishonest RPC_URL could shift issued_at; the program still
+  // checks issued_at and expires_at on its own clock (no more than a small
+  // skew in its future, not too old, a bounded TTL), so the worst case is a
+  // refused or shorter-lived price, never one that outlives those bounds.
   const now = clockUnixTimestamp(clock ?? null);
   if (activeAttester(config, now) !== deps.signer.publicKey) {
     throw new ApiError(503, "SignerMismatch", "this server's signing key is not the program's active attester");
