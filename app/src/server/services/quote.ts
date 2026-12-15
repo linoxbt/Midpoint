@@ -5,8 +5,11 @@ import "server-only";
  * Jupiter quotes, fetched server-side and cached 10 s per URL.
  *   sell: `amount` base units of the token to USDC (what a market sell yields)
  *   buy:  `payment` USDC base units to the token (what a market buy gets)
- * Jupiter routes mainnet only, so other clusters answer 409. Never used in
- * settlement; every quote carries the "indicative" label.
+ * Jupiter routes mainnet only, so other clusters answer 409, unless the
+ * request says network=mainnet: then the mint is taken as a mainnet token and
+ * quoted against mainnet USDC whatever cluster this deployment signs for
+ * (rate limited the same way). Never used in settlement; every quote carries
+ * the "indicative" label.
  */
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import { CLUSTER_INFO, type DeployCluster } from "@midpoint/core/clusters";
@@ -15,6 +18,7 @@ import type { JupiterClient, Quote } from "@midpoint/core/jupiter";
 
 import { ApiError, errorBody, errorResult, retryAfter, type ServiceResult } from "../http";
 import type { RateLimiter } from "../limits";
+import { parseNetwork } from "./preview";
 
 export interface QuoteDeps {
   cluster: DeployCluster;
@@ -44,14 +48,15 @@ type Side = { ok: true; inAmount: string; outAmount: string; priceImpact: string
 
 export async function quote(
   deps: QuoteDeps,
-  req: { mint: string | null; amount: string | null; payment: string | null; ip: string },
+  req: { mint: string | null; amount: string | null; payment: string | null; ip: string; network?: string | null },
 ): Promise<ServiceResult> {
   try {
     const mint = req.mint?.trim() ?? "";
     if (!isBase58Pubkey(mint)) throw new ApiError(400, "InvalidRequest", "mint must be a base58 account address");
     const amount = amountParam("amount", req.amount, true)!;
     const payment = amountParam("payment", req.payment, false);
-    if (deps.cluster !== "mainnet-beta") {
+    const cluster: DeployCluster = parseNetwork(req.network) === "mainnet" ? "mainnet-beta" : deps.cluster;
+    if (cluster !== "mainnet-beta") {
       throw new ApiError(409, "QuotesUnavailable", "Jupiter quotes exist for mainnet tokens only");
     }
 
@@ -64,7 +69,7 @@ export async function quote(
       };
     }
 
-    const usdc = CLUSTER_INFO[deps.cluster].usdcMint;
+    const usdc = CLUSTER_INFO[cluster].usdcMint;
     const [sell, buy] = await Promise.all([
       side(deps, mint, usdc, amount),
       payment === null ? Promise.resolve(null) : side(deps, usdc, mint, payment),

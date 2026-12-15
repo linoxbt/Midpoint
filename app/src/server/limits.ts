@@ -26,17 +26,65 @@ export interface KvStore {
   /** Sets only when the key is absent; true when this call set it. */
   setIfAbsent(key: string, value: string, ttlMs: number): Promise<boolean>;
   del(key: string): Promise<void>;
+  /**
+   * Deletes the key only while it still holds `value`, atomically; true when
+   * this call deleted it. Releases a lock only for the holder that set it.
+   */
+  delIfEquals(key: string, value: string): Promise<boolean>;
 }
 
 /**
- * Any failure of a limiter or store becomes a StoreError, which every route
- * answers 503 with Retry-After instead of a bare 500.
+ * The longest any one store call may take, client side, before it fails
+ * (S11): a database pool that is exhausted queues callers, and an Upstash
+ * call that hangs never returns, so without a deadline requests pile up
+ * unbounded. Longer than the 5 s statement timeout, so the database's own
+ * limit normally fires first.
  */
-export function guardLimiter(limiter: RateLimiter): RateLimiter {
+export const STORE_CALL_TIMEOUT_MS = 6_000;
+
+/** Raised when a store call outlives its deadline. */
+export class StoreTimeoutError extends Error {
+  constructor(ms: number) {
+    super(`store call timed out after ${ms} ms`);
+    this.name = "StoreTimeoutError";
+  }
+}
+
+/** `promise`, or a StoreTimeoutError after `ms` (then `onTimeout` runs, e.g. to cancel the query). */
+export function withDeadline<T>(promise: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> {
+  if (!(ms > 0)) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new StoreTimeoutError(ms));
+      try {
+        onTimeout?.();
+      } catch {
+        // Cancelling is best effort.
+      }
+    }, ms);
+    promise.then(
+      (v) => {
+        clearTimeout(timer);
+        resolve(v);
+      },
+      (e: unknown) => {
+        clearTimeout(timer);
+        reject(e);
+      },
+    );
+  });
+}
+
+/**
+ * Any failure of a limiter or store, a call past its deadline included,
+ * becomes a StoreError, which every route answers 503 with Retry-After
+ * instead of a bare 500 (or a request that never ends).
+ */
+export function guardLimiter(limiter: RateLimiter, timeoutMs: number = STORE_CALL_TIMEOUT_MS): RateLimiter {
   return {
     async limit(key) {
       try {
-        return await limiter.limit(key);
+        return await withDeadline(limiter.limit(key), timeoutMs);
       } catch (cause) {
         throw new StoreError("limits", "rate limiter unavailable", { cause });
       }
@@ -44,12 +92,12 @@ export function guardLimiter(limiter: RateLimiter): RateLimiter {
   };
 }
 
-export function guardKv(kv: KvStore): KvStore {
+export function guardKv(kv: KvStore, timeoutMs: number = STORE_CALL_TIMEOUT_MS): KvStore {
   const wrap =
     <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
     async (...a: A): Promise<R> => {
       try {
-        return await f(...a);
+        return await withDeadline(f(...a), timeoutMs);
       } catch (cause) {
         throw new StoreError("kv", "short-lived store unavailable", { cause });
       }
@@ -59,6 +107,7 @@ export function guardKv(kv: KvStore): KvStore {
     set: wrap((k: string, v: string, t: number) => kv.set(k, v, t)),
     setIfAbsent: wrap((k: string, v: string, t: number) => kv.setIfAbsent(k, v, t)),
     del: wrap((k: string) => kv.del(k)),
+    delIfEquals: wrap((k: string, v: string) => kv.delIfEquals(k, v)),
   };
 }
 
@@ -131,6 +180,11 @@ export function memoryKv(nowMs: () => number = Date.now): KvStore & { readonly s
     },
     async del(key) {
       data.delete(key);
+    },
+    async delIfEquals(key, value) {
+      if (live(key)?.value !== value) return false;
+      data.delete(key);
+      return true;
     },
   };
 }
@@ -260,6 +314,11 @@ export function postgresKv(exec: QueryExecutor, opts: { nowMs?: () => number; ra
     async del(key) {
       await exec("delete from kv_entries where key = $1", [prefix + key]);
     },
+    async delIfEquals(key, value) {
+      // One statement: compare and delete cannot interleave with another writer.
+      const rows = await exec("delete from kv_entries where key = $1 and value = $2 returning key", [prefix + key, value]);
+      return rows.length === 1;
+    },
   };
 }
 
@@ -275,16 +334,37 @@ export function upstashRedis(url: string, token: string, deserialize = false): R
   return new Redis({ url, token, automaticDeserialization: deserialize });
 }
 
-export function upstashRateLimiter(redis: Redis, prefix: string, max: number, windowSecs: number): RateLimiter {
-  const rl = new Ratelimit({
+/** The slice of @upstash/ratelimit's Ratelimit this app uses. */
+export interface UpstashLimit {
+  limit(key: string): Promise<{ success: boolean; reset: number; reason?: string }>;
+}
+type RatelimitConfig = ConstructorParameters<typeof Ratelimit>[0];
+
+/**
+ * An Upstash sliding-window limiter. @upstash/ratelimit lets a request
+ * through (success: true, reason "timeout") when Redis takes longer than its
+ * `timeout`, 5 s by default: a slow Upstash would switch every limit off
+ * (S10). Its timeout is turned off (0) and any "timeout" answer is refused
+ * as a store failure; the deadline is guardLimiter's, which fails closed.
+ */
+export function upstashRateLimiter(
+  redis: Redis,
+  prefix: string,
+  max: number,
+  windowSecs: number,
+  make: (config: RatelimitConfig) => UpstashLimit = (config) => new Ratelimit(config),
+): RateLimiter {
+  const rl = make({
     redis,
     prefix: `midpoint:rl:${prefix}`,
     limiter: Ratelimit.slidingWindow(max, `${windowSecs} s`),
     analytics: false,
+    timeout: 0,
   });
   return {
     async limit(key) {
       const r = await rl.limit(key);
+      if (r.reason === "timeout") throw new StoreError("limits", "rate limiter timed out (refused, not let through)");
       return { ok: r.success, retryAfterSecs: r.success ? 0 : Math.max(0, (r.reset - Date.now()) / 1000) };
     },
   };
@@ -306,5 +386,13 @@ export function upstashKv(redis: Redis, prefix = "midpoint:kv:"): KvStore {
     async del(key) {
       await redis.del(prefix + key);
     },
+    async delIfEquals(key, value) {
+      // A Lua script runs atomically on the Redis server.
+      const r = await redis.eval(DEL_IF_EQUALS_LUA, [prefix + key], [value]);
+      return Number(r) === 1;
+    },
   };
 }
+
+/** Deletes KEYS[1] only while it holds ARGV[1]. */
+export const DEL_IF_EQUALS_LUA = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;

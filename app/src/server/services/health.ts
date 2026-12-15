@@ -3,20 +3,28 @@ import "server-only";
 /**
  * GET /api/health?ready=1: readiness, as opposed to plain liveness. Checks
  * that the attestation log, the rate-limit store and the RPC answer now
- * (the RPC by reading the program config). The answer is cached for a few
- * seconds and shared by concurrent callers, so polling it cannot drain the
- * RPC or the database. Failures name the check, never the error.
+ * (the RPC by reading the program config and the Clock sysvar), and that
+ * the config read lets this server sign (F-11): the program is not paused,
+ * this server's key is the active attester at the cluster's time, and the
+ * config names this cluster's USDC. The answer is cached for a few seconds
+ * and shared by concurrent callers, so polling it cannot drain the RPC or
+ * the database. Failures name the check, never the error.
  */
 import { configPda } from "@midpoint/core/pda";
+import { activeAttester, type ConfigAccount, decodeConfig } from "@midpoint/core/solana";
 
 import type { ServiceResult } from "../http";
 import type { KvStore } from "../limits";
 import type { AttestationLog } from "../log";
 import { describeError, logEvent } from "../observe";
-import type { MultiAccountReader } from "../rpc";
+import { CLOCK_SYSVAR, clockUnixTimestamp, type MultiAccountReader } from "../rpc";
 
 export interface ReadinessDeps {
   programId: string;
+  /** This server's attester public key. */
+  signerPublicKey: string;
+  /** The deployment cluster's USDC mint. */
+  usdcMint: string;
   log: Pick<AttestationLog, "ping">;
   kv: Pick<KvStore, "get">;
   rpc: MultiAccountReader;
@@ -27,7 +35,7 @@ export interface ReadinessDeps {
 export const READINESS_CACHE_MS = 5_000;
 const READINESS_TIMEOUT_MS = 8_000;
 
-type CheckName = "log" | "store" | "rpc";
+type CheckName = "log" | "store" | "rpc" | "notPaused" | "signer" | "usdcMint";
 type Checks = Record<CheckName, "ok" | "fail">;
 
 let cached: { at: number; result: Promise<ServiceResult> } | undefined;
@@ -64,14 +72,27 @@ async function check(deps: ReadinessDeps): Promise<ServiceResult> {
       clearTimeout(timer);
     }
   };
+  let chain: { config: ConfigAccount; clusterNow: number } | null = null;
   const results = await Promise.all([
     run("log", () => deps.log.ping()),
     run("store", () => deps.kv.get("readiness-probe")),
     run("rpc", async () => {
-      const [config] = await deps.rpc.getMultipleAccounts([configAddress]);
-      if (!config || config.owner !== deps.programId) throw new Error("program config is missing");
+      const [account, clock] = await deps.rpc.getMultipleAccounts([configAddress, CLOCK_SYSVAR]);
+      if (!account || account.owner !== deps.programId) throw new Error("program config is missing");
+      chain = { config: decodeConfig(account.data), clusterNow: clockUnixTimestamp(clock ?? null) };
     }),
   ]);
+  // What signing needs from the config; each fails too when the config could not be read.
+  const read = chain as { config: ConfigAccount; clusterNow: number } | null;
+  const verdict = (name: CheckName, ok: (r: NonNullable<typeof read>) => boolean): [CheckName, "ok" | "fail"] => [
+    name,
+    read && ok(read) ? "ok" : "fail",
+  ];
+  results.push(
+    verdict("notPaused", (r) => !r.config.paused),
+    verdict("signer", (r) => activeAttester(r.config, r.clusterNow) === deps.signerPublicKey),
+    verdict("usdcMint", (r) => r.config.usdcMint === deps.usdcMint),
+  );
   const checks = Object.fromEntries(results) as Checks;
   const ready = results.every(([, r]) => r === "ok");
   return {

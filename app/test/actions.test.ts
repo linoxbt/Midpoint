@@ -66,7 +66,6 @@ function harness(opts: { blinkPerMinute?: number; attestPerMinute?: number } = {
     },
     rpc: { getLatestBlockhash: async () => ({ blockhash: BLOCKHASH, lastValidBlockHeight: 100 }) },
     limiter: memoryRateLimiter(opts.blinkPerMinute ?? 100, 60_000),
-    nowSecs: () => NOW,
     logError: () => {},
   };
   /** An open deal any buyer may take, with a minimum the fixture market clears. */
@@ -86,20 +85,53 @@ const CORS = (headers: Record<string, string> | undefined) => {
 
 describe("GET /api/actions/deal/{deal}", () => {
   it("describes an open deal with a take action that asks for the buyer's maximum", async () => {
-    const { deps } = harness();
-    const res = await actionGet(deps, { deal: NAMED, ip: "1" });
+    const { deps, addDeal } = harness();
+    const open = addDeal(5n);
+    const res = await actionGet(deps, { deal: open, ip: "1" });
     expect(res.status).toBe(200);
     CORS(res.headers);
     const body = bodyOf(res);
     expect(body.icon).toBe(`${APP}/blink-icon.png`);
     expect(body.label).toBe("Take deal");
     expect(body.disabled).toBeUndefined();
-    expect(body.description).toMatch(/Reserved for/);
     expect(body.description).toMatch(/SIMULATED TEST DATA/);
     const action = body.links.actions[0];
     expect(action.type).toBe("transaction");
-    expect(action.href).toBe(`${APP}/api/actions/deal/${NAMED}?maxPayment={maxPayment}`);
+    expect(action.href).toBe(`${APP}/api/actions/deal/${open}?maxPayment={maxPayment}`);
     expect(action.parameters[0]).toMatchObject({ name: "maxPayment", type: "number", required: true });
+  });
+
+  it("F-10: disables a reserved deal with a label naming the reservation", async () => {
+    const { deps } = harness();
+    const body = bodyOf(await actionGet(deps, { deal: NAMED, ip: "1" }));
+    expect(body.disabled).toBe(true);
+    expect(body.label).toMatch(/^Reserved for /);
+    expect(body.links.actions[0].label).toMatch(/^Reserved for /);
+    expect(body.error.message).toMatch(/reserved for .*named buyer can take it on Midpoint/);
+    expect(body.description).toMatch(/Reserved for/);
+  });
+
+  it("B3: judges expiry on the cluster clock, not the server's wall clock", async () => {
+    const { deps, chain, addDeal } = harness();
+    const deal = addDeal(6n, { expiresAt: BigInt(NOW + 60) });
+    chain.clockSecs = () => NOW + 60; // the cluster has reached expiry
+    expect(bodyOf(await actionGet(deps, { deal, ip: "1" })).disabled).toBe(true);
+    chain.clockSecs = () => NOW + 59;
+    expect(bodyOf(await actionGet(deps, { deal, ip: "1" })).disabled).toBeUndefined();
+    chain.clockSecs = () => NOW + 60;
+    const post = await actionPost(deps, { deal, body: { account: STRANGER }, maxPayment: "1", ip: "1" });
+    expect(post.status).toBe(409);
+    expect(bodyOf(post).message).toMatch(/expired/);
+  });
+
+  it("B3: checks the signed price's freshness on the cluster clock, whatever the wall clock says", async () => {
+    for (const skew of [3600, -3600]) {
+      const { deps, addDeal } = harness();
+      deps.attest.nowSecs = () => NOW + skew; // the server's wall clock is an hour off
+      const res = await actionPost(deps, { deal: addDeal(9n), body: { account: STRANGER }, maxPayment: "1", ip: "1" });
+      expect(res.status).toBe(200);
+      expect(bodyOf(res).transaction).toBeTruthy();
+    }
   });
 
   it("disables settled, cancelled and expired deals with a reason", async () => {
@@ -220,10 +252,12 @@ describe("S7: Blink rate limits before RPC", () => {
   });
 
   it("GET reports a deal taken right after it was served as open", async () => {
-    const { deps, chain } = harness();
-    expect(bodyOf(await actionGet(deps, { deal: NAMED, ip: "1" })).disabled).toBeFalsy();
-    chain.set(NAMED, PROGRAM_ID, encodeDeal({ ...OPEN, status: "Settled" }));
-    const after = bodyOf(await actionGet(deps, { deal: NAMED, ip: "1" }));
+    const { deps, chain, addDeal } = harness();
+    const deal = addDeal(8n);
+    expect(bodyOf(await actionGet(deps, { deal, ip: "1" })).disabled).toBeFalsy();
+    const [, bump] = dealPda(PROGRAM_ID, OPEN.seller, 8n);
+    chain.set(deal, PROGRAM_ID, encodeDeal({ ...OPEN, dealId: 8n, bump, allowedBuyer: null, status: "Settled" }));
+    const after = bodyOf(await actionGet(deps, { deal, ip: "1" }));
     expect(after.disabled).toBe(true);
     expect(after.error?.message).toMatch(/already been taken/);
   });
@@ -253,11 +287,13 @@ describe("S7: Blink rate limits before RPC", () => {
     expect((await actionPost(deps, { deal: b, body: { account: STRANGER }, maxPayment: "1", ip: "proxy" })).status).toBe(200);
   });
 
-  it("refuses unknown body fields", async () => {
+  it("F-10: ignores unknown body fields but still validates the account", async () => {
     const { deps, addDeal } = harness();
-    const res = await actionPost(deps, { deal: addDeal(71n), body: { account: STRANGER, admin: true }, maxPayment: "1", ip: "1" });
-    expect(res.status).toBe(400);
-    expect(bodyOf(res).message).toMatch(/unknown field "admin"/);
+    const res = await actionPost(deps, { deal: addDeal(71n), body: { account: STRANGER, admin: true, extra: { x: 1 } }, maxPayment: "1", ip: "1" });
+    expect(res.status).toBe(200);
+    const bad = await actionPost(deps, { deal: addDeal(72n), body: { account: "nope", admin: true }, maxPayment: "1", ip: "1" });
+    expect(bad.status).toBe(400);
+    expect(bodyOf(bad).message).toMatch(/account must be/);
   });
 });
 
@@ -266,6 +302,12 @@ describe("OPTIONS, actions.json and links", () => {
     const res = actionOptions(actionHeaders("devnet"));
     expect(res.status).toBe(204);
     CORS(res.headers);
+  });
+
+  it("F-10: advertises only the methods that have handlers (no PUT)", () => {
+    const headers = actionHeaders("devnet");
+    const methods = Object.entries(headers).filter(([k]) => k.toLowerCase() === "access-control-allow-methods");
+    expect(methods).toEqual([["Access-Control-Allow-Methods", "GET,POST,OPTIONS"]]);
   });
 
   it("maps deal pages to the Actions API", () => {

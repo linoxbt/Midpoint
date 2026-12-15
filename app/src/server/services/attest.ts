@@ -20,12 +20,14 @@ import "server-only";
  * Store failures (rate limiter, cache, log) answer 503 with Retry-After. A
  * signature that was logged is returned even if caching it fails.
  */
+import { randomBytes } from "node:crypto";
+
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import { CLUSTER_INFO, type DeployCluster } from "@midpoint/core/clusters";
 import { RATE_LIMITS } from "@midpoint/core/config";
 import { type AttestationSigner, signAttestation } from "@midpoint/core/attest";
 import { type EvaluateDeps, type EvaluationResult, evaluateLive } from "@midpoint/core/evaluate";
-import { FIXTURE_LABEL, FIXTURE_MARKET } from "@midpoint/core/fixture-market";
+import { FIXTURE_MARKET } from "@midpoint/core/fixture-market";
 import { DEFAULT_TIMEOUT_MS } from "@midpoint/core/http";
 import { bidPda, configPda, dealPda } from "@midpoint/core/pda";
 import {
@@ -46,6 +48,7 @@ import type { KvStore, RateLimiter } from "../limits";
 import type { AttestationLog } from "../log";
 import { logEvent, logServerError } from "../observe";
 import { CLOCK_SYSVAR, clockUnixTimestamp, type MultiAccountReader } from "../rpc";
+import { provenance } from "./provenance";
 
 export interface AttestDeps {
   cluster: DeployCluster;
@@ -60,8 +63,16 @@ export interface AttestDeps {
   /** Per mint: refusals whose raw bodies are stored (spec S9); over it, hashes only. */
   refusalLimiter?: RateLimiter;
   kv: KvStore;
-  /** Wall clock, for the market window only; expiry and issued_at use the cluster clock. */
+  /**
+   * Wall clock, in seconds. Only measures elapsed time (how long ago a cached
+   * outcome was issued, `ageSecs`); the market window, expiry and issued_at all
+   * use the cluster clock read with the order.
+   */
   nowSecs: () => number;
+  /** The same wall clock in milliseconds, for a finer `ageSecs`; defaults to nowSecs() * 1000. */
+  nowMs?: () => number;
+  /** A random owner token for the per-order lock (tests pin it). */
+  lockToken?: () => string;
   logError?: (e: unknown) => void;
 }
 
@@ -74,12 +85,15 @@ interface AttestRequest {
 
 const DEAL_WINDOW_MS = RATE_LIMITS.ATTEST_PER_DEAL_WINDOW_SECS * 1000;
 /**
- * How long one evaluation may hold its deal. At least the worst case of one
- * evaluation, so a second one can never start while the first still runs:
- * the RPC round trip and the mint read (10 s timeouts each), the token
- * snapshot and the parallel candle calls (each a 10 s timeout plus one
- * bounded retry after a 429), and the log write, with margin. The lock is
- * released as soon as the outcome is cached or the evaluation fails.
+ * How long one evaluation may hold its deal: 100 s. At least the worst case
+ * of one evaluation, so a second one can never start while the first still
+ * runs: the RPC round trip and the mint read (10 s timeouts each, 20 s), the
+ * token snapshot and the parallel candle calls (each a 10 s timeout plus one
+ * bounded retry after a 429 of up to 5 s: 2 x 25 s = 50 s), the log write
+ * (10 s) and 20 s of margin. The lock is released as soon as the outcome is
+ * cached or the evaluation fails, and only by the request that holds it: it
+ * carries a random owner token, and the release is a compare-and-delete, so
+ * a request whose lock already expired can never release a later holder's.
  */
 export const LOCK_TTL_MS = 2 * 10_000 + 2 * (2 * DEFAULT_TIMEOUT_MS + 5_000) + 10_000 + 20_000;
 /** Retry-After while another request for the same deal is still evaluating. */
@@ -116,6 +130,8 @@ export async function attest(deps: AttestDeps, req: AttestRequest): Promise<Serv
     return errorResult(e, logError);
   }
 
+  const token = (deps.lockToken ?? randomToken)();
+  const release = () => deps.kv.delIfEquals(lockKey(deal), token).catch(() => false);
   try {
     const ip = await viaStore("limits", () => deps.ipLimiter.limit(req.limitKey ?? req.ip));
     if (!ip.ok) {
@@ -130,7 +146,7 @@ export async function attest(deps: AttestDeps, req: AttestRequest): Promise<Serv
     const cached = await readCached(deps, deal);
     if (cached) return withCacheHeader(cached, "hit");
 
-    if (!(await viaStore("kv", () => deps.kv.setIfAbsent(lockKey(deal), "1", LOCK_TTL_MS)))) {
+    if (!(await viaStore("kv", () => deps.kv.setIfAbsent(lockKey(deal), token, LOCK_TTL_MS)))) {
       const settled = await readCached(deps, deal);
       if (settled) return withCacheHeader(settled, "hit");
       return {
@@ -145,14 +161,15 @@ export async function attest(deps: AttestDeps, req: AttestRequest): Promise<Serv
 
   let result: ServiceResult;
   try {
-    result = await evaluateAndSign(deps, deal);
+    result = (await evaluateAndSign(deps, deal)).result;
   } catch (e) {
     // Failures are not cached: release the deal so the next request can retry.
-    await deps.kv.del(lockKey(deal)).catch(() => {});
+    await release();
     return errorResult(e, logError);
   }
   // Serialise once: the cached copy must be byte-identical to what was returned.
-  const serialised = JSON.stringify(JSON.parse(toPlainJson(result)));
+  const entry: CachedOutcome = { ...(JSON.parse(toPlainJson(result)) as ServiceResult), issuedAtMs: wallMs(deps) };
+  const serialised = JSON.stringify(entry);
   try {
     await deps.kv.set(cacheKey(deal), serialised, DEAL_WINDOW_MS);
   } catch (e) {
@@ -161,8 +178,31 @@ export async function attest(deps: AttestDeps, req: AttestRequest): Promise<Serv
     logError(new StoreError("kv", `could not cache the attestation outcome for ${deal}; returned it uncached`, { cause: e }));
   }
   // The cached outcome now answers repeats; the lock has done its job.
-  await deps.kv.del(lockKey(deal)).catch(() => {});
-  return withCacheHeader(JSON.parse(serialised) as ServiceResult, "miss");
+  await release();
+  return withCacheHeader(withAge(deps, JSON.parse(serialised) as CachedOutcome), "miss");
+}
+
+/** A cached outcome: the response, and when (wall clock, ms) it was issued. */
+type CachedOutcome = ServiceResult & { issuedAtMs: number };
+
+function wallMs(deps: Pick<AttestDeps, "nowSecs" | "nowMs">): number {
+  return deps.nowMs ? deps.nowMs() : deps.nowSecs() * 1000;
+}
+
+function randomToken(): string {
+  return randomBytes(16).toString("hex");
+}
+
+/**
+ * The response for a cached outcome, its body carrying `ageSecs`: whole
+ * seconds since the server issued it (0 when fresh, up to the 15 s window
+ * when served from the cache). Error bodies are never cached.
+ */
+function withAge(deps: Pick<AttestDeps, "nowSecs" | "nowMs">, entry: CachedOutcome): ServiceResult {
+  const { issuedAtMs, ...result } = entry;
+  const ageSecs = Math.max(0, Math.floor((wallMs(deps) - issuedAtMs) / 1000));
+  const body = result.body && typeof result.body === "object" ? { ...(result.body as Record<string, unknown>), ageSecs } : result.body;
+  return { ...result, body };
 }
 
 /** Runs a store operation; any failure becomes a StoreError (503 with Retry-After). */
@@ -175,13 +215,15 @@ async function viaStore<T>(store: "limits" | "kv", op: () => Promise<T>): Promis
   }
 }
 
-/** The cached outcome for a deal; a corrupt entry counts as a miss and is removed. */
+/** The cached outcome for a deal, with its age; a corrupt entry counts as a miss and is removed. */
 async function readCached(deps: AttestDeps, deal: string): Promise<ServiceResult | null> {
   const raw = await viaStore("kv", () => deps.kv.get(cacheKey(deal)));
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as ServiceResult;
-    if (parsed && typeof parsed === "object" && typeof parsed.status === "number") return parsed;
+    const parsed = JSON.parse(raw) as CachedOutcome;
+    if (parsed && typeof parsed === "object" && typeof parsed.status === "number" && Number.isFinite(parsed.issuedAtMs)) {
+      return withAge(deps, parsed);
+    }
   } catch {
     // fall through
   }
@@ -215,8 +257,12 @@ async function refusalBodiesAllowed(deps: AttestDeps, mint: string): Promise<boo
   }
 }
 
-/** Reads config and deal, evaluates, logs, and signs. Throws ApiError for refusals. */
-async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceResult> {
+/**
+ * Reads config, deal and the cluster clock, evaluates, logs, and signs.
+ * Throws ApiError for refusals. Returns the cluster time everything was
+ * judged at alongside the result.
+ */
+export async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<{ result: ServiceResult; clusterNow: number }> {
   const started = Date.now();
   const cluster = CLUSTER_INFO[deps.cluster];
   const [configAddress] = configPda(deps.programId);
@@ -226,6 +272,11 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
   if (config.paused) throw new ApiError(503, "Paused", "the program is paused; no prices are being signed");
   // The program checks expiry, issued_at and which attester is active against
   // the cluster clock, so the server does too.
+  // Known limit (audit F-15, accepted): this is one RPC's view of the clock.
+  // A lagging or dishonest RPC_URL could shift issued_at; the program still
+  // checks issued_at and expires_at on its own clock (no more than a small
+  // skew in its future, not too old, a bounded TTL), so the worst case is a
+  // refused or shorter-lived price, never one that outlives those bounds.
   const now = clockUnixTimestamp(clock ?? null);
   if (activeAttester(config, now) !== deps.signer.publicKey) {
     throw new ApiError(503, "SignerMismatch", "this server's signing key is not the program's active attester");
@@ -238,9 +289,10 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
   if (account.status !== "Open") throw new ApiError(409, "DealNotOpen", `${account.kind} is ${account.status.toLowerCase()}`);
   if (BigInt(now) >= account.expiresAt) throw new ApiError(409, "DealExpired", `${account.kind} has expired`);
 
-  // The market window follows the wall clock (CoinGecko's candles do); fixture
+  // The market window is judged at the same cluster time issued_at is signed
+  // with (B3), so a skewed server clock cannot widen or shift it; fixture
   // mode evaluates the recorded market at the time it was recorded.
-  const evalNow = deps.mode === "fixture" ? FIXTURE_MARKET.now : deps.nowSecs();
+  const evalNow = deps.mode === "fixture" ? FIXTURE_MARKET.now : now;
   let evaluation: EvaluationResult;
   try {
     evaluation = await evaluateLive(deps.evaluator, account.tokenMint, evalNow);
@@ -273,7 +325,7 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
       latencyMs: Date.now() - started,
       digest,
     });
-  const simulated = deps.mode === "fixture" ? { simulated: true, notice: FIXTURE_LABEL } : { simulated: false };
+  const simulated = provenance(deps.mode, account.tokenMint);
 
   if (report.decision !== "accepted") {
     await deps.log.record({
@@ -287,7 +339,7 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
       omitBodies: !(await refusalBodiesAllowed(deps, account.tokenMint)),
     });
     decided(null);
-    return { status: 422, body: { rejected: true, guardReport: report, ...simulated } };
+    return { clusterNow: now, result: { status: 422, body: { rejected: true, guardReport: report, ...simulated } } };
   }
 
   const signed = await signAttestation(
@@ -313,7 +365,7 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
   });
   decided(hex(signed.digest));
 
-  return {
+  const result: ServiceResult = {
     status: 200,
     body: {
       messageB64: Buffer.from(signed.message).toString("base64"),
@@ -335,6 +387,7 @@ async function evaluateAndSign(deps: AttestDeps, deal: string): Promise<ServiceR
       ...simulated,
     },
   };
+  return { result, clusterNow: now };
 }
 
 function decodeConfigAccount(deps: Pick<AttestDeps, "programId">, account: AccountData | null): ConfigAccount {
@@ -390,8 +443,13 @@ export async function readOrder(
   return { kind: "bid", ...bid };
 }
 
-export async function readDeal(deps: Pick<AttestDeps, "rpc" | "programId">, deal: string, prefetched?: AccountData): Promise<DealAccount> {
-  const account = prefetched ?? (await deps.rpc.getAccountInfo(deal));
+/** Reads a deal, checked against its seeds; `prefetched` (null: no account) skips the read. */
+export async function readDeal(
+  deps: Pick<AttestDeps, "rpc" | "programId">,
+  deal: string,
+  prefetched?: AccountData | null,
+): Promise<DealAccount> {
+  const account = prefetched === undefined ? await deps.rpc.getAccountInfo(deal) : prefetched;
   if (!account || account.owner !== deps.programId) throw new ApiError(404, "DealNotFound", "no Midpoint deal at this address");
   let decoded: DealAccount;
   try {

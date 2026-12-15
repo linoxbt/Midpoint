@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { fromInt } from "@midpoint/core/decimal";
+import { FIXTURE_RECORDING, fixtureNotice } from "@midpoint/core/fixture-market";
 import type { JupiterClient } from "@midpoint/core/jupiter";
 
 import { memoryRateLimiter } from "@/server/limits";
@@ -8,7 +9,8 @@ import type { AttestationLog, LoggedAttestation } from "@/server/log";
 import { attestationRecord, attestationSources, secondSourcePrice } from "@/server/services/attestation";
 
 const DIGEST = "ab".repeat(32);
-const RECORD = { digestHex: DIGEST, deal: "d", mode: "fixture" } as LoggedAttestation;
+const MINT_X = "F8G1FDm158ebgi8q1L7j7SYfajmuYk39ZE42Z47qRjuL";
+const RECORD = { digestHex: DIGEST, deal: "d", mint: MINT_X, mode: "fixture" } as LoggedAttestation;
 
 function log(): Pick<AttestationLog, "findByDigest" | "sources"> {
   return {
@@ -61,6 +63,27 @@ describe("GET /api/attestations/{digest}/sources", () => {
   });
 });
 
+describe("E: records and source downloads say whether they are simulated, and where fixture bodies come from", () => {
+  it("labels a fixture-mode attestation's record and sources with the provenance notice", async () => {
+    for (const r of [await attestationRecord(deps(), { digest: DIGEST, ip: "1" }), await attestationSources(deps(), { digest: DIGEST, ip: "1" })]) {
+      expect(body(r).simulated).toBe(true);
+      expect(body(r).notice).toBe(fixtureNotice(MINT_X));
+      expect(String(body(r).notice)).toMatch(/recorded mainnet BONK .*token address rewritten .*replaced by F8G1FDm/);
+      expect(body(r).recordingSha256).toBe(FIXTURE_RECORDING.sha256);
+    }
+  });
+
+  it("says simulated: false, without a notice, for a live attestation", async () => {
+    const live = { ...RECORD, mode: "live" } as LoggedAttestation;
+    const d = { ...deps(), log: { ...log(), findByDigest: async (x: string) => (x === DIGEST ? live : null) } };
+    for (const r of [await attestationRecord(d, { digest: DIGEST, ip: "1" }), await attestationSources(d, { digest: DIGEST, ip: "1" })]) {
+      expect(body(r).simulated).toBe(false);
+      expect(body(r).notice).toBeUndefined();
+      expect(body(r).recordingSha256).toBeUndefined();
+    }
+  });
+});
+
 describe("GET /api/price", () => {
   const MINT = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
   const jupiter = (known: boolean): Pick<JupiterClient, "prices"> => ({
@@ -82,6 +105,17 @@ describe("GET /api/price", () => {
     expect(r.status).toBe(200);
     expect(body(r)).toMatchObject({ mint: MINT, usdPrice: "2" });
     expect(String(body(r).label)).toMatch(/Second source/);
+  });
+
+  it("C: network=mainnet prices a mainnet token on a devnet deployment; other networks are refused", async () => {
+    const r = await secondSourcePrice(priceDeps("devnet"), { mint: MINT, ip: "1", network: "mainnet" });
+    expect(r.status).toBe(200);
+    expect(body(r)).toMatchObject({ mint: MINT, usdPrice: "2" });
+    expect((await secondSourcePrice(priceDeps("devnet"), { mint: MINT, ip: "1", network: "devnet" })).status).toBe(400);
+    // Rate limited like every other price request.
+    const limited = { ...priceDeps("devnet"), limiter: memoryRateLimiter(1, 60_000) };
+    expect((await secondSourcePrice(limited, { mint: MINT, ip: "1", network: "mainnet" })).status).toBe(200);
+    expect((await secondSourcePrice(limited, { mint: MINT, ip: "1", network: "mainnet" })).status).toBe(429);
   });
 
   it("refuses off mainnet, and 404s a token Jupiter does not price", async () => {

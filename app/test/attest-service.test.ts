@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+
+import { PGlite } from "@electric-sql/pglite";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -5,15 +8,17 @@ import { type AttestationSigner, keypairSigner } from "@midpoint/core/attest";
 import { base58Decode, base58Encode } from "@midpoint/core/base58";
 import { CLUSTER_INFO } from "@midpoint/core/clusters";
 import type { EvaluateDeps } from "@midpoint/core/evaluate";
-import { fixtureCoinGecko, FIXTURE_MARKET } from "@midpoint/core/fixture-market";
+import { fixtureCoinGecko, FIXTURE_MARKET, FIXTURE_RECORDING } from "@midpoint/core/fixture-market";
 import { HttpError } from "@midpoint/core/http";
+import { ATTESTATION } from "@midpoint/core/config";
 import { decodeMessage, messageDigest } from "@midpoint/core/message";
+import { checkSourceHashes, recomputeFromSources } from "@midpoint/core/settlement";
 import { bidPda, configPda, dealPda } from "@midpoint/core/pda";
 import { mintChecker } from "@midpoint/core/evaluate";
-import { decodeDeal } from "@midpoint/core/solana";
+import { decodeDeal, parseMint } from "@midpoint/core/solana";
 
 import { type KvStore, memoryKv, memoryRateLimiter } from "@/server/limits";
-import { type AttestationLog, type AttestationRecord, memoryLog } from "@/server/log";
+import { type AttestationLog, type AttestationRecord, memoryLog, sqlLog } from "@/server/log";
 import { setLogSink } from "@/server/observe";
 import { type AttestDeps, attest, LOCK_TTL_MS } from "@/server/services/attest";
 
@@ -191,7 +196,8 @@ describe("POST /api/attest", () => {
     expect(res.status).toBe(200);
     const body = bodyOf(res);
     expect(body.simulated).toBe(true);
-    expect(body.notice).toMatch(/SIMULATED TEST DATA/);
+    expect(body.notice).toMatch(/^SIMULATED: recorded mainnet BONK responses .* token address rewritten/);
+    expect(body.recordingSha256).toBe(FIXTURE_RECORDING.sha256);
 
     const message = Buffer.from(body.messageB64, "base64");
     const signature = Buffer.from(body.signatureB64, "base64");
@@ -227,7 +233,9 @@ describe("POST /api/attest", () => {
     h.clock.now += 14;
     const repeat = await post(h, OPEN_ADDRESS);
     expect(repeat.headers?.["x-midpoint-attestation-cache"]).toBe("hit");
-    expect(repeat.body).toEqual(first.body);
+    expect(bodyOf(first).ageSecs).toBe(0);
+    expect(bodyOf(repeat).ageSecs).toBe(14);
+    expect({ ...bodyOf(repeat), ageSecs: 0 }).toEqual(first.body);
     expect(h.signs.count).toBe(1);
     expect(h.log.entries).toHaveLength(1);
 
@@ -434,8 +442,9 @@ describe("POST /api/attest", () => {
     expect(s.signs.count).toBe(1);
   });
 
-  it("in live mode evaluates at the wall clock and is not labelled simulated", async () => {
-    const live = harness({ mode: "live", nowSecs: () => FIXTURE_MARKET.now });
+  it("in live mode evaluates at the cluster clock and is not labelled simulated", async () => {
+    // B3: a wall clock days off changes nothing; the cluster clock decides the window.
+    const live = harness({ mode: "live", nowSecs: () => FIXTURE_MARKET.now + 3 * 86_400 });
     live.chain.clockSecs = () => FIXTURE_MARKET.now;
     const res = await post(live, OPEN_ADDRESS);
     // The deal expired before the recording's time; use a fresh one.
@@ -446,6 +455,50 @@ describe("POST /api/attest", () => {
     expect(bodyOf(ok).simulated).toBe(false);
     expect(bodyOf(ok).notice).toBeUndefined();
     expect(decodeDeal(live.chain.accounts.get(deal)!.data).tokenMint).toBe(OPEN.tokenMint);
+  });
+});
+
+describe("A: ageSecs says how long ago the outcome was issued", () => {
+  it("is 0 when fresh and grows with the cache age, for refusals too", async () => {
+    const h = harness();
+    h.deps.nowMs = () => h.clock.now * 1000 + 999;
+    const fresh = await post(h, OPEN_ADDRESS);
+    expect(bodyOf(fresh).ageSecs).toBe(0);
+    h.clock.now += 7;
+    expect(bodyOf(await post(h, OPEN_ADDRESS)).ageSecs).toBe(7);
+
+    // A refusal (422) carries it as well.
+    const authority = fixtureMint("classic-mint-authority");
+    h.chain.accounts.set(authority.address, authority.account);
+    const refused = addDeal(h, authority.address, 77n);
+    const r1 = await post(h, refused);
+    expect(r1.status).toBe(422);
+    expect(bodyOf(r1).ageSecs).toBe(0);
+    h.clock.now += 3;
+    expect(bodyOf(await post(h, refused)).ageSecs).toBe(3);
+  });
+
+  it("treats a cached entry without its issue time as a miss", async () => {
+    const kv = memoryKv(() => NOW * 1000);
+    await kv.set(`attest:result:${OPEN_ADDRESS}`, JSON.stringify({ status: 200, body: { stale: true } }), 15_000);
+    const h = harness({ kv });
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.headers?.["x-midpoint-attestation-cache"]).toBe("miss");
+    expect(bodyOf(res).signatureB64).toBeTruthy();
+  });
+});
+
+describe("B3: the market window is judged on the cluster clock", () => {
+  it("evaluates at the Clock sysvar time, whatever the wall clock says", async () => {
+    for (const skew of [3 * 86_400, -600]) {
+      const live = harness({ mode: "live", nowSecs: () => FIXTURE_MARKET.now + skew });
+      live.chain.clockSecs = () => FIXTURE_MARKET.now;
+      const deal = addDeal(live, OPEN.tokenMint, 21n, { expiresAt: BigInt(FIXTURE_MARKET.now + 3600) });
+      const res = await post(live, deal);
+      expect(res.status).toBe(200);
+      expect(bodyOf(res).guardReport.evaluatedAt).toBe(FIXTURE_MARKET.now);
+      expect(bodyOf(res).args.issuedAt).toBe(String(FIXTURE_MARKET.now));
+    }
   });
 });
 
@@ -590,6 +643,59 @@ describe("B11: the per-deal lock outlives the slowest evaluation", () => {
   });
 });
 
+describe("B14: the per-deal lock is released only by its holder", () => {
+  it("A's lock expires, B takes it, A fails and releases: C still waits for B", async () => {
+    const gates: { promise: Promise<void>; resolve: () => void; reject: (e: unknown) => void }[] = [];
+    const base = harness().deps.evaluator;
+    let n = 0;
+    const tokens = ["token-a", "token-b", "token-c"];
+    const s = harness({
+      lockToken: () => tokens[n++]!,
+      evaluator: {
+        ...base,
+        checkMint: async (mint) => {
+          let resolve!: () => void;
+          let reject!: (e: unknown) => void;
+          const promise = new Promise<void>((res, rej) => ((resolve = res), (reject = rej)));
+          gates.push({ promise, resolve, reject });
+          await promise;
+          return base.checkMint(mint);
+        },
+      },
+    });
+    const tick = () => new Promise((r) => setTimeout(r, 0));
+    const a = post(s, OPEN_ADDRESS);
+    await tick();
+    expect(gates).toHaveLength(1);
+    // A outlives its lock.
+    s.clock.now += LOCK_TTL_MS / 1000 + 1;
+    const b = post(s, OPEN_ADDRESS);
+    await tick();
+    expect(gates).toHaveLength(2);
+    // A fails: nothing is cached, and its release must not free B's lock.
+    gates[0]!.reject(new HttpError("UpstreamUnavailable", "down"));
+    expect((await a).status).toBe(502);
+    expect(await s.deps.kv.get(`attest:lock:${OPEN_ADDRESS}`)).toBe("token-b");
+    const c = await post(s, OPEN_ADDRESS);
+    expect(c.status).toBe(429);
+    expect(bodyOf(c).error.code).toBe("AttestationInProgress");
+    expect(gates).toHaveLength(2);
+    gates[1]!.resolve();
+    expect((await b).status).toBe(200);
+    expect(await s.deps.kv.get(`attest:lock:${OPEN_ADDRESS}`)).toBeNull();
+    expect(s.signs.count).toBe(1);
+  });
+
+  it("compare-and-delete in memory: only the matching value is removed", async () => {
+    const kv = memoryKv();
+    await kv.set("k", "mine", 10_000);
+    expect(await kv.delIfEquals("k", "theirs")).toBe(false);
+    expect(await kv.get("k")).toBe("mine");
+    expect(await kv.delIfEquals("k", "mine")).toBe(true);
+    expect(await kv.get("k")).toBeNull();
+  });
+});
+
 describe("M5: one structured log line per guard decision", () => {
   it("logs accepted and rejected decisions as JSON without secrets or bodies", async () => {
     const lines: string[] = [];
@@ -661,5 +767,59 @@ describe("S9: a per-mint budget for refusal bodies", () => {
     h.chain.accounts.set(authority.address, authority.account);
     expect((await post(h, addDeal(h, authority.address, 2004n))).status).toBe(422);
     expect(h.log.entries[0]!.omitBodies).toBe(true);
+  });
+});
+
+describe("method 2: a logged attestation verifies with core's verifier", () => {
+  const migration = (name: string) => readFileSync(new URL(`../db/migrations/${name}`, import.meta.url), "utf8");
+
+  async function verifyLogged(log: AttestationLog) {
+    const h = harness({ log });
+    const res = await post(h, OPEN_ADDRESS);
+    expect(res.status).toBe(200);
+    const body = bodyOf(res);
+    const message = Buffer.from(body.messageB64, "base64");
+    const m = decodeMessage(message);
+    expect(m.method).toBe(ATTESTATION.METHOD_CANDLE_VWAP_BOUND);
+
+    // What the verification page reads back: the record, then the raw bodies in log order.
+    const digest = Buffer.from(messageDigest(message)).toString("hex");
+    const logged = await log.findByDigest(digest);
+    const sources = await log.sources(digest);
+    expect(logged).not.toBeNull();
+    expect(sources).not.toBeNull();
+    expect(logged!.messageHex).toBe(message.toString("hex"));
+    // Token first, then one candle response per candidate pool, with the fetch times core bound.
+    expect(sources!.map((x) => x.kind)).toEqual(["token", ...Array(sources!.length - 1).fill("candles")]);
+    expect(logged!.sourceHashes.map((x) => x.fetchedAtMs)).toEqual(sources!.map((x) => x.fetchedAtMs));
+
+    const raw = sources!.map((x) => ({ kind: x.kind, pool: x.pool, url: x.url, sha256: x.sha256, fetchedAtMs: x.fetchedAtMs, body: x.text }));
+    expect(checkSourceHashes(logged!, raw)).toEqual({ matched: raw.length, total: raw.length, mismatched: [] });
+    const mintAccount = h.chain.accounts.get(OPEN.tokenMint)!;
+    const decimals = parseMint(mintAccount.owner, mintAccount.data).decimals;
+    const re = recomputeFromSources({ sources: raw, logged: logged!, message: m, tokenDecimals: decimals });
+    expect(re.status, re.detail).toBe("pass");
+
+    // Reordering the logged responses breaks the binding.
+    if (raw.length > 2) {
+      const swapped = [raw[0]!, ...raw.slice(1).reverse()];
+      const swappedHashes = [logged!.sourceHashes[0]!, ...logged!.sourceHashes.slice(1).reverse()];
+      const bad = recomputeFromSources({ sources: swapped, logged: { ...logged!, sourceHashes: swappedHashes }, message: m, tokenDecimals: decimals });
+      expect(bad.status).toBe("fail");
+    }
+  }
+
+  it("with the in-memory log", async () => {
+    await verifyLogged(memoryLog());
+  });
+
+  it("with the Postgres log (PGlite), read back in ordinal order", async () => {
+    const db = new PGlite();
+    try {
+      await db.exec([migration("0001_attestations.sql"), migration("0003_source_bodies.sql"), migration("0004_drop_unused_indexes.sql")].join("\n"));
+      await verifyLogged(sqlLog(async (text, params) => (await db.query<Record<string, unknown>>(text, [...params])).rows));
+    } finally {
+      await db.close();
+    }
   });
 });

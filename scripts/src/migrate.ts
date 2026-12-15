@@ -13,6 +13,10 @@
  * serialised by a session advisory lock: the second waits, then finds every
  * migration applied. The lock needs a session, so point DATABASE_URL at the
  * database itself, not a transaction-mode pooler.
+ *
+ * TLS follows the app's rule (app/src/server/pg-options.ts): required for any
+ * public host unless the URL sets sslmode; a private host (Render's internal
+ * name, localhost, RFC 1918) connects without it.
  */
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
@@ -21,6 +25,7 @@ import { fileURLToPath } from "node:url";
 
 import postgres from "postgres";
 
+import { migrationOptions } from "../../app/src/server/pg-options";
 import { main } from "./lib";
 
 const MIGRATIONS = join(dirname(fileURLToPath(import.meta.url)), "../../app/db/migrations");
@@ -37,7 +42,8 @@ main(async () => {
   if (files.length === 0) throw new Error(`no migrations in ${MIGRATIONS}`);
 
   // One connection: the advisory lock belongs to it, and every statement below runs on it.
-  const sql = postgres(url, { max: 1, prepare: false, onnotice: () => {} });
+  // TLS as the app chooses it: required for a public host unless the URL sets sslmode.
+  const sql = postgres(url, migrationOptions(url));
   try {
     await sql`set lock_timeout = '120s'`;
     await sql`select pg_advisory_lock(${MIGRATION_LOCK}::bigint)`;

@@ -170,6 +170,18 @@ for (const make of BACKENDS) {
       expect(await kv.setIfAbsent("lock", "4", 5_000)).toBe(true);
     });
 
+    it("B14: delIfEquals removes a lock only for the token that holds it", async () => {
+      let now = T0;
+      const kv = postgresKv(b.exec, { nowMs: () => now, random: never });
+      expect(await kv.setIfAbsent("lock", "a", 5_000)).toBe(true);
+      now += 5_000; // A's lock expires; B takes it
+      expect(await kv.setIfAbsent("lock", "b", 5_000)).toBe(true);
+      expect(await kv.delIfEquals("lock", "a")).toBe(false);
+      expect(await kv.get("lock")).toBe("b");
+      expect(await kv.delIfEquals("lock", "b")).toBe(true);
+      expect(await kv.get("lock")).toBeNull();
+    });
+
     it("only one of many concurrent setIfAbsent calls wins", async () => {
       const kv = postgresKv(b.exec, { nowMs: () => T0, random: never });
       const wins = await Promise.all(Array.from({ length: 20 }, (_, i) => kv.setIfAbsent("deal-lock", String(i), 5_000)));

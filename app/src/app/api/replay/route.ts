@@ -1,6 +1,6 @@
 import { connection, type NextRequest } from "next/server";
 
-import { readJsonBody } from "@/server/body";
+import { readJsonBody, requireJsonContentType } from "@/server/body";
 import { clientIp } from "@/server/http";
 import { replayDeps } from "@/server/replay-context";
 import { handleRoute } from "@/server/route";
@@ -13,6 +13,7 @@ const MAX_BODY_BYTES = 1024;
 export async function POST(request: NextRequest): Promise<Response> {
   await connection();
   return handleRoute(async () => {
+    requireJsonContentType(request);
     const body = await readJsonBody(request, MAX_BODY_BYTES);
     return replay(replayDeps(), { body, ip: clientIp(request.headers) });
   });
