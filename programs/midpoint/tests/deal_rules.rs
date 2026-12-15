@@ -28,6 +28,60 @@ fn rejected_mint(spec: MintSpec, expected: MidpointError) {
 // Token rules
 // ---------------------------------------------------------------------------
 
+/// Audit S16: wrapped SOL is refused under both token programs, for deals and
+/// bids, before anything else. A native-mint vault counts lamports above rent
+/// as its balance, so anyone could pre-fund a deal's vault address and make
+/// `create_deal` fail with `VaultAmountMismatch` for that (seller, deal_id)
+/// forever; here the vault address is pre-funded and the error is still the
+/// native-mint refusal.
+#[test]
+fn s16_native_mints_are_refused() {
+    use anchor_spl::token::spl_token;
+    use anchor_spl::token_2022::spl_token_2022;
+    for program in [spl_token::ID, spl_token_2022::ID] {
+        let mut env = Env::new();
+        let mint = env.native_mint(program);
+        let seller = env.funded();
+        let seller_tokens = env.fake_token_account(program, mint.key, seller.pubkey(), AMOUNT);
+        let p = DealParams::new(env.now(), AMOUNT, USDC);
+        let deal = deal_pda(&seller.pubkey(), p.deal_id);
+        env.svm.airdrop(&vault_pda(&deal), SOL).unwrap();
+        let d = DealSetup {
+            seller,
+            mint,
+            seller_tokens,
+            seller_usdc: Pubkey::default(),
+        };
+        let res = env.create_deal(&d, &p);
+        assert_code(
+            &res,
+            code(MidpointError::NativeMintUnsupported),
+            &format!("deal, {program}"),
+        );
+        assert!(!env.exists(&deal));
+        assert_eq!(env.token_balance(&seller_tokens), AMOUNT);
+
+        let buyer = env.funded();
+        let buyer_tokens = env.fake_token_account(program, d.mint.key, buyer.pubkey(), 0);
+        let buyer_usdc = env.usdc_account_with(&buyer.pubkey(), 1_000 * USDC);
+        let s = BidSetup {
+            buyer,
+            mint: env.native_mint(program),
+            buyer_tokens,
+            buyer_usdc,
+            revoke: false,
+        };
+        let bp = BidParams::new(env.now(), AMOUNT, 1_000 * USDC);
+        let res = env.create_bid(&s, &bp);
+        assert_code(
+            &res,
+            code(MidpointError::NativeMintUnsupported),
+            &format!("bid, {program}"),
+        );
+        assert_eq!(env.token_balance(&buyer_usdc), 1_000 * USDC);
+    }
+}
+
 #[test]
 fn p19_active_mint_authority() {
     let spec = MintSpec {

@@ -2,24 +2,28 @@
 //!
 //! Allowed any time the bid is Open, including after expiry and while the
 //! program is paused, so a buyer can always recover their USDC.
+//!
+//! It deliberately does not load the Config: a refund must not depend on the
+//! Config deserializing (for example after an upgrade that changed its
+//! layout, before `migrate_config` has run). The USDC mint is pinned instead
+//! by the cluster constant `USDC_MINT` (which `initialize_config` requires the
+//! Config's mint to equal) and by the vault itself: `vault_balance` checks the
+//! vault, the PDA `create_bid` made for this mint, holds exactly that mint.
 
 use anchor_lang::prelude::*;
 use anchor_spl::token::Token;
 use anchor_spl::token_interface::{self, CloseAccount, Mint, TokenAccount, TransferChecked};
 
 use super::vault::vault_balance;
-use crate::constants::{BID_SEED, BID_VAULT_SEED, CONFIG_SEED};
+use crate::constants::{BID_SEED, BID_VAULT_SEED, USDC_MINT};
 use crate::errors::MidpointError;
 use crate::events::BidCancelled;
-use crate::state::{Bid, Config, DealStatus};
+use crate::state::{Bid, DealStatus};
 
 #[derive(Accounts)]
 pub struct CancelBid<'info> {
     #[account(mut)]
     pub buyer: Signer<'info>,
-
-    #[account(seeds = [CONFIG_SEED], bump = config.bump)]
-    pub config: Box<Account<'info, Config>>,
 
     #[account(
         mut,
@@ -34,7 +38,10 @@ pub struct CancelBid<'info> {
     #[account(mut, seeds = [BID_VAULT_SEED, bid.key().as_ref()], bump = bid.vault_bump)]
     pub vault: UncheckedAccount<'info>,
 
-    #[account(address = config.usdc_mint @ MidpointError::InvalidUsdcMint)]
+    /// The cluster's USDC mint. The handler also checks it is the vault's mint.
+    /// (A `constraint`, not `address`, so the IDL does not carry the localnet
+    /// address it is built with.)
+    #[account(constraint = usdc_mint.key() == USDC_MINT @ MidpointError::InvalidUsdcMint)]
     pub usdc_mint: Box<InterfaceAccount<'info, Mint>>,
 
     #[account(
@@ -58,6 +65,8 @@ pub fn handle_cancel_bid(ctx: Context<CancelBid>) -> Result<()> {
     let signer = &[seeds];
     let bid_key = ctx.accounts.bid.key();
     // The whole balance, so USDC sent to the vault cannot block the close.
+    // Also checks the vault is owned by the USDC token program, holds
+    // `usdc_mint` and belongs to the bid PDA.
     let returned = vault_balance(
         &ctx.accounts.vault,
         &ctx.accounts.usdc_token_program.key(),

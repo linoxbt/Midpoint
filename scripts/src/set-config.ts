@@ -16,7 +16,8 @@
  * - --pause / --unpause apply at once. Pausing stops create_deal, take,
  *   create_bid and fill_bid; cancel and cancel_bid always work.
  * - --attester schedules a new attester key: the program keeps accepting the
- *   current key for ATTESTER_ROTATION_DELAY_SECS (1 hour), then only the new
+ *   current key for ATTESTER_ROTATION_DELAY_SECS (7 days and 1 hour,
+ *   longer than any deal or bid lives), then only the new
  *   one. --cancel-rotation drops a scheduled key.
  * - --new-admin proposes a key; that key then runs --accept-admin.
  *

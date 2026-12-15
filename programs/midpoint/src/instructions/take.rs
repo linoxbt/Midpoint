@@ -2,7 +2,8 @@
 //!
 //! Order of operations (all must pass, or the whole transaction reverts):
 //! 1. not paused; deal Open; deal not expired
-//! 2. the named buyer, if any, is the signer
+//! 2. the named buyer, if any, is the signer; the seller is paid into their
+//!    associated USDC account
 //! 3. the Ed25519 instruction before `take` carries the active attester's
 //!    signature over exactly the rebuilt message
 //! 4. attestation timing and sanity rules (`attestation::check_terms`)
@@ -25,6 +26,7 @@ use crate::errors::MidpointError;
 use crate::events::DealSettled;
 use crate::math::payment_usdc;
 use crate::state::{Config, Deal, DealStatus};
+use crate::token_rules::require_associated_token_account;
 
 #[derive(Accounts)]
 pub struct Take<'info> {
@@ -74,6 +76,9 @@ pub struct Take<'info> {
     )]
     pub buyer_usdc: Box<InterfaceAccount<'info, TokenAccount>>,
 
+    /// The seller's associated USDC account (checked in the handler): the
+    /// buyer picks the accounts, so the payment must land where the seller's
+    /// wallet shows it.
     #[account(
         mut,
         token::mint = usdc_mint,
@@ -110,6 +115,12 @@ pub fn handle_take(ctx: Context<Take>, max_payment_usdc: u64, args: AttestationA
             MidpointError::BuyerNotAllowed
         );
     }
+    require_associated_token_account(
+        &ctx.accounts.seller_usdc.key(),
+        &deal.seller,
+        &ctx.accounts.usdc_mint.key(),
+        &ctx.accounts.usdc_token_program.key(),
+    )?;
 
     // 3 and 4.
     let message = build_message(&deal.key(), deal, &args);

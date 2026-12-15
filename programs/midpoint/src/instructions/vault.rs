@@ -32,6 +32,12 @@ pub fn vault_balance(
         *mint,
         anchor_lang::error::ErrorCode::ConstraintTokenMint
     );
+    // Defense in depth, unreachable on-chain: the vault address is a PDA
+    // only this program can create (create_deal / create_bid), always with
+    // the deal or bid PDA as its owner, and changing a token account's owner
+    // needs that PDA's signature, which the program never gives to
+    // SetAuthority. The LiteSVM suites forge such a vault to pin the check
+    // (constraints.rs, `forged_vault_with_another_owner_is_refused`).
     require_keys_eq!(
         state.owner,
         *owner,

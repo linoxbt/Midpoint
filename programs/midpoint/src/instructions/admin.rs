@@ -7,11 +7,16 @@
 //!
 //! Attester rotation is scheduled, never instant: a new attester becomes the
 //! one `take` and `fill_bid` accept only `ATTESTER_ROTATION_DELAY_SECS` after
-//! `set_config` names it. A stolen admin key therefore cannot install its own
-//! attester and settle every open deal in the next block; the rotation is
-//! public for an hour first, and anyone with an open deal or bid can cancel it.
+//! `set_config` names it: 7 days and 1 hour, longer than any deal or bid can
+//! live. A stolen admin key therefore cannot install its own attester and sign
+//! prices against orders that were open when it acted: every one of them has
+//! expired (or been cancelled by its maker, who sees the public rotation)
+//! before the new key is accepted. Orders created after the rotation was
+//! scheduled were created with it already public.
 //! Pausing stays instant: it is the response to a compromised attester key
-//! (pause, schedule the replacement, wait, unpause).
+//! (pause, schedule the replacement, wait out the delay, unpause). The long
+//! delay is the price of the guarantee above; the attester key should be
+//! protected accordingly.
 //!
 //! Admin handover takes two steps: `set_config` proposes a key, and that key
 //! completes the handover with `accept_admin`, so a typo cannot lock the

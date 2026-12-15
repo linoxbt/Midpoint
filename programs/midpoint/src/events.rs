@@ -1,5 +1,15 @@
 //! Events emitted by the program. Indexers and the verification page read
 //! them from transaction logs.
+//!
+//! These are log-based events (`emit!`, a base64 "Program data:" log line).
+//! Logs are not authenticated: any program invoked in the same transaction,
+//! or one that invokes Midpoint through CPI, can write a log line that
+//! decodes as one of these events. An indexer must only trust an event that
+//! sits inside a Midpoint invocation's own log frame, and should treat the
+//! accounts (Deal, Bid, Config) as the source of truth. If indexers come to
+//! rely on events alone, switch to `emit_cpi!` (a self-CPI carrying the
+//! event in instruction data, signed by the program's event-authority PDA),
+//! which cannot be spoofed by another program.
 
 use anchor_lang::prelude::*;
 

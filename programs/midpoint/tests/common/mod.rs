@@ -27,8 +27,8 @@ use litesvm::types::{FailedTransactionMetadata, TransactionMetadata};
 use litesvm::LiteSVM;
 use midpoint::attestation::{build_bid_message, build_message, encode_message, AttestationArgs};
 use midpoint::constants::{
-    BID_SEED, BID_VAULT_SEED, CONFIG_SEED, DEAL_SEED, MAX_ATTESTATION_TTL_SECS,
-    METHOD_CANDLE_ESTIMATE, USDC_DECIMALS, USDC_MINT, VAULT_SEED, WINDOW_SECS,
+    BID_SEED, BID_VAULT_SEED, CONFIG_SEED, DEAL_SEED, MAX_ATTESTATION_TTL_SECS, METHOD_CANDLE_VWAP,
+    USDC_DECIMALS, USDC_MINT, VAULT_SEED, WINDOW_SECS,
 };
 use midpoint::errors::MidpointError;
 use midpoint::state::{Bid, Config, Deal};
@@ -52,6 +52,7 @@ pub const USDC: u64 = 1_000_000;
 /// $1 in price_usd_e18 units.
 pub const ONE_USD_E18: u128 = 1_000_000_000_000_000_000;
 
+pub const ASSOCIATED_TOKEN_PROGRAM_ID: Pubkey = midpoint::constants::ASSOCIATED_TOKEN_PROGRAM_ID;
 pub const ED25519_PROGRAM: Pubkey = solana_sdk_ids::ed25519_program::ID;
 pub const INSTRUCTIONS_SYSVAR: Pubkey = solana_sdk_ids::sysvar::instructions::ID;
 
@@ -253,6 +254,33 @@ impl Env {
                 },
             )
             .unwrap();
+    }
+
+    /// Writes a token program's native (wrapped-SOL) mint as the real one
+    /// is: 9 decimals, no mint or freeze authority.
+    pub fn native_mint(&mut self, program: Pubkey) -> TestMint {
+        let key = if program == spl_token::ID {
+            spl_token::native_mint::ID
+        } else {
+            spl_token_2022::native_mint::ID
+        };
+        let mint = spl_token::state::Mint {
+            mint_authority: None.into(),
+            supply: 0,
+            decimals: 9,
+            is_initialized: true,
+            freeze_authority: None.into(),
+        };
+        self.write_mint_at(key, &mint);
+        let mut account = self.svm.get_account(&key).unwrap();
+        account.owner = program;
+        self.svm.set_account(key, account).unwrap();
+        TestMint {
+            key,
+            program,
+            decimals: 9,
+            authority: Keypair::new(),
+        }
     }
 
     pub fn now(&self) -> i64 {
@@ -577,6 +605,41 @@ impl Env {
         account.pubkey()
     }
 
+    /// `owner`'s associated token account for `mint`, created through the
+    /// Associated Token Account program (idempotent).
+    pub fn create_ata(&mut self, mint: &TestMint, owner: &Pubkey) -> Pubkey {
+        let ata = ata_address(owner, &mint.key, &mint.program);
+        let payer = self.funded();
+        let ix = Instruction {
+            program_id: ASSOCIATED_TOKEN_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new(payer.pubkey(), true),
+                AccountMeta::new(ata, false),
+                AccountMeta::new_readonly(*owner, false),
+                AccountMeta::new_readonly(mint.key, false),
+                AccountMeta::new_readonly(anchor_lang::system_program::ID, false),
+                AccountMeta::new_readonly(mint.program, false),
+            ],
+            data: vec![1],
+        };
+        assert_ok(&self.send(&[ix], &[&payer]));
+        ata
+    }
+
+    /// A funded associated token account: create, then mint `amount` into it.
+    pub fn ata_with(&mut self, mint: &TestMint, owner: &Pubkey, amount: u64) -> Pubkey {
+        let acct = self.create_ata(mint, owner);
+        if amount > 0 {
+            self.mint_to(mint, &acct, amount);
+        }
+        acct
+    }
+
+    pub fn usdc_ata_with(&mut self, owner: &Pubkey, amount: u64) -> Pubkey {
+        let usdc = self.usdc();
+        self.ata_with(&usdc, owner, amount)
+    }
+
     pub fn mint_to(&mut self, mint: &TestMint, dest: &Pubkey, amount: u64) {
         let ix = spl_token_2022::instruction::mint_to_checked(
             &mint.program,
@@ -796,7 +859,8 @@ impl Env {
         if spec.revoke_mint_authority {
             self.revoke_mint_authority(&mint);
         }
-        let seller_usdc = self.usdc_account_with(&seller.pubkey(), 0);
+        // `take` pays the seller into their associated USDC account.
+        let seller_usdc = self.usdc_ata_with(&seller.pubkey(), 0);
         DealSetup {
             seller,
             mint,
@@ -884,7 +948,6 @@ impl Env {
     ) -> Instruction {
         let mut accounts = midpoint::accounts::CancelBid {
             buyer: s.buyer.pubkey(),
-            config: config_pda(),
             bid: *bid,
             vault: bid_vault_pda(bid),
             usdc_mint: USDC_MINT,
@@ -983,8 +1046,9 @@ impl Env {
         no_revoke.revoke_mint_authority = false;
         let mint = self.create_mint(no_revoke);
         let buyer = self.funded();
-        let buyer_tokens = self.create_token_account(&mint, &buyer.pubkey());
-        let buyer_usdc = self.usdc_account_with(&buyer.pubkey(), usdc);
+        // `fill_bid` delivers and refunds into the buyer's associated accounts.
+        let buyer_tokens = self.create_ata(&mint, &buyer.pubkey());
+        let buyer_usdc = self.usdc_ata_with(&buyer.pubkey(), usdc);
         BidSetup {
             buyer,
             mint,
@@ -1023,7 +1087,7 @@ impl Env {
             liquidity_usd_cents: 12_345_600,
             pool_count: 2,
             pools_hash: [7u8; 32],
-            method: METHOD_CANDLE_ESTIMATE,
+            method: METHOD_CANDLE_VWAP,
             flags: 0,
             window_secs: WINDOW_SECS,
             issued_at: now,
@@ -1284,6 +1348,14 @@ pub fn bid_pda(buyer: &Pubkey, bid_id: u64) -> Pubkey {
 
 pub fn bid_vault_pda(bid: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(&[BID_VAULT_SEED, bid.as_ref()], &midpoint::ID).0
+}
+
+pub fn ata_address(owner: &Pubkey, mint: &Pubkey, token_program: &Pubkey) -> Pubkey {
+    Pubkey::find_program_address(
+        &[owner.as_ref(), token_program.as_ref(), mint.as_ref()],
+        &ASSOCIATED_TOKEN_PROGRAM_ID,
+    )
+    .0
 }
 
 pub fn program_data_address() -> Pubkey {

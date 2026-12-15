@@ -510,6 +510,97 @@ fn fill_bid_rejects_a_buyer_token_account_of_another_owner() {
     assert_eq!(c.env.token_balance(&attacker_tokens), 0);
 }
 
+/// S17: `fill_bid` pays into the buyer's associated accounts only. A token
+/// account the buyer owns but that is not their associated one (which their
+/// wallet may not show) is refused, for the tokens and for the USDC refund.
+#[test]
+fn fill_bid_refuses_buyer_accounts_that_are_not_associated() {
+    let mut c = BidCase::new();
+    let buyer = c.s.buyer.pubkey();
+    let other_tokens = c.env.create_token_account(&c.s.mint, &buyer);
+    let other_usdc = c.env.usdc_account_with(&buyer, 0);
+    for (label, tokens, usdc) in [
+        ("buyer_token_account", other_tokens, c.s.buyer_usdc),
+        ("buyer_usdc", c.s.buyer_tokens, other_usdc),
+    ] {
+        let res = c.fill(|a| {
+            a.buyer_token_account = tokens;
+            a.buyer_usdc = usdc;
+        });
+        expect(
+            &format!("fill_bid: {label} not associated"),
+            &res,
+            Want::Midpoint(MidpointError::NotAssociatedTokenAccount),
+        );
+        c.assert_untouched();
+    }
+    assert_eq!(c.env.token_balance(&other_tokens), 0);
+}
+
+/// S17: `take` pays the seller into their associated USDC account only.
+#[test]
+fn take_refuses_a_seller_usdc_account_that_is_not_associated() {
+    let mut c = DealCase::new();
+    let seller = c.d.seller.pubkey();
+    let other_usdc = c.env.usdc_account_with(&seller, 0);
+    let res = c.take(|a| a.seller_usdc = other_usdc);
+    expect(
+        "take: seller_usdc not associated",
+        &res,
+        Want::Midpoint(MidpointError::NotAssociatedTokenAccount),
+    );
+    c.assert_untouched();
+    assert_eq!(c.env.token_balance(&other_usdc), 0);
+}
+
+/// Rewrites the owner field of a vault's token state (bytes 32..64).
+fn forge_vault_owner(env: &mut Env, vault: &Pubkey, owner: &Pubkey) {
+    let mut account = env.svm.get_account(vault).unwrap();
+    account.data[32..64].copy_from_slice(owner.as_ref());
+    env.svm.set_account(*vault, account).unwrap();
+}
+
+/// S19: `vault_balance` checks the vault's owner is the deal or bid PDA.
+/// Unreachable on-chain (only the program can create the vault, and only the
+/// PDA could change its owner), so the state is forged here to pin the check:
+/// every instruction that reads a vault refuses one owned by anyone else.
+#[test]
+fn forged_vault_with_another_owner_is_refused() {
+    let stranger = Pubkey::new_unique();
+
+    let mut c = DealCase::new();
+    forge_vault_owner(&mut c.env, &vault_pda(&c.deal), &stranger);
+    let res = c.take(|_| {});
+    expect(
+        "take: vault owner",
+        &res,
+        Want::Anchor(ConstraintTokenOwner),
+    );
+    let res = c.cancel(|_| {});
+    expect(
+        "cancel: vault owner",
+        &res,
+        Want::Anchor(ConstraintTokenOwner),
+    );
+    assert_eq!(c.env.deal(&c.deal).status, DealStatus::Open);
+
+    let mut c = BidCase::new();
+    forge_vault_owner(&mut c.env, &bid_vault_pda(&c.bid), &stranger);
+    let res = c.fill(|_| {});
+    expect(
+        "fill_bid: vault owner",
+        &res,
+        Want::Anchor(ConstraintTokenOwner),
+    );
+    let res = c.cancel(|_| {});
+    expect(
+        "cancel_bid: vault owner",
+        &res,
+        Want::Anchor(ConstraintTokenOwner),
+    );
+    assert_eq!(c.env.bid(&c.bid).status, DealStatus::Open);
+}
+
 /// M2: a stranger cancels someone else's bid into their own USDC account.
 #[test]
 fn cancel_bid_rejects_a_stranger() {
@@ -684,7 +775,6 @@ fn fill_bid_rejects_every_substituted_account() {
 fn cancel_bid_rejects_every_substituted_account() {
     let mut c = BidCase::new();
     let buyer = c.s.buyer.pubkey();
-    let config_copy = c.env.clone_to_new_address(&config_pda());
     let bid_copy = c.env.clone_to_new_address(&c.bid);
     let vault_copy = c.env.clone_to_new_address(&bid_vault_pda(&c.bid));
     let fake_usdc = c.env.create_mint(MintSpec::classic(6)).key;
@@ -695,11 +785,6 @@ fn cancel_bid_rejects_every_substituted_account() {
 
     use midpoint::accounts::CancelBid as A;
     let cases: Vec<Case<A>> = vec![
-        case(
-            "config seeds",
-            move |a: &mut A| a.config = config_copy,
-            Want::Anchor(ConstraintSeeds),
-        ),
         case(
             "bid seeds",
             move |a: &mut A| a.bid = bid_copy,

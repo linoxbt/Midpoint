@@ -591,3 +591,32 @@ fn b24_p18_fill_bid_through_cpi_is_rejected() {
     );
     assert_bid_untouched(&env, &bid, &f);
 }
+
+/// Audit B4: a refund never depends on the Config. With the Config in the
+/// original 98-byte layout (as after an upgrade, before `migrate_config`) or
+/// overwritten with garbage, `cancel_bid` still returns the whole escrow.
+#[test]
+fn b25_cancel_bid_works_whatever_state_the_config_is_in() {
+    // The original layout: the first 98 bytes after the discriminator.
+    let old_layout = |data: &mut Vec<u8>| data.truncate(midpoint::state::CONFIG_V1_LEN);
+    let garbage = |data: &mut Vec<u8>| data.iter_mut().for_each(|b| *b = 0xa5);
+    type BreakConfig = fn(&mut Vec<u8>);
+    let cases: [(&str, BreakConfig); 2] = [("old layout", old_layout), ("garbage", garbage)];
+    for (label, break_config) in cases {
+        let mut env = Env::new();
+        let (s, bid, _f) = open_bid(&mut env);
+        let mut account = env.svm.get_account(&config_pda()).unwrap();
+        break_config(&mut account.data);
+        env.svm.set_account(config_pda(), account).unwrap();
+        // The broken Config does stop anything that reads it.
+        let mut p = BidParams::new(env.now(), 10, USDC);
+        p.bid_id = 2;
+        assert!(env.create_bid(&s, &p).is_err(), "{label}: create_bid");
+
+        let res = env.cancel_bid(&s, &bid);
+        assert!(res.is_ok(), "{label}: {res:?}");
+        assert_eq!(env.token_balance(&s.buyer_usdc), 5_000 * USDC, "{label}");
+        assert!(!env.exists(&bid_vault_pda(&bid)), "{label}");
+        assert_eq!(env.bid(&bid).status, DealStatus::Cancelled, "{label}");
+    }
+}
