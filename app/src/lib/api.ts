@@ -204,3 +204,35 @@ export function fetchSources(digestHex: string, signal?: AbortSignal): Promise<A
 export function fetchSecondPrice(mint: string, signal?: AbortSignal): Promise<ApiResult<SecondPriceBody>> {
   return call(`/api/price?mint=${encodeURIComponent(mint)}`, { signal });
 }
+
+/** GET /api/faucet: the devnet test-token faucet, when the deployment runs one. */
+export interface FaucetInfo {
+  enabled: boolean;
+  mint: string;
+  /** Test tokens per claim, as the server words it (a decimal string or number of whole tokens). */
+  tokenAmount: string | number;
+  /** Devnet SOL per claim, for fees. */
+  sol: string | number;
+  cooldownHours: number;
+}
+
+export function fetchFaucet(signal?: AbortSignal): Promise<ApiResult<FaucetInfo>> {
+  return call("/api/faucet", { signal });
+}
+
+/** POST /api/faucet: sends test tokens and a little devnet SOL to `wallet`. 429 when already claimed, 503 when unavailable. */
+export function claimFaucet(wallet: string): Promise<ApiResult<{ signature: string }>> {
+  return call("/api/faucet", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ wallet }),
+  });
+}
+
+/** Whether to offer the faucet: only on devnet, and only when the server says it is on and names its mint. */
+export function faucetOffered(
+  cluster: string | undefined,
+  info: ApiResult<FaucetInfo> | null,
+): info is { ok: true; status: number; body: FaucetInfo } {
+  return cluster === "devnet" && info !== null && info.ok && info.body.enabled === true && typeof info.body.mint === "string";
+}
