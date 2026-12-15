@@ -17,12 +17,16 @@ import { DEAL_DISCRIMINATOR, type DealAccount, decodeDeal, type SolanaRpc } from
 import { ApiError, errorResult, type ServiceResult } from "../http";
 import type { RateLimiter } from "../limits";
 import { limited, READ_PER_IP_PER_MINUTE } from "./attestation";
-import { mineFilters, openFilters, ReadCache, readFiltered } from "./order-index";
+import { limitMineRead, ListReadGate, listReadGate, mineFilters, openFilters, ReadCache, readFiltered } from "./order-index";
 
 export interface DealsDeps {
   programId: string;
   rpc: Pick<SolanaRpc, "getProgramAccounts">;
   limiter: RateLimiter;
+  /** scope=mine on a cache miss, per IP: MINE_PER_IP_PER_MINUTE (S8). */
+  mineLimiter?: RateLimiter;
+  /** Bounds concurrent chain reads; defaults to the instance-wide gate. */
+  gate?: ListReadGate;
   nowSecs: () => number;
   /** How long one chain read is reused, in milliseconds. */
   cacheMs?: number;
@@ -69,10 +73,13 @@ export function resetDealsCache(): void {
  */
 function readDeals(deps: DealsDeps, wallet: string | null): Promise<Row[]> {
   const filters = wallet === null ? openFilters(DEAL_DISCRIMINATOR) : mineFilters(DEAL_DISCRIMINATOR, wallet);
-  return cache.get(`${deps.programId}:${wallet ?? "open"}`, deps.cacheMs ?? 10_000, async () =>
-    (await readFiltered(deps.rpc, deps.programId, filters, decodeDeal)).map((r) => ({ address: r.address, deal: r.account })),
+  const gate = deps.gate ?? listReadGate;
+  return cache.get(cacheKey(deps, wallet), deps.cacheMs ?? 10_000, async () =>
+    (await gate.run(() => readFiltered(deps.rpc, deps.programId, filters, decodeDeal))).map((r) => ({ address: r.address, deal: r.account })),
   );
 }
+
+const cacheKey = (deps: DealsDeps, wallet: string | null) => `${deps.programId}:${wallet ?? "open"}`;
 
 export function summarize(address: string, d: DealAccount, nowSecs: number, role?: DealRole): DealSummary {
   const settled = d.status === "Settled";
@@ -111,6 +118,10 @@ export async function listDeals(deps: DealsDeps, req: { scope: string | null; wa
     if (scope === "mine" && !isBase58Pubkey(wallet)) throw new ApiError(400, "InvalidRequest", "wallet must be a base58 account address");
     const blocked = await limited(deps.limiter, `deals:${req.ip}`, READ_PER_IP_PER_MINUTE);
     if (blocked) return blocked;
+    if (scope === "mine" && !cache.fresh(cacheKey(deps, wallet), deps.cacheMs ?? 10_000)) {
+      const mineBlocked = await limitMineRead(deps.mineLimiter, "deals", req.ip);
+      if (mineBlocked) return mineBlocked;
+    }
 
     const now = deps.nowSecs();
     const all = await readDeals(deps, scope === "open" ? null : wallet);

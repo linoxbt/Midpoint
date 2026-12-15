@@ -105,3 +105,16 @@ describe("GET /api/bids", () => {
     expect((await listBids(deps, { scope: "open", wallet: null, ip: "2" })).status).toBe(429);
   });
 });
+
+describe("S8: bid wallet lookups have their own per-IP limit", () => {
+  it("refuses the uncached lookup past the limit, before any chain read", async () => {
+    const { deps, calls } = makeDeps();
+    const d = { ...deps, mineLimiter: memoryRateLimiter(1, 60_000) };
+    expect((await listBids(d, { scope: "mine", wallet: BUYER, ip: "1" })).status).toBe(200);
+    const reads = calls.length;
+    const refused = await listBids(d, { scope: "mine", wallet: STRANGER, ip: "1" });
+    expect(refused.status).toBe(429);
+    expect(calls).toHaveLength(reads);
+    expect((await listBids(d, { scope: "mine", wallet: BUYER, ip: "1" })).status).toBe(200);
+  });
+});

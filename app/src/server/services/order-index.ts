@@ -24,6 +24,10 @@ import "server-only";
 import { base58Encode } from "@midpoint/core/base58";
 import type { SolanaRpc } from "@midpoint/core/solana";
 
+import { ApiError, retryAfter, type ServiceResult } from "../http";
+import type { RateLimiter } from "../limits";
+import { limited } from "./attestation";
+
 export const ORDER_LAYOUT = {
   version: 8,
   owner: 9,
@@ -101,6 +105,12 @@ export class ReadCache<T> {
   private readonly entries = new Map<string, { at: number; value: Promise<T> }>();
   constructor(private readonly max = 1000) {}
 
+  /** Whether `key` would be answered from the cache now, without a read. */
+  fresh(key: string, ttlMs: number, nowMs = Date.now()): boolean {
+    const hit = this.entries.get(key);
+    return hit !== undefined && nowMs - hit.at < ttlMs;
+  }
+
   get(key: string, ttlMs: number, load: () => Promise<T>, nowMs = Date.now()): Promise<T> {
     const hit = this.entries.get(key);
     if (hit && nowMs - hit.at < ttlMs) return hit.value;
@@ -121,4 +131,100 @@ export class ReadCache<T> {
   clear(): void {
     this.entries.clear();
   }
+}
+
+/**
+ * S8: getProgramAccounts calls share RPC_URL with signing, so list reads are
+ * bounded on every instance: at most `maxInFlight` run at once, later ones
+ * wait in a short queue, and a read that cannot start within `maxWaitMs` (or
+ * finds the queue full) is refused with 503 and Retry-After instead of
+ * piling onto the RPC.
+ */
+export class ListReadGate {
+  private inFlight = 0;
+  private readonly waiting: { start: () => void; timer: ReturnType<typeof setTimeout> }[] = [];
+
+  constructor(
+    readonly maxInFlight = LIST_READS_IN_FLIGHT,
+    readonly maxWaitMs = LIST_READ_WAIT_MS,
+    readonly maxQueue = LIST_READ_QUEUE,
+  ) {}
+
+  async run<T>(read: () => Promise<T>): Promise<T> {
+    if (this.inFlight >= this.maxInFlight) await this.wait();
+    else this.inFlight++;
+    try {
+      return await read();
+    } finally {
+      this.release();
+    }
+  }
+
+  /** Reads running now (tests). */
+  get running(): number {
+    return this.inFlight;
+  }
+
+  private wait(): Promise<void> {
+    if (this.waiting.length >= this.maxQueue) return Promise.reject(busy());
+    return new Promise<void>((resolve, reject) => {
+      const entry = {
+        // The slot is handed over by release(), so inFlight stays counted.
+        start: () => {
+          clearTimeout(entry.timer);
+          resolve();
+        },
+        timer: setTimeout(() => {
+          const i = this.waiting.indexOf(entry);
+          if (i !== -1) this.waiting.splice(i, 1);
+          reject(busy());
+        }, this.maxWaitMs),
+      };
+      this.waiting.push(entry);
+    });
+  }
+
+  private release(): void {
+    const next = this.waiting.shift();
+    if (next) next.start();
+    else this.inFlight--;
+  }
+}
+
+/** Chain reads for the lists that may run at once per instance. */
+export const LIST_READS_IN_FLIGHT = 2;
+/** How long a list read may wait for a slot before it is refused. */
+export const LIST_READ_WAIT_MS = 5_000;
+/** How many list reads may wait at once; beyond that, refused at once. */
+export const LIST_READ_QUEUE = 20;
+/** Retry-After for a refused list read. */
+const BUSY_RETRY_SECS = 2;
+
+function busy(): ApiError {
+  return new ApiError(503, "ListBusy", "order lists are busy right now; try again shortly", retryAfter(BUSY_RETRY_SECS));
+}
+
+/** The gate every deal and bid list read on this instance goes through. */
+export const listReadGate = new ListReadGate();
+
+/**
+ * scope=mine costs four filtered reads per wallet, and any address can be
+ * asked for, so on a cache miss it has a lower per-IP limit of its own on
+ * top of the read limit (S8). A cached answer costs the RPC nothing and is
+ * not charged.
+ */
+export const MINE_PER_IP_PER_MINUTE = 10;
+
+export async function limitMineRead(
+  limiter: RateLimiter | undefined,
+  kind: "deals" | "bids",
+  ip: string,
+): Promise<ServiceResult | null> {
+  if (!limiter) return null;
+  const blocked = await limited(limiter, `${kind}-mine:${ip}`, MINE_PER_IP_PER_MINUTE);
+  if (!blocked) return null;
+  return {
+    ...blocked,
+    body: { error: { code: "RateLimited", message: `at most ${MINE_PER_IP_PER_MINUTE} uncached wallet lookups per minute` } },
+  };
 }

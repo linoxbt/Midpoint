@@ -23,6 +23,7 @@ import { type ActionDeps, BLINK_PER_IP_PER_MINUTE } from "./services/actions";
 import { type AttestDeps, REFUSAL_BODIES_PER_MINT_PER_MINUTE } from "./services/attest";
 import type { BidsDeps } from "./services/bids";
 import type { DealsDeps } from "./services/deals";
+import { MINE_PER_IP_PER_MINUTE } from "./services/order-index";
 import { type AttestationReadDeps, type PriceDeps, READ_PER_IP_PER_MINUTE } from "./services/attestation";
 import { PREVIEW_PER_IP_PER_MINUTE, type PreviewDeps } from "./services/preview";
 import { QUOTE_PER_IP_PER_MINUTE, type QuoteDeps } from "./services/quote";
@@ -46,6 +47,8 @@ export interface ServerContext {
     read: RateLimiter;
     blink: RateLimiter;
     refusalBodies: RateLimiter;
+    /** scope=mine list reads on a cache miss (S8). */
+    mine: RateLimiter;
   };
   /** Which backends are in use, for the startup report. Never secrets. */
   backends: { log: "postgres" | "memory"; limits: "upstash" | "postgres" | "memory" };
@@ -110,6 +113,7 @@ function buildContext(env: ServerEnv): ServerContext {
       read: store.limiter("read", READ_PER_IP_PER_MINUTE),
       blink: store.limiter("blink", BLINK_PER_IP_PER_MINUTE),
       refusalBodies: store.limiter("refusal-bodies", REFUSAL_BODIES_PER_MINT_PER_MINUTE),
+      mine: store.limiter("mine", MINE_PER_IP_PER_MINUTE),
     },
     backends: { log: store.logSql ? "postgres" : "memory", limits: store.backend },
   };
@@ -165,9 +169,9 @@ export function actionDeps(ctx: ServerContext): ActionDeps {
 }
 
 export function bidsDeps(ctx: ServerContext): BidsDeps {
-  return { programId: ctx.env.NEXT_PUBLIC_PROGRAM_ID, rpc: ctx.rpc, limiter: ctx.limiters.read, nowSecs };
+  return { programId: ctx.env.NEXT_PUBLIC_PROGRAM_ID, rpc: ctx.rpc, limiter: ctx.limiters.read, mineLimiter: ctx.limiters.mine, nowSecs };
 }
 
 export function dealsDeps(ctx: ServerContext): DealsDeps {
-  return { programId: ctx.env.NEXT_PUBLIC_PROGRAM_ID, rpc: ctx.rpc, limiter: ctx.limiters.read, nowSecs };
+  return { programId: ctx.env.NEXT_PUBLIC_PROGRAM_ID, rpc: ctx.rpc, limiter: ctx.limiters.read, mineLimiter: ctx.limiters.mine, nowSecs };
 }

@@ -5,7 +5,9 @@ import { type AccountData, DEAL_DISCRIMINATOR, type DealAccount } from "@midpoin
 
 import { memoryRateLimiter } from "@/server/limits";
 import { type DealSummary, listDeals, resetDealsCache } from "@/server/services/deals";
-import { mineFilters, openFilters } from "@/server/services/order-index";
+import { ListReadGate, mineFilters, openFilters } from "@/server/services/order-index";
+import { ServerRpc } from "@/server/rpc";
+import { RpcError } from "@midpoint/core/solana";
 
 import { encodeDeal, matchesFilters, fixtureDeal, PROGRAM_ID } from "./support/chain";
 
@@ -165,5 +167,94 @@ describe("GET /api/deals", () => {
       { scope: "open", wallet: null, ip: "1" },
     );
     expect(r.status).toBeGreaterThanOrEqual(500);
+  });
+});
+
+describe("S8: wallet lookups and list reads are bounded", () => {
+  const WALLETS = [SELLER, NAMED, BUYER, STRANGER];
+
+  it("scope=mine has its own lower per-IP limit, charged only on a cache miss", async () => {
+    const { deps, calls } = makeDeps();
+    const d = { ...deps, mineLimiter: memoryRateLimiter(2, 60_000) };
+    expect((await listDeals(d, { scope: "mine", wallet: WALLETS[0]!, ip: "1" })).status).toBe(200);
+    expect((await listDeals(d, { scope: "mine", wallet: WALLETS[1]!, ip: "1" })).status).toBe(200);
+    const third = await listDeals(d, { scope: "mine", wallet: WALLETS[2]!, ip: "1" });
+    expect(third.status).toBe(429);
+    expect(third.headers?.["retry-after"]).toBeDefined();
+    expect(calls).toHaveLength(8); // two wallets, four reads each; the third read nothing
+    // A cached wallet is still served, uncharged; another IP has its own budget; open is unaffected.
+    expect((await listDeals(d, { scope: "mine", wallet: WALLETS[0]!, ip: "1" })).status).toBe(200);
+    expect((await listDeals(d, { scope: "mine", wallet: WALLETS[2]!, ip: "2" })).status).toBe(200);
+    expect((await listDeals(d, { scope: "open", wallet: null, ip: "1" })).status).toBe(200);
+  });
+
+  it("at most N chain reads run at once; a read that cannot start in time is a 503 with Retry-After", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const { deps } = makeDeps();
+    let running = 0;
+    let peak = 0;
+    const slow = {
+      getProgramAccounts: async (p: string, f: unknown[]) => {
+        running++;
+        peak = Math.max(peak, running);
+        await gate;
+        running--;
+        return deps.rpc.getProgramAccounts(p, f);
+      },
+    };
+    const d = { ...deps, rpc: slow, gate: new ListReadGate(1, 30, 5) };
+    const first = listDeals(d, { scope: "open", wallet: null, ip: "1" });
+    await new Promise((r) => setTimeout(r, 0));
+    const second = await listDeals(d, { scope: "mine", wallet: SELLER, ip: "2" });
+    expect(second.status).toBe(503);
+    expect((second.body as { error: { code: string } }).error.code).toBe("ListBusy");
+    expect(second.headers?.["retry-after"]).toBe("2");
+    release();
+    expect((await first).status).toBe(200);
+    expect(peak).toBe(1);
+    // Once the slot is free the same read goes through.
+    expect((await listDeals(d, { scope: "mine", wallet: SELLER, ip: "2" })).status).toBe(200);
+  });
+
+  it("queued reads start in order as slots free up, and a full queue is refused at once", async () => {
+    const g = new ListReadGate(1, 1_000, 1);
+    const order: string[] = [];
+    let release!: () => void;
+    const hold = new Promise<void>((r) => (release = r));
+    const a = g.run(async () => {
+      await hold;
+      order.push("a");
+    });
+    const b = g.run(async () => void order.push("b"));
+    await expect(g.run(async () => "c")).rejects.toMatchObject({ status: 503, code: "ListBusy" });
+    release();
+    await Promise.all([a, b]);
+    expect(order).toEqual(["a", "b"]);
+    expect(g.running).toBe(0);
+  });
+
+  it("stops reading a getProgramAccounts answer larger than the cap", async () => {
+    const big = JSON.stringify({ jsonrpc: "2.0", id: 1, result: [] }) + " ".repeat(5_000);
+    const stream = (text: string) =>
+      new Response(
+        new ReadableStream({
+          start(c) {
+            for (let i = 0; i < text.length; i += 512) c.enqueue(new TextEncoder().encode(text.slice(i, i + 512)));
+            c.close();
+          },
+        }),
+      );
+    const rpc = new ServerRpc("https://rpc.example/?api-key=secret", { fetch: async () => stream(big), maxBytes: 1_000 });
+    const err = await rpc.getProgramAccounts(PROGRAM_ID, []).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(RpcError);
+    expect(String((err as Error).message)).toMatch(/too large/);
+    expect(String((err as Error).message)).not.toContain("secret");
+
+    const row = { pubkey: "Dea11111111111111111111111111111111111111111", account: { owner: PROGRAM_ID, lamports: 1, executable: false, data: ["AQID", "base64"] } };
+    const ok = new ServerRpc("https://rpc.example", { fetch: async () => stream(JSON.stringify({ jsonrpc: "2.0", id: 1, result: [row] })) });
+    const rows = await ok.getProgramAccounts(PROGRAM_ID, []);
+    expect(rows).toHaveLength(1);
+    expect([...rows[0]!.account.data]).toEqual([1, 2, 3]);
   });
 });
