@@ -3,7 +3,8 @@ import { Suspense } from "react";
 
 import { DealView } from "../../d/[deal]/deal-view";
 
-export const metadata: Metadata = { title: "Buy request" };
+// The address decides what is shown (a deal or a buy request); the view sets the title once it knows.
+export const metadata: Metadata = { title: "Buy request or deal" };
 
 /** Buy-request links. The deal page reads the account and shows a request for a Bid. */
 export default function BidPage({ params }: PageProps<"/b/[bid]">) {

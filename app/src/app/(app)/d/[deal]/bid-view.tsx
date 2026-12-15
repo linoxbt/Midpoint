@@ -27,6 +27,7 @@ import { sendInstructions } from "@/lib/tx";
 import { useTokenBalance } from "@/lib/use-balance";
 import { usePassed } from "@/lib/use-now";
 import { useLivePreview } from "@/lib/use-preview";
+import { useDocumentTitle } from "@/lib/use-title";
 
 import { Verification } from "./verification";
 
@@ -44,6 +45,7 @@ export function BidView({ address, bid, cfg, reload }: { address: string; bid: B
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
+  useDocumentTitle("Buy request");
 
   const [typedMin, setTypedMin] = useState<WalletScoped<string> | null>(null);
   const [busy, setBusy] = useState<"fill" | "cancel" | null>(null);

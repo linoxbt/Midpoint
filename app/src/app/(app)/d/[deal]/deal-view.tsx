@@ -3,7 +3,7 @@
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { PublicKey } from "@solana/web3.js";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { isBase58Pubkey } from "@midpoint/core/base58";
 import { cancelTransactionInstructions } from "@midpoint/core/instructions";
@@ -31,6 +31,7 @@ import { sendInstructions } from "@/lib/tx";
 import { useTokenBalance } from "@/lib/use-balance";
 import { usePassed } from "@/lib/use-now";
 import { useLivePreview } from "@/lib/use-preview";
+import { useDocumentTitle } from "@/lib/use-title";
 
 import { BidView } from "./bid-view";
 import { Verification } from "./verification";
@@ -55,11 +56,13 @@ export function DealView({ address, kind = "deal" }: { address: string; kind?: L
   return <DealLoader address={address} cfg={cfg} kind={kind} />;
 }
 
-function NotFound({ text, kind }: { text: string; kind: LinkKind }) {
+function NotFound({ text, kind }: { text: ReactNode; kind: LinkKind }) {
+  const title = kind === "bid" ? "Buy request not found" : "Deal not found";
+  useDocumentTitle(title);
   return (
-    <div className="max-w-xl space-y-3">
-      <h1 className="text-2xl font-semibold tracking-tight">{kind === "bid" ? "Buy request not found" : "Deal not found"}</h1>
-      <p className="text-slate">{text}</p>
+    <div className="max-w-xl min-w-0 space-y-3">
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <p className="text-slate [overflow-wrap:anywhere]">{text}</p>
       <Link href={kind === "bid" ? "/app/requests" : "/app/market"} className="text-sm underline underline-offset-4">
         {kind === "bid" ? "Browse buy requests" : "Browse open deals"}
       </Link>
@@ -107,7 +110,17 @@ function DealLoader({ address, cfg, kind }: { address: string; cfg: PublicConfig
   const noun = kind === "bid" ? "buy request" : "deal";
   if (!current) return <p className="text-slate">Loading the {noun}…</p>;
   if (current.state === "missing")
-    return <NotFound kind={kind} text={`No Midpoint deal or buy request exists at ${address} on ${cfg.cluster}.`} />;
+    return (
+      <NotFound
+        kind={kind}
+        text={
+          <>
+            No Midpoint deal or buy request exists at <span className="font-mono text-[0.92em] break-all">{address}</span> on{" "}
+            {cfg.cluster}.
+          </>
+        }
+      />
+    );
   if (current.state === "error")
     return (
       <p role="alert" className="text-sm text-fail">
@@ -128,6 +141,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
   const { connection } = useConnection();
   const { publicKey, sendTransaction } = useWallet();
   const wallet = publicKey?.toBase58() ?? null;
+  useDocumentTitle("Deal");
 
   const [typedMax, setTypedMax] = useState<WalletScoped<string> | null>(null);
   const [busy, setBusy] = useState<"take" | "cancel" | null>(null);
@@ -255,6 +269,7 @@ function Deal({ address, deal, cfg, reload }: { address: string; deal: DealAccou
   return (
     <div className="space-y-8">
       <header className="space-y-2">
+        <p className="text-sm font-medium text-slate">Deal</p>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h1 className="font-mono text-3xl font-medium tracking-tight">
             {formatUnits(deal.tokenAmount, deal.tokenDecimals)} {symbol}

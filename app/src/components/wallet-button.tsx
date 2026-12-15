@@ -2,7 +2,9 @@
 
 import { WalletReadyState } from "@solana/wallet-adapter-base";
 import { useWallet } from "@solana/wallet-adapter-react";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+
+import { isMobileBrowser, walletDeepLinks } from "@/lib/wallet-links";
 
 import { shorten } from "./address";
 import { usePublicConfig } from "./providers";
@@ -11,6 +13,19 @@ export function WalletButton() {
   const config = usePublicConfig();
   if (!config) return null;
   return <WalletMenu />;
+}
+
+const noop = () => () => {};
+
+/** Phantom and Solflare links for this page, on a phone; null elsewhere (and while rendering on the server). */
+function useMobileWalletLinks(): { name: string; href: string }[] | null {
+  const mobile = useSyncExternalStore(
+    noop,
+    () => isMobileBrowser(navigator.userAgent, navigator.maxTouchPoints),
+    () => false,
+  );
+  if (!mobile) return null;
+  return walletDeepLinks(window.location.href, window.location.origin);
 }
 
 function WalletMenu() {
@@ -51,6 +66,7 @@ function WalletMenu() {
     items[(at + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
   }
 
+  const mobileLinks = useMobileWalletLinks();
   const available = wallets.filter((w) => w.readyState === WalletReadyState.Installed || w.readyState === WalletReadyState.Loadable);
 
   if (connected && publicKey) {
@@ -64,7 +80,7 @@ function WalletMenu() {
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
           aria-label={`Wallet ${publicKey.toBase58()}`}
-          className="flex items-center gap-2 rounded-full border border-rule bg-surface px-3 py-1.5 text-sm transition-colors duration-200 hover:border-rule-strong"
+          className="flex shrink-0 items-center gap-2 rounded-full border border-rule bg-surface px-3 py-1.5 text-sm whitespace-nowrap transition-colors duration-200 hover:border-rule-strong"
         >
           {wallet?.adapter.icon ? (
             // eslint-disable-next-line @next/next/no-img-element -- wallet icons are data: URIs supplied by the wallet
@@ -133,7 +149,26 @@ function WalletMenu() {
           onKeyDown={onMenuKey}
           className="absolute right-0 z-20 mt-2 w-64 rounded-2xl border border-rule bg-surface p-1.5 shadow-[var(--shadow-soft)]"
         >
-          {available.length === 0 ? (
+          {available.length === 0 && mobileLinks ? (
+            <div role="none" className="space-y-1">
+              <p role="none" className="px-3 pt-2 pb-1 text-sm text-slate">
+                Wallets on a phone are apps. Open this page in your wallet&apos;s browser:
+              </p>
+              {mobileLinks.map((l) => (
+                <a
+                  key={l.name}
+                  role="menuitem"
+                  href={l.href}
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium hover:bg-raised focus:bg-raised"
+                >
+                  Open in {l.name}
+                  <span aria-hidden className="text-dim">
+                    ↗
+                  </span>
+                </a>
+              ))}
+            </div>
+          ) : available.length === 0 ? (
             <p role="none" className="px-3 py-2 text-sm text-slate">
               No Solana wallet found in this browser. Install{" "}
               <a role="menuitem" className="underline" href="https://phantom.com" target="_blank" rel="noopener noreferrer">

@@ -7,6 +7,7 @@ import { type FormEvent, useState } from "react";
 
 import { ConnectPrompt } from "@/components/connect-prompt";
 import { DealList, DealListState } from "@/components/deal-list";
+import { FaucetCard } from "@/components/faucet-card";
 import { PageHeader } from "@/components/page-header";
 import { formatUsdc } from "@/lib/amounts";
 import { orderLinkFrom } from "@/lib/deal-link";
@@ -21,7 +22,7 @@ export function Overview() {
     <>
       <PageHeader title="Overview">Sell, buy, or settle a deal.</PageHeader>
 
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-[1.4fr_1fr]">
         <OpenDealBox />
         <div className="card flex flex-col justify-between gap-5 p-6">
           <div>
@@ -38,6 +39,8 @@ export function Overview() {
           </div>
         </div>
       </div>
+
+      <FaucetCard className="mt-4" />
 
       <section aria-labelledby="yours" className="mt-12">
         <div className="mb-4 flex items-baseline justify-between gap-4">

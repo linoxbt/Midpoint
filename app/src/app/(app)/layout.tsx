@@ -25,12 +25,17 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
               <Suspense fallback={<MenuButtonShell />}>
                 <AppMenu />
               </Suspense>
-              <Link href="/" className="flex items-center gap-2 text-[15px] font-semibold tracking-tight lg:hidden">
+              <Link
+                href="/"
+                aria-label="Midpoint home"
+                className="flex shrink-0 items-center gap-2 text-[15px] font-semibold tracking-tight lg:hidden"
+              >
                 <Mark />
-                Midpoint
+                {/* Phones keep the mark and the network tag; the wordmark would crush the menu button. */}
+                <span className="hidden sm:inline">Midpoint</span>
               </Link>
-              <div className="ml-auto flex items-center gap-2.5 sm:gap-3">
-                <span className="lg:hidden">
+              <div className="ml-auto flex min-w-0 items-center gap-2.5 sm:gap-3">
+                <span className="shrink-0 lg:hidden">
                   <ClusterTag />
                 </span>
                 <WalletButton />

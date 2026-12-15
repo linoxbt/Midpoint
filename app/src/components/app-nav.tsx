@@ -264,7 +264,7 @@ export function AppMenu() {
         aria-expanded={open}
         aria-controls={panelId}
         onClick={() => setOpen((o) => !o)}
-        className="group grid size-9 place-items-center rounded-full border border-rule bg-surface transition-colors duration-200 hover:border-rule-strong lg:hidden"
+        className="group grid size-10 shrink-0 place-items-center rounded-full border border-rule bg-surface transition-colors duration-200 hover:border-rule-strong lg:hidden"
       >
         <MenuLines />
       </button>
@@ -338,7 +338,7 @@ function MenuLines() {
 /** The closed menu button, shown while the route streams in. */
 export function MenuButtonShell() {
   return (
-    <span aria-hidden className="grid size-9 place-items-center rounded-full border border-rule bg-surface lg:hidden">
+    <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full border border-rule bg-surface lg:hidden">
       <MenuLines />
     </span>
   );
