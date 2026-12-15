@@ -26,7 +26,7 @@ for 20:00 UTC.
 | Demo video, 3:00 or less | You | Follow `docs/demo-script.md`, recorded on the live devnet site. Upload unlisted to YouTube or Loom. |
 | Submission form | You | Superteam Earn listing, Submit button: repo URL, live URL, video, X post link, team X handles. |
 | Back up keys | You | `~/midpoint-keys` and `target/deploy/midpoint-keypair.json` from the build container: outside the repo, somewhere safe. |
-| Mainnet (optional) | You fund and approve the deploy | Devnet counts for the track. Mainnet needs about 1.9 SOL (mostly refundable rent), a paid RPC, `COINGECKO_API_KEY` on the host, and $5–20 of a real long-tail token for one live settlement. |
+| Mainnet (optional) | You fund and approve the deploy | Devnet counts for the track (listing FAQ: "Mainnet or devnet? Either. Paper trading is fine as well."). Mainnet needs about 1.9 SOL (mostly refundable rent), a paid RPC, `COINGECKO_API_KEY` on the host, and $5–20 of a real long-tail token for one live settlement. |
 
 ## Final checks before submitting
 
