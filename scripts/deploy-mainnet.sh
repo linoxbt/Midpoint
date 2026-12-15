@@ -3,7 +3,7 @@
 # as upgrade authority, checks the deployed bytes match the local build,
 # publishes the IDL and initializes the config with mainnet USDC.
 #
-#   CONFIRM=mainnet TOKEN2022=true \
+#   CONFIRM=mainnet TOKEN2022=true MULTISIG_UPGRADE_AUTHORITY=<squads vault> \
 #   KEYS=~/midpoint-keys-mainnet RPC_URL=https://mainnet.helius-rpc.com/?api-key=... \
 #   scripts/deploy-mainnet.sh
 #
@@ -13,7 +13,15 @@
 #     TOKEN2022_ENABLED must match),
 #   - the RPC's genesis hash is mainnet-beta's,
 #   - the deployer holds enough SOL for the program rent, the temporary upload
-#     buffer (refunded) and fees.
+#     buffer (refunded) and fees,
+#   - MULTISIG_UPGRADE_AUTHORITY names the address (a Squads multisig vault)
+#     that takes over the upgrade authority as the last step, or
+#     ALLOW_SINGLE_KEY_UPGRADE=1 explicitly keeps the deployer key as the
+#     upgrade authority (one hot key that can replace the program).
+#
+# Once the authority is a multisig, later upgrades go through the multisig
+# (write a buffer, then propose the upgrade in Squads); this script refuses to
+# upgrade a program whose authority is no longer the deployer.
 #
 # Needs in $KEYS: deployer.json, admin.json, attester.json. Use keys made for
 # mainnet, not the devnet ones. Re-runnable: a second run upgrades the program
@@ -37,6 +45,14 @@ esac
 for k in deployer admin attester; do
   [[ -f "$KEYS/$k.json" ]] || die "missing $KEYS/$k.json"
 done
+if [[ -n "${MULTISIG_UPGRADE_AUTHORITY:-}" ]]; then
+  [[ "$MULTISIG_UPGRADE_AUTHORITY" =~ ^[1-9A-HJ-NP-Za-km-z]{32,44}$ ]] ||
+    die "MULTISIG_UPGRADE_AUTHORITY is not a base58 address: $MULTISIG_UPGRADE_AUTHORITY"
+elif [[ "${ALLOW_SINGLE_KEY_UPGRADE:-}" == "1" ]]; then
+  echo "warning: ALLOW_SINGLE_KEY_UPGRADE=1: the deployer key stays the upgrade authority" >&2
+else
+  die "set MULTISIG_UPGRADE_AUTHORITY=<multisig vault address> (handed the upgrade authority after the deploy), or ALLOW_SINGLE_KEY_UPGRADE=1 to keep the single deployer key"
+fi
 
 genesis="$(solana genesis-hash --url "$RPC")"
 [[ "$genesis" == "$MAINNET_GENESIS" ]] || die "RPC genesis hash $genesis is not mainnet-beta"
@@ -46,6 +62,15 @@ DEPLOYER="$(solana-keygen pubkey "$KEYS/deployer.json")"
 ATTESTER="$(solana-keygen pubkey "$KEYS/attester.json")"
 ADMIN="$(solana-keygen pubkey "$KEYS/admin.json")"
 [[ "$(sort -u <<<"$DEPLOYER"$'\n'"$ATTESTER"$'\n'"$ADMIN" | wc -l)" == 3 ]] || die "deployer, admin and attester must be three different keys"
+[[ "${MULTISIG_UPGRADE_AUTHORITY:-}" != "$DEPLOYER" ]] || die "MULTISIG_UPGRADE_AUTHORITY is the deployer key itself"
+
+# An existing program must still be upgradeable by the deployer: once the
+# multisig holds the authority, upgrades go through the multisig.
+if existing="$(solana program show "$PROGRAM_ID" --url "$RPC" --keypair "$KEYS/deployer.json" --output json-compact 2>/dev/null)"; then
+  authority="$(python3 -c 'import json, sys; print(json.loads(sys.argv[1]).get("authority") or "none")' "$existing")"
+  [[ "$authority" == "$DEPLOYER" ]] ||
+    die "the program's upgrade authority is $authority, not the deployer; upgrade it through that authority (for a multisig: write a buffer and propose the upgrade there)"
+fi
 for devkey in "$HOME/midpoint-keys/attester.json" "$HOME/midpoint-keys/deployer.json"; do
   if [[ -f "$devkey" && "$(solana-keygen pubkey "$devkey")" == "$ATTESTER" ]]; then
     die "the attester key is the devnet one; generate a separate mainnet attester"
@@ -103,6 +128,18 @@ pnpm --filter @midpoint/scripts init-config \
   --attester "$ATTESTER" \
   --admin "$ADMIN" \
   --admin-keypair "$KEYS/admin.json"
+
+# Last step: hand the upgrade authority to the multisig, so no single hot key
+# can replace the program from here on.
+if [[ -n "${MULTISIG_UPGRADE_AUTHORITY:-}" ]]; then
+  scripts/set-upgrade-authority.sh \
+    --cluster mainnet-beta --rpc "$RPC" \
+    --program-id "$PROGRAM_ID" \
+    --authority "$KEYS/deployer.json" \
+    --new-authority "$MULTISIG_UPGRADE_AUTHORITY"
+else
+  echo "warning: the upgrade authority is still the single deployer key $DEPLOYER (ALLOW_SINGLE_KEY_UPGRADE=1)" >&2
+fi
 
 echo
 echo "Set on the production host: SOLANA_CLUSTER=mainnet-beta, NEXT_PUBLIC_SOLANA_CLUSTER=mainnet-beta,"
