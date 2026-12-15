@@ -161,7 +161,6 @@ export function actionDeps(ctx: ServerContext): ActionDeps {
     attest: attestDeps(ctx),
     rpc: ctx.rpc,
     limiter: ctx.limiters.blink,
-    nowSecs,
   };
 }
 

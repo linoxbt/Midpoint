@@ -26,6 +26,11 @@ export interface KvStore {
   /** Sets only when the key is absent; true when this call set it. */
   setIfAbsent(key: string, value: string, ttlMs: number): Promise<boolean>;
   del(key: string): Promise<void>;
+  /**
+   * Deletes the key only while it still holds `value`, atomically; true when
+   * this call deleted it. Releases a lock only for the holder that set it.
+   */
+  delIfEquals(key: string, value: string): Promise<boolean>;
 }
 
 /**
@@ -59,6 +64,7 @@ export function guardKv(kv: KvStore): KvStore {
     set: wrap((k: string, v: string, t: number) => kv.set(k, v, t)),
     setIfAbsent: wrap((k: string, v: string, t: number) => kv.setIfAbsent(k, v, t)),
     del: wrap((k: string) => kv.del(k)),
+    delIfEquals: wrap((k: string, v: string) => kv.delIfEquals(k, v)),
   };
 }
 
@@ -131,6 +137,11 @@ export function memoryKv(nowMs: () => number = Date.now): KvStore & { readonly s
     },
     async del(key) {
       data.delete(key);
+    },
+    async delIfEquals(key, value) {
+      if (live(key)?.value !== value) return false;
+      data.delete(key);
+      return true;
     },
   };
 }
@@ -260,6 +271,11 @@ export function postgresKv(exec: QueryExecutor, opts: { nowMs?: () => number; ra
     async del(key) {
       await exec("delete from kv_entries where key = $1", [prefix + key]);
     },
+    async delIfEquals(key, value) {
+      // One statement: compare and delete cannot interleave with another writer.
+      const rows = await exec("delete from kv_entries where key = $1 and value = $2 returning key", [prefix + key, value]);
+      return rows.length === 1;
+    },
   };
 }
 
@@ -306,5 +322,13 @@ export function upstashKv(redis: Redis, prefix = "midpoint:kv:"): KvStore {
     async del(key) {
       await redis.del(prefix + key);
     },
+    async delIfEquals(key, value) {
+      // A Lua script runs atomically on the Redis server.
+      const r = await redis.eval(DEL_IF_EQUALS_LUA, [prefix + key], [value]);
+      return Number(r) === 1;
+    },
   };
 }
+
+/** Deletes KEYS[1] only while it holds ARGV[1]. */
+export const DEL_IF_EQUALS_LUA = `if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end`;

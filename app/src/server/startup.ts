@@ -5,8 +5,9 @@ import { USDC_DECIMALS } from "@midpoint/core/onchain";
 import { configPda } from "@midpoint/core/pda";
 import { activeAttester, checkMintRules, decodeConfig, parseMint, SPL_TOKEN_PROGRAM_ID } from "@midpoint/core/solana";
 
-import { getServerContext } from "./context";
+import { getServerContext, type ServerContext } from "./context";
 import { describeError, logEvent } from "./observe";
+import { CLOCK_SYSVAR, clockUnixTimestamp } from "./rpc";
 
 /** A check that will not pass by waiting: the process exits at once. */
 export class StartupMisconfigured extends Error {
@@ -31,10 +32,15 @@ export class StartupMisconfigured extends Error {
  * database that is not answering yet) is worth retrying.
  * Returns notes for the startup report.
  */
-export async function runStartupChecks(): Promise<string[]> {
-  let ctx: ReturnType<typeof getServerContext>;
+/** What the startup checks read; tests pass a fake. */
+export type StartupContext = Pick<ServerContext, "env" | "signer" | "log" | "kv" | "backends"> & {
+  rpc: Pick<ServerContext["rpc"], "getGenesisHash" | "getMultipleAccounts">;
+};
+
+export async function runStartupChecks(build: () => StartupContext = getServerContext): Promise<string[]> {
+  let ctx: StartupContext;
   try {
-    ctx = getServerContext();
+    ctx = build();
   } catch (cause) {
     throw new StartupMisconfigured(cause instanceof Error ? cause.message : String(cause), { cause });
   }
@@ -53,7 +59,14 @@ export async function runStartupChecks(): Promise<string[]> {
 
   const genesisHash = await rpc.getGenesisHash();
   misconfigured(() => assertClusterMatches(env.SOLANA_CLUSTER, { genesisHash }));
-  const [usdc, program, configAccount] = await rpc.getMultipleAccounts([cluster.usdcMint, env.NEXT_PUBLIC_PROGRAM_ID, configAddress]);
+  const [usdc, program, configAccount, clock] = await rpc.getMultipleAccounts([
+    cluster.usdcMint,
+    env.NEXT_PUBLIC_PROGRAM_ID,
+    configAddress,
+    CLOCK_SYSVAR,
+  ]);
+  // Which attester is active is decided by the cluster clock, as the program decides it (B3).
+  const clusterNow = clockUnixTimestamp(clock ?? null);
 
   const config = misconfigured(() => {
     if (!usdc || usdc.owner !== SPL_TOKEN_PROGRAM_ID) {
@@ -76,7 +89,7 @@ export async function runStartupChecks(): Promise<string[]> {
       throw new Error(`program config ${configAddress} is not initialized (run scripts/init-config.ts)`);
     }
     const config = decodeConfig(configAccount.data);
-    const active = activeAttester(config, Math.floor(Date.now() / 1000));
+    const active = activeAttester(config, clusterNow);
     if (active !== ctx.signer.publicKey && config.pendingAttester !== ctx.signer.publicKey) {
       throw new Error(
         `this server's attester key is ${ctx.signer.publicKey}, but the program config's active attester is ${active} (run set-config --attester)`,
@@ -98,7 +111,7 @@ export async function runStartupChecks(): Promise<string[]> {
     `limits ${ctx.backends.limits}`,
   ];
   if (config.paused) notes.push("program is PAUSED: /api/attest will refuse");
-  const active = activeAttester(config, Math.floor(Date.now() / 1000));
+  const active = activeAttester(config, clusterNow);
   if (config.pendingAttester !== null && active !== config.pendingAttester) {
     const when = new Date(Number(config.attesterActivatesAt) * 1000).toISOString();
     const effect = active === ctx.signer.publicKey ? "this server's key stops being accepted then" : "until then /api/attest refuses";
@@ -154,7 +167,7 @@ export async function withStartupRetries<T>(check: () => Promise<T>, opts: Retry
 export async function enforceStartupChecks(): Promise<void> {
   const production = process.env.NODE_ENV === "production";
   try {
-    const notes = await withStartupRetries(runStartupChecks, {
+    const notes = await withStartupRetries(() => runStartupChecks(), {
       delaysMs: production ? STARTUP_RETRY_DELAYS_MS : [],
       onRetry: (attempt, error, waitMs) => logEvent("warn", "startup_check_retry", { attempt, waitMs, error: describeError(error) }),
     });

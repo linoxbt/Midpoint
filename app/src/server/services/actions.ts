@@ -29,6 +29,7 @@ import { toWeb3 } from "@/lib/tx";
 
 import { ApiError, errorResult, type ServiceResult } from "../http";
 import type { RateLimiter } from "../limits";
+import { CLOCK_SYSVAR, clockUnixTimestamp } from "../rpc";
 import { attest, type AttestDeps, readDeal } from "./attest";
 import { limited } from "./attestation";
 
@@ -39,11 +40,11 @@ export interface ActionDeps {
   cluster: DeployCluster;
   programId: string;
   appUrl: string;
+  /** The attestation service; its RPC also reads each deal with the cluster clock. */
   attest: AttestDeps;
   rpc: Pick<SolanaRpc, "getLatestBlockhash">;
   /** Per IP, before any RPC read: BLINK_PER_IP_PER_MINUTE. */
   limiter: RateLimiter;
-  nowSecs: () => number;
   /** How long a deal read for GET metadata is reused, in milliseconds. */
   cacheMs?: number;
   logError?: (e: unknown) => void;
@@ -66,14 +67,31 @@ const DEAL_CACHE_MAX = 1_000;
  * again); an open deal is read afresh, so a Blink never offers a deal that
  * was just taken or cancelled.
  */
-const dealReads = new Map<string, { at: number; read: Promise<DealAccount> | null }>();
+const dealReads = new Map<string, { at: number; read: Promise<DealRead> | null }>();
+
+/** A deal and the cluster time (Clock sysvar) it was read at, from one round trip. */
+interface DealRead {
+  deal: DealAccount;
+  clusterNow: number;
+}
+
+/**
+ * Reads the deal and the Clock sysvar together: whether it has expired is
+ * judged on the cluster clock, as the program judges it (B3), never on this
+ * server's wall clock.
+ */
+async function readDealWithClock(deps: ActionDeps, address: string): Promise<DealRead> {
+  const [account, clock] = await deps.attest.rpc.getMultipleAccounts([address, CLOCK_SYSVAR]);
+  const deal = await readDeal(deps.attest, address, account ?? null);
+  return { deal, clusterNow: clockUnixTimestamp(clock ?? null) };
+}
 
 /** For tests: forget cached deal reads. */
 export function resetActionCache(): void {
   dealReads.clear();
 }
 
-async function cachedDeal(deps: ActionDeps, deal: string, ip: string): Promise<DealAccount> {
+async function cachedDeal(deps: ActionDeps, deal: string, ip: string): Promise<DealRead> {
   const key = `${deps.programId}:${deal}`;
   const ttl = deps.cacheMs ?? DEAL_CACHE_MS;
   const now = Date.now();
@@ -89,11 +107,11 @@ async function cachedDeal(deps: ActionDeps, deal: string, ip: string): Promise<D
   const blocked = await limited(deps.limiter, ip, BLINK_PER_IP_PER_MINUTE);
   if (blocked) throw new ApiError(blocked.status, "RateLimited", `at most ${BLINK_PER_IP_PER_MINUTE} Blink requests per minute`, blocked.headers);
   if (!entry.read) {
-    const read = readDeal(deps.attest, deal);
+    const read = readDealWithClock(deps, deal);
     entry.read = read;
     read.then(
       (d) => {
-        if (d.status === "Open" && dealReads.get(key)?.read === read) dealReads.delete(key);
+        if (d.deal.status === "Open" && dealReads.get(key)?.read === read) dealReads.delete(key);
       },
       () => {
         if (dealReads.get(key)?.read === read) dealReads.delete(key);
@@ -103,12 +121,19 @@ async function cachedDeal(deps: ActionDeps, deal: string, ip: string): Promise<D
   return entry.read;
 }
 
+/** The methods these endpoints answer; @solana/actions also advertises PUT, which has no handler here. */
+export const ACTION_METHODS = "GET,POST,OPTIONS";
+
 /** Headers for every Actions response: CORS from @solana/actions, plus version and chain. */
 export function actionHeaders(cluster: DeployCluster): Record<string, string> {
-  return createActionHeaders({ chainId: cluster === "mainnet-beta" ? "mainnet" : "devnet", actionVersion: ACTION_VERSION }) as Record<
+  const headers = createActionHeaders({ chainId: cluster === "mainnet-beta" ? "mainnet" : "devnet", actionVersion: ACTION_VERSION }) as Record<
     string,
     string
   >;
+  // Replace, whatever the library spells the header as.
+  for (const name of Object.keys(headers)) if (name.toLowerCase() === "access-control-allow-methods") delete headers[name];
+  headers["Access-Control-Allow-Methods"] = ACTION_METHODS;
+  return headers;
 }
 
 /**
@@ -143,7 +168,7 @@ export async function actionGet(deps: ActionDeps, req: { deal: string; ip: strin
   const headers = actionHeaders(deps.cluster);
   try {
     if (!isBase58Pubkey(req.deal)) throw new ApiError(400, "InvalidRequest", "deal must be a base58 account address");
-    const deal = await cachedDeal(deps, req.deal, req.ip);
+    const { deal, clusterNow } = await cachedDeal(deps, req.deal, req.ip);
     const amount = formatUnits(deal.tokenAmount, deal.tokenDecimals);
     const body: ActionGetResponse = {
       type: "action",
@@ -170,10 +195,19 @@ export async function actionGet(deps: ActionDeps, req: { deal: string; ip: strin
         ],
       },
     };
-    const closed = closedReason(deal, deps.nowSecs());
+    const closed = closedReason(deal, clusterNow);
     if (closed) {
       body.disabled = true;
       body.error = { message: closed };
+    } else if (deal.allowedBuyer !== null) {
+      // A Blink is shared publicly; a reserved deal is taken on Midpoint by its named buyer.
+      const label = `Reserved for ${shorten(deal.allowedBuyer)}`;
+      body.disabled = true;
+      body.label = label;
+      body.links!.actions[0]!.label = label;
+      body.error = {
+        message: `This deal is reserved for ${shorten(deal.allowedBuyer)}. The named buyer can take it on Midpoint.`,
+      };
     }
     return { status: 200, body, headers };
   } catch (e) {
@@ -199,9 +233,6 @@ function closedReason(deal: DealAccount, now: number): string | null {
   return null;
 }
 
-/** ActionPostRequest fields (spec 2.4): the wallet, the filled parameters, and a chained action's signature. */
-const ACTION_POST_FIELDS = new Set(["account", "data", "signature", "type"]);
-
 export async function actionPost(
   deps: ActionDeps,
   req: { deal: string; body: unknown; maxPayment: string | null; ip: string },
@@ -209,11 +240,10 @@ export async function actionPost(
   const headers = actionHeaders(deps.cluster);
   try {
     if (!isBase58Pubkey(req.deal)) throw new ApiError(400, "InvalidRequest", "deal must be a base58 account address");
-    const account = (req.body as { account?: unknown } | null)?.account;
-    if (req.body && typeof req.body === "object" && !Array.isArray(req.body)) {
-      const unknown = Object.keys(req.body).filter((k) => !ACTION_POST_FIELDS.has(k));
-      if (unknown.length > 0) throw new ApiError(400, "InvalidRequest", `unknown field ${JSON.stringify(unknown[0])}`);
-    }
+    // ActionPostRequest (spec 2.4) has account, data, signature and type, and
+    // clients may send more; only `account` is read, so other fields are ignored.
+    const fields = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? (req.body as Record<string, unknown>) : null;
+    const account = fields?.account;
     if (typeof account !== "string" || !isBase58Pubkey(account)) {
       throw new ApiError(400, "InvalidRequest", "account must be the base58 address of the wallet that will sign");
     }
@@ -227,8 +257,8 @@ export async function actionPost(
     // Rate limited before any RPC read; then cheap refusals, before a price is evaluated and signed.
     const blocked = await limited(deps.limiter, req.ip, BLINK_PER_IP_PER_MINUTE);
     if (blocked) return asActionError(blocked, headers);
-    const deal = await readDeal(deps.attest, req.deal);
-    const closed = closedReason(deal, deps.nowSecs());
+    const { deal, clusterNow } = await readDealWithClock(deps, req.deal);
+    const closed = closedReason(deal, clusterNow);
     if (closed) throw new ApiError(409, "DealNotOpen", closed);
     if (deal.allowedBuyer !== null && deal.allowedBuyer !== account) {
       throw new ApiError(403, "BuyerNotAllowed", "This deal is reserved for another buyer.");
@@ -243,7 +273,10 @@ export async function actionPost(
       return actionError(422, `Midpoint refused to sign a price: ${report.message}`, headers);
     }
     if (signed.status !== 200) return asActionError(signed, headers);
-    const attestation = signed.body as AttestOkBody;
+    const attestation = signed.body as AttestOkBody & { ageSecs?: number };
+    // "Now" on the cluster clock: the signed issued_at (cluster time) plus how
+    // long ago it was issued, never this server's wall clock (B3).
+    const clusterNowAtTake = Number(attestation.args.issuedAt) + (attestation.ageSecs ?? 0);
 
     const plan = planTake({
       attestation,
@@ -253,7 +286,7 @@ export async function actionPost(
       programId: deps.programId,
       cluster: CLUSTER_INFO[deps.cluster],
       maxPaymentUsdc: maxPayment,
-      nowSecs: deps.nowSecs(),
+      nowSecs: clusterNowAtTake,
     });
 
     const { blockhash, lastValidBlockHeight } = await deps.rpc.getLatestBlockhash();
