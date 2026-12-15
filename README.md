@@ -76,13 +76,14 @@ Every settled trade can be **re-verified in the browser** by anyone, against the
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Escrowed deals**           | Sellers lock tokens in a program-owned vault with a discount, a minimum USDC amount, an expiry and an optional named buyer. They can cancel at any time before settlement, even while the program is paused.                         |
 | **Buy requests**             | Buyers lock the most USDC they will pay, for an amount of a token at a discount. A holder fills it; the buyer gets the tokens, the seller gets the payment, and the rest of the escrow returns to the buyer in the same transaction. |
-| **Checked reference price**  | A volume-weighted, reserve-weighted price from CoinGecko's onchain pools, signed only if liquidity, spike, agreement and token-rule checks all pass.                                                                                 |
+| **Checked reference price**  | A volume-weighted candle-price estimate from CoinGecko's onchain pools quoted in SOL, USDC or USDT, signed only if the liquidity, spike, agreement, token-rule and freshness checks all pass.                                        |
 | **Atomic settlement**        | Signature check, payment and delivery happen in one Solana transaction, or not at all.                                                                                                                                               |
-| **In-browser verification**  | Seven independent checks re-run every settlement from public data and the attestation log.                                                                                                                                           |
+| **In-browser verification**  | Eight independent checks re-run every settlement from public data and the attestation log, including that the signed price commits to the exact CoinGecko responses logged.                                                          |
 | **Solana Blinks**            | Every deal is a Solana Action, so it can be shared in a post and taken from any Blink-aware wallet or client.                                                                                                                        |
-| **Price check**              | Run the token rules and all four price checks on any mint without creating anything.                                                                                                                                                 |
+| **Price check**              | Run every check on a devnet test token, or on any **mainnet token with live CoinGecko data** and a Jupiter comparison, without creating anything.                                                                                    |
 | **Pump Test**                | A real price spike, replayed minute by minute through the same code: Midpoint would sign before the spike and refuses at its peak.                                                                                                   |
 | **SPL Token and Token-2022** | A separate build accepts Token-2022 mints with metadata-only extensions (pump.fun-style tokens) and refuses risky extensions.                                                                                                        |
+| **Test-token faucet**        | One click gives a connected devnet wallet a test token it can sell and a little devnet SOL, so anyone can try the full flow.                                                                                                         |
 | **Full attestation log**     | Every decision, signed or refused, is stored in Postgres with the raw upstream responses before any signature leaves the server.                                                                                                     |
 
 ---
@@ -100,9 +101,19 @@ Every settled trade can be **re-verified in the browser** by anyone, against the
 | IDL                     | published on-chain (`anchor idl fetch`)                                                                                                                                                                                                                                                          |                                                |
 | Example settlement      | [`T4aA7jyR…`](https://explorer.solana.com/tx/T4aA7jyRGLmxKv1r37Rm242ZxZC8QjkQymKi7MKvrBrbSix7Z2fQP3BkQtz2YKsPJnXkMBuAaXWfktSgXd386xZ?cluster=devnet), verified on its [deal page](https://midpoint-fsd3.onrender.com/d/6fJHuEtCMzWiTW3XDV6PpMKWENcERjQz8NqX3zZi5ff3) ("All seven checks passed") |                                                |
 
-> **Devnet data.** CoinGecko has no devnet markets, so on devnet the price signer runs in **fixture mode**: prices come from a recorded real BONK market, and every screen that shows them carries a **SIMULATED TEST DATA** badge. Mainnet accepts only live mode, which calls the CoinGecko API on every attestation.
+> **Devnet data.** CoinGecko has no devnet markets, so on devnet the price signer runs in **fixture mode**: prices come from a recorded real BONK market (12 December 2026) with the token address rewritten, and every screen that shows them carries a **SIMULATED TEST DATA** badge. The **Price check** page also evaluates any **mainnet** token with live CoinGecko data and a Jupiter comparison; those results are labelled **LIVE** and are never signed. Mainnet accepts only live mode, which calls the CoinGecko API on every attestation.
 >
 > **Hosting.** The demo runs on Render's free plan; the first request after 15 idle minutes takes about a minute while the service wakes up.
+
+### Try it in three minutes
+
+1. Install [Phantom](https://phantom.app) or [Solflare](https://solflare.com) and switch it to **devnet** (Phantom: Settings → Developer settings → Testnet mode → Solana Devnet). On a phone, open the app and use **Open in Phantom** or **Open in Solflare**.
+2. Open the [app](https://midpoint-fsd3.onrender.com/app), connect, and press **Get test tokens** on the Overview page. The faucet sends a test token with revoked mint and freeze authorities (so the program accepts it) and a little devnet SOL for fees.
+3. Get devnet USDC from [faucet.circle.com](https://faucet.circle.com) (choose Solana Devnet) if you want to buy.
+4. **Sell:** on **Sell tokens**, enter the test token, an amount and a discount; the price check runs before anything is escrowed. Share the deal link or its Blink.
+5. **Buy:** take a deal from **Open deals**, or place a **Buy tokens** request that any holder can fill.
+6. **Verify:** every settled deal and filled request has a **Verify it yourself** panel that re-checks the trade in your browser.
+7. **Live data:** on **Price check**, choose **Mainnet token · live** and try BONK, WIF or JUP to see the checks on real CoinGecko data.
 
 ---
 
@@ -155,7 +166,7 @@ sequenceDiagram
     Buyer->>App: Open the deal, set the most USDC to pay
     App->>P: Read the deal and config from chain
     App->>CG: Fresh token snapshot and candles
-    App-->>Buyer: 232-byte message signed by the attester, only if all four checks pass (logged first)
+    App-->>Buyer: 232-byte message signed by the attester, only if all five checks pass (logged first)
     Buyer->>P: One transaction: Ed25519 verify + take
     P-->>Seller: USDC = price × amount × (1 − discount)
     P-->>Buyer: The escrowed tokens
@@ -185,27 +196,28 @@ CoinGecko's onchain (GeckoTerminal) data is the only price input. Every signed p
 | `GET /onchain/networks/solana/tokens/{mint}?include=top_pools`                                         | Token name, symbol and decimals, and its top pools with reserves, pool age, DEX, 24-hour volume and live price. |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=1&limit=…&currency=usd&token={mint}` | Thirty completed 1-minute candles per pool, for the per-pool estimate and the spike check.                      |
 
-Each attestation costs at most six CoinGecko calls. Responses are cached for 15 seconds, previews may use at most 60% of the configured per-minute budget so signing always has headroom, and every raw response is hashed and stored with the decision it produced.
+Each attestation costs at most six CoinGecko calls, plus at most one budgeted retry per call after a rate-limit response. Responses are cached for 15 seconds, previews may use at most 60% of the configured per-minute budget so signing always has headroom, and every raw response is hashed and stored with the decision it produced.
 
 ### Methodology
 
-1. **Pool selection.** Up to five pools, picked alternately by reserves and by 24-hour volume, so pools with large reserves and no trading cannot crowd out active ones. A pool is eligible with at least $10,000 of reserves, an age of at least 30 minutes, and trades in at least 5 of the last 30 minutes.
-2. **Per-pool estimate.** The volume-weighted mean of (high + low + close) / 3 over the last thirty **completed** 1-minute candles. The minute in progress is ignored, and no single minute counts for more than three times the window's median volume, so a pumper's own volume cannot drag the estimate toward the pump.
-3. **Reference price.** The reserve-weighted mean of the estimates of the pools that pass.
-4. **Freshness.** The newest completed candle must be under 3 minutes old and the pool snapshot under 60 seconds old.
+1. **Pool selection.** Up to five pools, picked alternately by reserves and by 24-hour volume, so pools with large reserves and no trading cannot crowd out active ones. A pool is eligible with at least $10,000 of reserves, an age of at least 30 minutes, trades in at least 5 of the last 30 minutes, and **a quote token of SOL, USDC or USDT**. CoinGecko prices a pool's reserves and volume through its quote token, so a pool quoted in a token whose price an attacker controls could report any reserves it likes; only these quote assets make reported reserves real capital.
+2. **Per-pool estimate.** A volume-weighted candle-price estimate: the volume-weighted mean of (high + low + close) / 3 over the last thirty **completed** 1-minute candles. It is not a trade-level VWAP. A minute counts as completed only if it ended at least 5 seconds before its candle response was fetched, candles off the minute boundary are dropped, and no single minute counts for more than three times the window's median volume, so a pumper's own volume cannot drag the estimate toward the pump.
+3. **Reference price.** The reserve-weighted mean of the estimates of the pools that pass. With three or more pools, no single pool weighs more than ten times the median reserve of the others.
+4. **Freshness.** Every pool's newest completed candle must be under 3 minutes old (a stale pool counts as excluded), and the token snapshot under 60 seconds old and not from the future.
 
 All arithmetic is exact: prices and volumes are parsed from their JSON source text into rational numbers and never pass through a binary float. Candle volume with `currency=usd` is in US dollars (verified: a BONK/SOL pool's last five candles summed exactly to its `volume_usd.m5`).
 
-### The four checks
+### The five checks
 
 A price is signed only if every check passes:
 
-| #   | Check                | Rule                                                                                                                                                                                                                   |
-| --- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Enough liquidity** | At least $50,000 of reserves across the pools used.                                                                                                                                                                    |
-| 2   | **No pool spiking**  | A pool whose live price is more than 8% from its own 30-minute estimate is excluded. If excluded pools held more than half of the reserves, nothing is signed. A pool whose candles cannot be read counts as excluded. |
-| 3   | **Pools agree**      | With two or more pools, their estimates differ by at most 15%.                                                                                                                                                         |
-| 4   | **Token rules**      | No mint or freeze authority, a supported token program, only allowed extensions, and CoinGecko's decimals match the mint account. Enforced again on-chain.                                                             |
+| #   | Check                 | Rule                                                                                                                                                                                                                   |
+| --- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Enough liquidity**  | At least $50,000 of reserves across the pools used.                                                                                                                                                                    |
+| 2   | **No pool spiking**   | A pool whose live price is more than 8% from its own 30-minute estimate is excluded. If excluded pools held more than half of the reserves, nothing is signed. A pool whose candles cannot be read counts as excluded. |
+| 3   | **Pools agree**       | With two or more pools, their estimates differ by at most 15%.                                                                                                                                                         |
+| 4   | **Token rules**       | No mint or freeze authority, a supported token program, only allowed extensions, and CoinGecko's decimals present and matching the mint account. Enforced again on-chain.                                              |
+| 5   | **Fresh market data** | Every pool used has a completed candle under 3 minutes old and the token snapshot is under 60 seconds old.                                                                                                             |
 
 ### The Pump Test
 
@@ -262,15 +274,36 @@ Captured from the live devnet deployment. Prices on devnet are recorded data and
 | Anchor             | 1.2.2                                       |
 | gitleaks           | 8.30 or later (used by the pre-commit hook) |
 
-### Install and run
+### Install and run against devnet
+
+This runs the app locally against the deployed devnet program, with recorded market data and no paid services:
 
 ```sh
 git clone https://github.com/linoxbt/midpoint.git && cd midpoint
-pnpm install                       # installs the workspace and enables the gitleaks pre-commit hook
-cp .env.example app/.env.local     # fill in values; never commit this file
-anchor build -- --features localnet
-pnpm dev                           # http://localhost:3000
+corepack enable && pnpm install          # also enables the pre-commit hooks
+pnpm --filter @midpoint/scripts gen-attester-key -- --out ~/midpoint-local/attester
 ```
+
+The key generator writes a throwaway attester key to `~/midpoint-local/attester.env` (owner-only) and never prints the secret. Create `app/.env.local` (never commit it) with the lines below, then append the key with `cat ~/midpoint-local/attester.env >> app/.env.local`:
+
+```sh
+SOLANA_CLUSTER=devnet
+NEXT_PUBLIC_SOLANA_CLUSTER=devnet
+RPC_URL=https://devnet.rpcpool.com              # server RPC; must differ from the browser's
+NEXT_PUBLIC_RPC_URL=https://api.devnet.solana.com
+NEXT_PUBLIC_PROGRAM_ID=8SnHiNCeSzXKTjVXZMxzogoqnq9ZLuDE4Hay3ATeAiXC
+ATTESTER_MODE=fixture
+# DATABASE_URL unset: in development the log and rate limits are kept in memory.
+# COINGECKO_API_KEY=<your key>                  # optional: enables the live mainnet price check
+```
+
+```sh
+pnpm dev                                 # http://localhost:3000
+```
+
+Every page, the price check, previews and the verification of existing settlements work this way. **Settling a new trade locally needs an attester the program trusts:** the shared devnet program only accepts the live site's signer, so your local key's signatures are refused. To settle locally, either run `scripts/rehearse-local.sh` (a local validator with its own program, config and stand-in USDC; see [Local rehearsal](#local-rehearsal-without-devnet-sol)) or deploy your own devnet program with `scripts/deploy-devnet.sh` and point `NEXT_PUBLIC_PROGRAM_ID` at it.
+
+To build and test the program, see [Testing and verification](#testing-and-verification).
 
 ### Configuration
 
@@ -358,10 +391,12 @@ The signing logic lives in `@midpoint/core`; `app/src/server` serves it.
 | `guards.ts`                               | Pure guard pipeline: candidates, per-pool estimates, checks 1–4, the reference price, and a JSON report with every pool's status and reason. |
 | `evaluate.ts`                             | Fetches inputs (mint account, token snapshot, candles) and runs the pipeline, live or as a replay at a past minute. Never signs.             |
 | `attest.ts`                               | Signs an accepted live evaluation for one order. The only module that touches the attester key; not exported from the package index.         |
-| `coingecko.ts`, `jupiter.ts`, `solana.ts` | Clients with a 15-second response cache, mint rule checks, and account decoding.                                                             |
+| `coingecko.ts`, `jupiter.ts`, `solana.ts` | Clients with response caches (15 seconds for CoinGecko, 10 seconds for Jupiter), mint rule checks, and account decoding.                     |
 | `decimal.ts`                              | Exact rational arithmetic.                                                                                                                   |
 
-The signed message is 232 bytes and binds the price to the order, mint, program, cluster genesis hash, issue and expiry times, liquidity, pool flags and a hash of the pool list. Its encoding is fixed by golden vectors shared with the Rust program.
+The signed message is 232 bytes and binds the price to the order, mint, program, cluster genesis hash, issue and expiry times, liquidity, pool flags and a 32-byte evidence hash. Its encoding is fixed by golden vectors shared with the Rust program.
+
+Since attestation **method 2**, the evidence hash commits to the evidence itself: `SHA-256("MIDPOINT_POOLS_V2" ‖ pool-list hash ‖ sources digest ‖ evaluated_at ‖ guard engine)`, where the sources digest covers every logged CoinGecko response (its kind, pool, SHA-256 and fetch time) in log order. The server therefore cannot change its log after signing without the browser's verification failing. Older method-1 attestations still verify, with provenance reported as partial.
 
 ### Attestation log
 
@@ -452,7 +487,7 @@ It refuses to run without `CONFIRM=mainnet` and an explicit `TOKEN2022` choice, 
 
 The app is a standard Next.js project in `app/`.
 
-- **Render** (the live demo): [`render.yaml`](render.yaml) is a Blueprint for the web service and its Postgres database. `DATABASE_URL` comes from the database over the private network and Render generates the attester seed, so no secret is typed anywhere. Migrations run at start.
+- **Render** (the live demo): [`render.yaml`](render.yaml) is a Blueprint for the web service. It expects an existing Render Postgres database named `midpoint` (create it first in the dashboard); `DATABASE_URL` comes from it over the private network, and Render generates the attester and faucet seeds, so no secret is typed anywhere except `COINGECKO_API_KEY`. Migrations run at start.
 - **Vercel or any Node host:** set the root directory to `app`, provide the variables from [`.env.example`](.env.example), and run `pnpm --filter @midpoint/scripts migrate` once against the database.
 
 On startup the server checks the cluster, USDC mint, program, config attester and database, and refuses to serve if any check fails.
@@ -489,7 +524,8 @@ $S --migrate               # grow an old-layout config
 - **Everything it signs is auditable.** Each decision is logged with the raw responses before a signature leaves the server, and anyone can re-check a settlement from public data.
 - **Funds are only ever moved by the program**, and only in the same transaction as a valid signed price, within both limits.
 - **Cancels always work**, including after expiry and while paused, so funds can never be locked by the admin.
-- **Secrets never reach the browser.** The server and browser RPC endpoints must differ, server-only variables are never bundled, and a full-history secret scan runs on every commit and in CI.
+- **Secrets never reach the browser.** The server and browser RPC endpoints must differ and server-only variables are never bundled. A gitleaks scan of staged changes runs on every commit, and a full-history scan runs in CI.
+- **Upgrade authority.** The program is upgradeable, and whoever holds the upgrade authority could deploy code that moves every vault; none of the on-chain safeguards bind that key. On devnet it is a single key kept offline. For mainnet, `scripts/deploy-mainnet.sh` refuses to finish unless the authority is handed to a multisig (`MULTISIG_UPGRADE_AUTHORITY`, for example a Squads vault with a timelock) or the operator explicitly accepts a single key; `scripts/set-upgrade-authority.sh` moves it later.
 
 A full audit of the program, server, price checks, frontend and deployment, with the status of every finding, is in [`docs/AUDIT.md`](docs/AUDIT.md).
 
