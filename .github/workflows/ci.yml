@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: ["**"]
   pull_request:
   # A manual run also does the slow mutation check (see the program job).
   workflow_dispatch:
