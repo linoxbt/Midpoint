@@ -496,7 +496,7 @@ It refuses to run without `CONFIRM=mainnet` and an explicit `TOKEN2022` choice, 
 The app is a standard Next.js project in `app/`.
 
 - **API on Railway** (the live demo): [`api.Dockerfile`](api.Dockerfile) builds the app and runs migrations at start. Set the variables from [`.env.example`](.env.example) with `TRUSTED_PROXY=railway`, `DATABASE_URL=${{Postgres.DATABASE_URL}}` and `FRONTEND_ORIGIN` set to the pages origin. Generate the attester and faucet seeds with Railway's `${{secret(43, "A-Za-z0-9+/")}}=` function, so no key is ever typed or seen; the only secret entered by hand is `COINGECKO_API_KEY`.
-- **Pages on Netlify** (the live demo): [`netlify.toml`](netlify.toml) builds the same app with `MIDPOINT_ROLE=frontend` and `NEXT_PUBLIC_API_URL` pointing at the API. The browser calls the API directly, and `/api/*` on the pages host is rewritten there too.
+- **Pages on Netlify** (the live demo): [`netlify.toml`](netlify.toml) builds the same app with `MIDPOINT_ROLE=frontend` and `NEXT_PUBLIC_API_URL` pointing at the API. The browser calls the API directly, and `/api/*` on the pages host is rewritten there too. The site is linked to this repository and deploys every push to `main`.
 - **One Node host instead:** set the root directory to `app`, provide the variables from `.env.example`, and run `pnpm --filter @midpoint/scripts migrate` once against the database. [`render.yaml`](render.yaml) is the Blueprint the first demo used on Render.
 
 On startup the server checks the cluster, USDC mint, program, config attester and database, and refuses to serve if any check fails.
